@@ -718,13 +718,21 @@ switching fraud checking off on a store nobody had configured. So each field car
 **"not set (default: …)"** rather than as a value, clearing a field **deletes the path**, and the
 request contains only the paths that differ from what the page rendered. The footer says how many.
 
-A **list** field (`shipping.services`, `shipping.carrier_account_ids`) is one entry per line and a
-**country map** (`fulfillment.routing.countries`) is `NL = wh-eu` per line; a line that parses as
-neither names itself rather than being dropped. An emptied list or map **clears the path** like
-every other kind, and that distinction carries weight here: `shipping.services` **narrows** what
-the carrier returns, so absent offers everything it quotes while `[]` would be a value meaning
-"narrow to nothing". `fulfillment.routing.default` is a typed warehouse **code**, not a picker,
-because listing warehouses needs `operations` on the organization and a store admin would get a 403.
+A **list** field (`shipping.carrier_account_ids`) is one entry per line and a **country map**
+(`fulfillment.routing.countries`) is `NL = wh-eu` per line; a line that parses as neither names
+itself rather than being dropped, and two lines for the same country are refused by name (the
+action upper-cases the keys and refuses an `nl` / `NL` collision too, because the core's own check
+accepts either case). An emptied list or map **clears the path** like every other kind: an empty
+`carrier_account_ids` would be stored as "no accounts", while absent means the carrier's own
+default. `fulfillment.routing.default` is a typed warehouse **code**, not a picker, because listing
+warehouses needs `operations` on the organization and a store admin would get a 403.
+
+**`shipping.services` is deliberately not editable.** The core parses it
+(`carrierConfigFor` → `StoreCarrierConfig.services`) and then reads it **nowhere**: the service list
+a carrier is asked for comes from the store's `shipping_option` rows (`rate-shopping.ts`), and
+`manual-provider.ts`'s `config.services` is its own `ManualCarrierConfig`. A stored value is shown
+read-only on the card, labelled as having no effect, with a pointer to issue #972; the drift guard
+pins the line that builds the real list, so the card can offer the field the day the core reads it.
 
 **The loose shapes are not the semantics, so the guard reads the owning module.**
 `settings-schema.ts` says `shipping.label_format` is a non-empty string and each parcel dimension a

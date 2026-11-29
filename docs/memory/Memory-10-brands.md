@@ -503,6 +503,43 @@ became dead code because A's clear is now generic). What remains:
 3. tests for `textList` / `countryMap` under the three-state rule, the drift guard extension, then
    CHANGELOG / README / this file, and one push.
 
+### The #971 Fable BLOCK, and the one finding I should have made myself (2026-11-29)
+
+Five items, all folded into one push. The one that matters:
+
+**`shipping.services` is parsed by the core and read by nobody.** `carrierConfigFor` puts it in
+`StoreCarrierConfig.services` and no consumer touches that field: `rate-shopping.ts` builds the
+service list it shops from the store's `shipping_option` **ROWS**
+(`rows.map((row) => row.service)`), and the `config.services` in `manual-provider.ts` is its own
+`ManualCarrierConfig` — a different type with `zone` / `baseMinor` fields. I had traced the easypost
+provider's `wanted.length > 0 && !wanted.includes(rate.service)` line, seen `services` narrowing
+live rates, and concluded the setting did it. **The narrowing was real; the source was not the
+setting.** My drift pin then "proved" the claim by pinning that same provider line, which says
+nothing about where `request.services` comes from.
+
+Lesson, and it is the second time this item has taught me a version of it: **trace a value from its
+READER backwards to the field, not from the field forwards to something that looks like it.** A pin
+on the consumer is worthless unless it also pins the path from the setting to that consumer — which
+is exactly what the new pin does (`rate-shopping.ts`'s `rows.map` line, plus an assertion that the
+file does NOT contain `config.services`).
+
+Done: the path is in `NOT_EDITED_PATHS`, a stored value shows read-only on the card as "stored, but
+has no effect today" with a pointer to the issue (rather than vanishing from the screen), issue
+**#972** filed for window 8 with three options (make it narrow, delete it so a write 422s, or
+document it as reserved), and the drift guard fails if the core starts reading it.
+
+The other four: `fulfillment.routing.default` / `.countries` / `shipping.provider` /
+`fulfillment.provider` joined CONFIRM_PATHS (a provider name nothing is registered under **falls
+back** instead of failing, so a typo silently changes how every order ships); duplicate countries
+refused in the form by name and in the action by upper-casing + collision check (the core's
+`countryCodeMap` accepts either case, so `nl` beside `NL` would have stored one at random); and the
+parcel wording corrected — a quote is `{ ...config.defaultParcel, weightG }`, so the cart's real
+weight **overrides** the stored one and only the three dimensions are quoted for.
+
+**Specialist gaps added to #870** rather than hidden: country codes are checked for shape, not
+existence (`UK = wh-gb` stores and never fires, because the core keys on `GB`), and warehouse codes
+are typed, unvalidated anywhere. Both need data or a contract this screen does not have.
+
 ### Three findings from the core, before writing the cards
 
 - **`shipping.label_format` is an enum, not free text.** `labelFormatOf` accepts only `pdf`, `png`,

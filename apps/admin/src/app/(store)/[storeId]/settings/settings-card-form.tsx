@@ -117,7 +117,16 @@ export function SettingsCardForm({
               `Each line is a country and a warehouse code, like "NL = wh-eu". "${line}" is not.`;
             break;
           }
-          map[match[1]!.toUpperCase()] = match[2]!.trim();
+          const country = match[1]!.toUpperCase();
+          // One country, one warehouse. Two lines for the same country is not a merge: the second
+          // would silently win, and `nl` next to `NL` would not even look like a duplicate until it
+          // was upper-cased (#971 review).
+          if (Object.hasOwn(map, country)) {
+            errors[field.path] =
+              `${country} is on more than one line, so one of them would be ignored. Keep a single line per country.`;
+            break;
+          }
+          map[country] = match[2]!.trim();
         }
         if (errors[field.path] === undefined) values[field.path] = map;
       } else {

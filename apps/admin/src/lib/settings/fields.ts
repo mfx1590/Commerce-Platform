@@ -24,7 +24,7 @@ export type SettingKind =
   | 'enum'
   | 'text'
   | 'enumArray'
-  /** Free strings, one per line: `shipping.services`, `shipping.carrier_account_ids`. */
+  /** Free strings, one per line: `shipping.carrier_account_ids`. */
   | 'textList'
   /** `{ NL: 'wh-eu' }` — `fulfillment.routing.countries`, written `NL = wh-eu` per line. */
   | 'countryMap';
@@ -93,6 +93,14 @@ export const CONFIRM_PATHS: readonly string[] = [
   'fraud.country_mismatch',
   'fraud.radar_highest',
   'shipping.carrier_account_ids',
+  // #971 review: each of these silently reroutes money or goods. A provider name nothing is
+  // registered under falls back (`manual` / `memory`) rather than failing, so a typo here changes
+  // how every order ships or fulfils without any error to notice; and the routing pair decides
+  // WHICH warehouse ships, which is stock, staff and shipping cost.
+  'shipping.provider',
+  'fulfillment.provider',
+  'fulfillment.routing.default',
+  'fulfillment.routing.countries',
 ];
 
 export const SETTINGS_CARDS: readonly SettingsCard[] = [
@@ -193,7 +201,7 @@ export const SETTINGS_CARDS: readonly SettingsCard[] = [
     title: 'Shipping defaults',
     description:
       'The carrier integration and the parcel a rate is quoted for when a product carries no dimensions of its own. Changing this needs store admin.',
-    note: 'The four parcel boxes are all-or-nothing: the core reads the parcel only when length, width, height and weight are ALL set and positive, and otherwise uses 30×20×10 cm / 1000 g. Three of four changes nothing, so this card refuses a partial parcel rather than writing one.',
+    note: 'The four parcel boxes are all-or-nothing: the core reads the parcel only when length, width, height and weight are ALL set and positive, and otherwise uses 30×20×10 cm / 1000 g — so three of four changes nothing, and this card refuses a partial parcel. The three dimensions are what a rate is quoted for; the weight is NOT, because a quote always uses the cart’s real weight. It is used when a label is bought without a parcel of its own.',
     fields: [
       {
         path: 'shipping.provider',
@@ -212,39 +220,33 @@ export const SETTINGS_CARDS: readonly SettingsCard[] = [
         hint: 'The carrier account ids rates are bought against, one per line. Swapping these changes who is billed. Empty is not "no accounts": no account list is sent at all, so the carrier uses its own default.',
       },
       {
-        path: 'shipping.services',
-        defaultLabel: 'no narrowing — every service the carrier returns is offered',
-        label: 'Services offered',
-        kind: 'textList',
-        hint: 'Carrier service codes, one per line. This NARROWS what the carrier returns: empty offers everything it quotes, and listing some keeps only those. It is not a list of services to enable.',
-      },
-      {
         path: 'shipping.default_parcel.length_cm',
-        defaultLabel: '30 (only when all four are set)',
+        defaultLabel: '30 (only when all four are set) — quoted for',
         label: 'Parcel length (cm)',
         kind: 'integer',
         min: 1,
       },
       {
         path: 'shipping.default_parcel.width_cm',
-        defaultLabel: '20 (only when all four are set)',
+        defaultLabel: '20 (only when all four are set) — quoted for',
         label: 'Parcel width (cm)',
         kind: 'integer',
         min: 1,
       },
       {
         path: 'shipping.default_parcel.height_cm',
-        defaultLabel: '10 (only when all four are set)',
+        defaultLabel: '10 (only when all four are set) — quoted for',
         label: 'Parcel height (cm)',
         kind: 'integer',
         min: 1,
       },
       {
         path: 'shipping.default_parcel.weight_g',
-        defaultLabel: '1000 (only when all four are set)',
+        defaultLabel: '1000 (only when all four are set) — labels only, never a quote',
         label: 'Parcel weight (g)',
         kind: 'integer',
         min: 1,
+        hint: 'Not used for rates: a quote always carries the cart’s own weight. This is the weight on a label bought without a parcel of its own.',
       },
       {
         path: 'shipping.label_format',
@@ -341,6 +343,13 @@ export const NOT_EDITED_PATHS: readonly string[] = [
   'content',
   // Group keys: the core's own "this must be an object" checks, not fields.
   'shipping',
+  // Parsed by the core (`carrierConfigFor` puts it in `StoreCarrierConfig.services`) and then read
+  // by NOBODY: `rate-shopping.ts` builds the service list it shops from the store's
+  // `shipping_option` ROWS, and `manual-provider`'s `config.services` is its own
+  // `ManualCarrierConfig`, a different thing. So editing it here would change nothing at all —
+  // the Fable review of #971 caught the card claiming otherwise. A stored value is shown
+  // read-only on the card, labelled as having no effect, until the core issue is settled.
+  'shipping.services',
   'shipping.default_parcel',
   'fulfillment',
   'fulfillment.routing',

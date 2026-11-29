@@ -129,6 +129,25 @@ export async function saveStoreSettingsAction(
       fieldErrors[field.path] = parsed.error.issues[0]?.message ?? 'Not valid.';
       continue;
     }
+    // A country map is keyed by country, so the keys are upper-cased HERE and not only in the form:
+    // `nl` and `NL` are the same destination, and a request that carried both would otherwise store
+    // one of them and let the other win at random (#971 review). The core's own `countryCodeMap`
+    // check accepts either case, so it would not catch this.
+    if (field.kind === 'countryMap') {
+      const upper: Record<string, unknown> = {};
+      for (const [country, code] of Object.entries(parsed.data as Record<string, unknown>)) {
+        const key = country.toUpperCase();
+        if (Object.hasOwn(upper, key)) {
+          fieldErrors[field.path] =
+            `${key} appears more than once, so one of the two warehouses would be ignored.`;
+          break;
+        }
+        upper[key] = code;
+      }
+      if (fieldErrors[field.path] !== undefined) continue;
+      updates[field.path] = upper;
+      continue;
+    }
     updates[field.path] = parsed.data;
   }
   if (Object.keys(fieldErrors).length > 0) {

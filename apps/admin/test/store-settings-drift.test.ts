@@ -34,6 +34,10 @@ import {
 const SCHEMA = resolve(process.cwd(), '../../apps/core/src/modules/registry/settings-schema.ts');
 const SETTINGS_DIR = resolve(process.cwd(), 'src/app/(store)/[storeId]/settings');
 const CARRIER_CONFIG = resolve(process.cwd(), '../../apps/core/src/modules/shipping/config.ts');
+const RATE_SHOPPING = resolve(
+  process.cwd(),
+  '../../apps/core/src/modules/shipping/rate-shopping.ts',
+);
 const EASYPOST_PROVIDER = resolve(
   process.cwd(),
   '../../apps/core/src/modules/shipping/easypost-provider.ts',
@@ -185,15 +189,10 @@ describe('the cards tell the truth about what the core does with these values', 
     );
     expect(byPath.get('fulfillment.provider')?.defaultLabel).toMatch(/^memory /);
 
-    // An empty list is NOT "none": `stringArray` gives `[]`, and the providers read `[]` as "do
-    // not narrow", while an empty account list is simply not sent. If either ever becomes a
-    // filter instead, these two labels are backwards and this fails.
+    // An empty account list is simply not sent, so the carrier uses its own default — reading it
+    // as "no accounts" would be backwards.
     const easypost = readFileSync(EASYPOST_PROVIDER, 'utf8');
-    expect(easypost).toContain(
-      'if (wanted.length > 0 && !wanted.includes(rate.service)) continue;',
-    );
     expect(easypost).toContain('request.carrierAccountIds && request.carrierAccountIds.length > 0');
-    expect(byPath.get('shipping.services')?.defaultLabel).toMatch(/no narrowing/);
     expect(byPath.get('shipping.carrier_account_ids')?.defaultLabel).toMatch(/none sent/);
   });
 
@@ -225,5 +224,36 @@ describe('the settings page stays on its side of the client boundary', () => {
     expect(readFileSync(resolve(SETTINGS_DIR, 'settings-card-form.tsx'), 'utf8')).toContain(
       "'use client'",
     );
+  });
+});
+
+const byPath2 = new Map(SETTINGS_CARDS.flatMap((card) => card.fields).map((f) => [f.path, f]));
+
+describe('shipping.services is not editable, because nothing reads it', () => {
+  it('is listed as deliberately not edited, with no card offering it', () => {
+    expect(NOT_EDITED_PATHS).toContain('shipping.services');
+    expect(EDITED_PATHS).not.toContain('shipping.services');
+  });
+
+  it('pins where the shopped service list REALLY comes from', () => {
+    // The #971 review's finding: `carrierConfigFor` parses `shipping.services` into
+    // `StoreCarrierConfig.services`, and no consumer reads that field. The list a carrier is asked
+    // for is built from the store's `shipping_option` ROWS, right here. (The `config.services` in
+    // `manual-provider.ts` is its own `ManualCarrierConfig`, a different type entirely.) If this
+    // ever starts reading the setting, the card can offer it again — and this test says so.
+    const shopping = readFileSync(RATE_SHOPPING, 'utf8');
+    expect(shopping).toContain(
+      'const services = [...new Set(rows.map((row) => row.service).filter((s): s is string => !!s))];',
+    );
+    expect(shopping).not.toContain('config.services');
+  });
+
+  it('pins that a quote uses the cart’s weight, not the stored one', () => {
+    // So the card can say that the three dimensions are quoted for and the weight is not.
+    expect(readFileSync(RATE_SHOPPING, 'utf8')).toContain(
+      'const parcel: Parcel = { ...config.defaultParcel, weightG };',
+    );
+    expect(byPath2.get('shipping.default_parcel.weight_g')?.defaultLabel).toMatch(/labels only/);
+    expect(byPath2.get('shipping.default_parcel.length_cm')?.defaultLabel).toMatch(/quoted for/);
   });
 });

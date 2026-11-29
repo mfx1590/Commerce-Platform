@@ -224,8 +224,7 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
       current={cardValues('shipping', {
         shipping: {
           provider: 'easypost',
-          services: ['ups_ground', 'usps_priority'],
-          carrier_account_ids: ['ca_1'],
+          carrier_account_ids: ['ca_1', 'ca_2'],
           ...over,
         },
       })}
@@ -239,19 +238,20 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
     const user = userEvent.setup();
     render(shipping());
 
-    const services = screen.getByLabelText(/Services offered/);
-    expect(services).toHaveValue('ups_ground\nusps_priority');
-    await user.clear(services);
-    await user.type(services, 'ups_ground');
+    const accounts = screen.getByLabelText(/Carrier accounts/);
+    expect(accounts).toHaveValue('ca_1\nca_2');
+    await user.clear(accounts);
+    await user.type(accounts, 'ca_1\nca_3');
     await user.click(screen.getByRole('button', { name: /Save shipping/ }));
+    await user.click(screen.getByRole('button', { name: 'Yes, save it' }));
 
-    // Exactly one key: `provider` and `carrier_account_ids` were not touched, so they are not sent.
+    // Exactly one key: `provider` was not touched, so it is not sent.
     expect(save).toHaveBeenCalledWith(
       STORE,
       'shipping',
-      { 'shipping.services': ['ups_ground'] },
+      { 'shipping.carrier_account_ids': ['ca_1', 'ca_3'] },
       LOADED,
-      [],
+      [{ path: 'shipping.carrier_account_ids', to: ['ca_1', 'ca_3'] }],
     );
   });
 
@@ -261,12 +261,12 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
 
     const accounts = screen.getByLabelText(/Carrier accounts/);
     await user.clear(accounts);
-    await user.type(accounts, 'ca_2');
+    await user.type(accounts, 'ca_9');
     await user.click(screen.getByRole('button', { name: /Save shipping/ }));
 
     const dialog = screen.getByRole('group', { name: /Confirm the shipping defaults change/ });
-    expect(within(dialog).getByText('ca_1')).toBeTruthy();
-    expect(within(dialog).getByText('ca_2')).toBeTruthy();
+    expect(within(dialog).getByText('ca_1, ca_2')).toBeTruthy();
+    expect(within(dialog).getByText('ca_9')).toBeTruthy();
     expect(save).not.toHaveBeenCalled();
   });
 
@@ -290,6 +290,8 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
     await user.clear(map);
     await user.type(map, 'NL = wh-eu\njp: wh-jp');
     await user.click(screen.getByRole('button', { name: /Save fulfilment/ }));
+    // Which warehouse ships is consequential (#971 review), so it is confirmed against the diff.
+    await user.click(screen.getByRole('button', { name: 'Yes, save it' }));
 
     expect(save).toHaveBeenCalledWith(
       STORE,
@@ -297,26 +299,54 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
       // A lower-case country is upper-cased, and a colon is accepted because somebody will type one.
       { 'fulfillment.routing.countries': { NL: 'wh-eu', JP: 'wh-jp' } },
       LOADED,
-      [],
+      [{ path: 'fulfillment.routing.countries', to: { NL: 'wh-eu', JP: 'wh-jp' } }],
     );
   });
 
   it('an emptied list clears the path instead of sending an empty array', async () => {
-    // `[]` is a VALUE to the core: empty `services` would be read as "narrow to nothing" and empty
-    // `carrier_account_ids` as "send no accounts". Absent is what means "the carrier's default".
+    // `[]` is a VALUE: an empty account list would be stored as "no accounts at all". Absent is
+    // what means "whatever accounts the carrier itself defaults to".
     const user = userEvent.setup();
     render(shipping());
 
-    await user.clear(screen.getByLabelText(/Services offered/));
+    await user.clear(screen.getByLabelText(/Carrier accounts/));
     await user.click(screen.getByRole('button', { name: /Save shipping/ }));
+    await user.click(screen.getByRole('button', { name: 'Yes, save it' }));
 
     expect(save).toHaveBeenCalledWith(
       STORE,
       'shipping',
-      { 'shipping.services': undefined },
+      { 'shipping.carrier_account_ids': undefined },
       LOADED,
-      [],
+      [{ path: 'shipping.carrier_account_ids', to: undefined }],
     );
+  });
+
+  it('offers no Services box at all, because nothing in the core reads it (#971 review)', () => {
+    render(shipping({ services: ['ups_ground'] }));
+    // The page shows a stored value read-only, labelled as having no effect. It is never an input.
+    expect(screen.queryByLabelText(/Services offered/)).toBeNull();
+  });
+
+  it('refuses two lines for the same country, naming it', async () => {
+    const user = userEvent.setup();
+    render(
+      <SettingsCardForm
+        storeId={STORE}
+        cardId="fulfillment"
+        current={cardValues('fulfillment', {})}
+        updatedAt={LOADED}
+        currency="EUR"
+        locale="en-GB"
+      />,
+    );
+
+    // `nl` and `NL` are the same destination: the second line would silently win.
+    await user.type(screen.getByLabelText(/Per-country overrides/), 'NL = wh-eu\nnl = wh-ams');
+    await user.click(screen.getByRole('button', { name: /Save fulfilment/ }));
+
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.getByText(/NL is on more than one line/)).toBeTruthy();
   });
 
   it('shows the core default for a list nobody has set, and it is not "none"', () => {
@@ -332,7 +362,7 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
     );
     // An absent `services` offers EVERYTHING the carrier quotes. Reading it as "none offered" is
     // backwards, which is why the default is spelled out rather than left as an empty box.
-    expect(screen.getByText(/not set .default: no narrowing/)).toBeTruthy();
+    expect(screen.getByText(/not set .default: none sent/)).toBeTruthy();
     const format = screen.getByLabelText('Label format');
     expect(format).toHaveValue('');
     // An enum, not a free-text box: the core accepts only pdf/png/zpl and silently ignores the
