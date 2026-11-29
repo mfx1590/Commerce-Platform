@@ -34,15 +34,29 @@ counterpart is `src/app/(hq)/marketing/`.
 
 ## The screens
 
-| Screen                 | Reads                                                                             | Writes                                                            |
-| ---------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Overview `page.tsx`    | `getAttributionReport`, `getPromotionReport`, `getAbandonedCartReport` (`viewer`) | —                                                                 |
-| Campaigns `campaigns/` | `listCampaigns`, `getCampaign` (`store_staff`)                                    | `createCampaign`, `launchCampaign`, `endCampaign` (`store_admin`) |
-| Segments `segments/`   | `listSegments`, `getSegment` (`store_staff`), `previewSegment` (`store_staff`)    | `updateSegment` (`store_admin`)                                   |
-| Feeds `feeds/`         | `listFeeds`, `getFeed`, `listFeedItems` (`store_staff`)                           | `publishFeed` (`store_admin`)                                     |
+| Screen                 | Reads                                                                                             | Writes                                                                                                                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overview `page.tsx`    | `getAttributionReport`, `getPromotionReport`, `getAbandonedCartReport` (`viewer`)                 | —                                                                                                                                                                                      |
+| Campaigns `campaigns/` | `listCampaigns`, `getCampaign` (`store_staff`)                                                    | `createCampaign`, `launchCampaign`, `endCampaign` (`store_admin`)                                                                                                                      |
+| Segments `segments/`   | `listSegments` (sort only; no filters in the API), `getSegment`, `previewSegment` (`store_staff`) | `createSegment` (`new/`), `updateSegment` (name, description, rules), `materializeSegment` (count before → after), `deleteSegment` (typed name), bulk refresh / delete (`store_admin`) |
+| Feeds `feeds/`         | `listFeeds`, `getFeed`, `listFeedItems` (`store_staff`)                                           | `publishFeed` (`store_admin`)                                                                                                                                                          |
 
 Every number on Overview comes from `attribution` rows and orders, computed in the core — never from a pixel or
 an ad platform's own figure. The page says so, because that is the whole point of the section.
+
+## Segments (#870 wave 1 item 6, D2)
+
+- **Only counts leave the server.** There is no members operation; the screens show the rules, the live count
+  (`previewSegment`) and the stored count — never who the members are.
+- **Edit** saves name, description and rules together; the action re-reads the segment and refuses ("reload,
+  nothing was saved") when its `updated_at` changed since the page was rendered, and keeps `template_id` as it
+  is. The page used to pass an inline async arrow as `save`, which is not a server action and cannot cross to a
+  client component; it binds `updateSegmentAction` now.
+- **Refresh** (`materializeSegment`, synchronous in the core despite the 202) reports the count before → after;
+  who joined or left is not known.
+- **Delete** needs the name typed; a 409 (a campaign that has not ended uses it) names those campaigns, read from
+  `listCampaigns` (5 pages at most; "possibly others" when not all were read). In bulk it is "skipped", not failed.
+- **New segment**: `previewSegment` needs an existing segment, so the count is offered after creating, and said.
 
 ## The rule builder
 

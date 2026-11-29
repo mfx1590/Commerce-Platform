@@ -1584,3 +1584,15 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
     action, which the exhaustiveness test now names explicitly rather than being loosened.
   - A `support` reader has no way to reach a bundle from anywhere on the page: asserted by href, not
     only by the panel being absent.
+
+### Added — #870 wave 1 item 6 (D2): segments — create, edit, refresh, delete, bulk (window 3; Fable review)
+
+- **Only counts leave the server:** the rules, the live count and the stored count; never who the members are (no members operation). No action returns a customer (tested on the bulk report).
+- **Edit** (store_admin): name, description and rules saved together from their current values. `updateSegmentAction` re-reads the segment and refuses — "changed since you opened it, so nothing was saved; reload" — when its `updated_at` differs from the one the page was rendered with; `template_id` is kept as it is. The rule builder now shows the server's own refusal message instead of a generic one. Fixed on the way: the page passed an inline async arrow as `save` (not a server action; it cannot cross to a client component); it binds the action now.
+- **Refresh members:** the count before → after ("120 → 134 members (+14)"), and that who joined or left is not reported.
+- **Delete** with the name typed (client and server). A 409 — a campaign that has not ended uses the segment — names those campaigns ("possibly others" when not every campaign could be read).
+- **New segment** (`segments/new`): name, description, rules; the count is offered on the segment's page after creating (`previewSegment` needs an existing segment), and said.
+- **Segments list:** bulk **Refresh members** (each row before → after) and **Delete…** (the count typed; a segment a live campaign uses is **skipped** with the campaign named, never failed). The API sorts segments but has no filters; said on the list.
+- Permissions: `deleteSegment` added to `MARKETING_PERMISSIONS`, pinned to the yaml; refused before any call, the read-back included.
+- Tests: `test/marketing/segments-edit.test.ts`, `test/marketing/segment-editor.test.tsx`. Mutation-checked: removing the stale check, dropping the template link, reporting "before" as "after", ignoring the typed name, naming ended campaigns, counting an in-use segment as failed, hiding the server's refusal — each fails a test.
+- The conditional-write gap (a change between the re-read and the PATCH) is #975.

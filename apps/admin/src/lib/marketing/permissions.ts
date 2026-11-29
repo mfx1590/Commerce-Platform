@@ -14,6 +14,8 @@ export const MARKETING_PERMISSIONS = {
   updateSegment: { relation: 'store_admin', object: 'store' },
   previewSegment: { relation: 'store_staff', object: 'store' },
   materializeSegment: { relation: 'store_admin', object: 'store' },
+  // Segment delete (#870 item 6, D2).
+  deleteSegment: { relation: 'store_admin', object: 'store' },
   createFeed: { relation: 'store_admin', object: 'store' },
   publishFeed: { relation: 'store_admin', object: 'store' },
 } as const satisfies Record<string, PermissionRule>;

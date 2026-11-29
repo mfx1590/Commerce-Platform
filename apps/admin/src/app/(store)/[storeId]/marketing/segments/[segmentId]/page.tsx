@@ -2,16 +2,22 @@ import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { ApiStatePanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { getMe } from '@/lib/api/admin';
-import { previewSegmentAction, updateSegmentAction } from '../../_actions';
+import {
+  deleteSegmentAction,
+  materializeSegmentAction,
+  previewSegmentAction,
+  updateSegmentAction,
+} from '../../_actions';
 import { getSegment } from '../../_api';
 import { MarketingNav } from '../../section-nav';
-import { toDraft, type SegmentRules } from '../_rules';
-import { RuleBuilder } from '../rule-builder';
+import { DeleteSegment, RefreshSegment, SegmentEditor } from './segment-editor';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * One segment: its rules, a live count, and the refresh.
+ * One segment: its name, description and rules (edited together, guarded against a stale save), a
+ * live count, the refresh (count before → after) and delete (#870 item 6, D2). Only counts are
+ * shown — never who the members are.
  *
  * Editing needs `store_admin` and the server enforces it; the relations from `GET /admin/me` only decide
  * whether the Save button is offered. A principal who edits anyway gets the refusal panel, which is more
@@ -51,14 +57,11 @@ export default async function SegmentDetailPage({
 
   // Bound on the server — an arrow wrapper does not cross the boundary (global gotcha).
   const preview = previewSegmentAction.bind(null, storeId, segmentId);
-  const save = canWrite
-    ? ((async (rules: SegmentRules) =>
-        updateSegmentAction(storeId, segmentId, {
-          name: segment.name,
-          description: segment.description ?? null,
-          rules,
-        })) as (rules: SegmentRules) => ReturnType<typeof updateSegmentAction>)
-    : undefined;
+  // Before #870 item 6 (D2) the page passed an inline async arrow here, which is not a server
+  // action and cannot cross to a client component. Bound actions only, now.
+  const update = updateSegmentAction.bind(null, storeId, segmentId, segment.updated_at);
+  const refresh = materializeSegmentAction.bind(null, storeId, segmentId);
+  const remove = deleteSegmentAction.bind(null, storeId, segmentId);
 
   return (
     <StoreSectionGuard storeId={storeId} id="marketing">
@@ -77,12 +80,18 @@ export default async function SegmentDetailPage({
               </span>
             }
           />
-          <CardBody>
-            <RuleBuilder
-              initial={toDraft(segment.rules)}
-              canEdit={canWrite}
+          <CardBody className="space-y-4">
+            {canWrite && (
+              <div className="border-line flex flex-wrap items-start justify-between gap-3 border-b pb-3">
+                <RefreshSegment refresh={refresh} />
+                <DeleteSegment name={segment.name} storeId={storeId} remove={remove} />
+              </div>
+            )}
+            <SegmentEditor
+              segment={segment}
+              canWrite={canWrite}
               preview={preview}
-              {...(save === undefined ? {} : { save })}
+              update={update}
             />
           </CardBody>
         </Card>

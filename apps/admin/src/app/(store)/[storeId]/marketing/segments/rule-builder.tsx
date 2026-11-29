@@ -30,7 +30,13 @@ export function RuleBuilder({
   canEdit,
   preview,
   save,
+  countUnavailable,
+  saveLabel = 'Save rules',
 }: {
+  /** The save button ("Create segment" on the new-segment page). */
+  saveLabel?: string;
+  /** Said instead of offering a count (the API previews existing segments only). */
+  countUnavailable?: string;
   initial: DraftGroup[];
   canEdit: boolean;
   /** Bound on the server: `(rules) => previewSegmentAction(storeId, segmentId, rules)`. */
@@ -40,9 +46,11 @@ export function RuleBuilder({
     refusal?: ActionRefusalInfo;
   }>;
   /** Bound on the server; omitted when the principal may not write. */
-  save?: (
-    rules: SegmentRules,
-  ) => Promise<{ status: 'success' | 'error'; refusal?: ActionRefusalInfo }>;
+  save?: (rules: SegmentRules) => Promise<{
+    status: 'success' | 'error';
+    formError?: string | null;
+    refusal?: ActionRefusalInfo | undefined;
+  }>;
 }) {
   const [groups, setGroups] = useState<DraftGroup[]>(initial);
   const [count, setCount] = useState<number | null>(null);
@@ -81,7 +89,7 @@ export function RuleBuilder({
       const result = await save(rules);
       if (result.status === 'error') {
         if (result.refusal) setRefusal(result.refusal);
-        else setMessage('The rules were refused. Check the fields above.');
+        else setMessage(result.formError ?? 'The rules were refused. Check the fields above.');
       } else {
         setMessage('Saved.');
       }
@@ -235,20 +243,24 @@ export function RuleBuilder({
       ) : null}
 
       <div className="border-line flex flex-wrap items-center gap-3 border-t pt-3">
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={runPreview}
-          disabled={!complete || isPending}
-        >
-          {isPending ? 'Counting…' : 'Count customers'}
-        </Button>
-        {save === undefined ? null : (
-          <Button size="sm" onClick={runSave} disabled={!complete || isPending}>
-            Save rules
+        {countUnavailable === undefined && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={runPreview}
+            disabled={!complete || isPending}
+          >
+            {isPending ? 'Counting…' : 'Count customers'}
           </Button>
         )}
-        {count === null ? (
+        {save === undefined ? null : (
+          <Button size="sm" onClick={runSave} disabled={!complete || isPending}>
+            {saveLabel}
+          </Button>
+        )}
+        {countUnavailable !== undefined ? (
+          <span className="text-muted text-sm">{countUnavailable}</span>
+        ) : count === null ? (
           <span className="text-muted text-sm">
             {complete
               ? 'The count is taken live and writes nothing.'
