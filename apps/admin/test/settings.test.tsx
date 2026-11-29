@@ -20,6 +20,7 @@ import {
 } from '@/lib/settings';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { SETTINGS_CARDS } from '@/lib/settings/fields';
 import { SEED, principals, type PrincipalKey } from './fixtures/principals';
 
 type Store = AdminComponents['Store'];
@@ -61,6 +62,9 @@ const api = vi.hoisted(() => ({
   listTaxRates: vi.fn(),
   listCategories: vi.fn(),
   listShippingOptions: vi.fn(),
+  // #870 item 7: the page now shows the store's own audit rows under the settings cards.
+  listAuditLog: vi.fn(),
+  listUsers: vi.fn(),
 }));
 vi.mock('@/lib/api/admin', () => api);
 
@@ -123,6 +127,8 @@ beforeEach(() => {
   api.listShippingOptions.mockResolvedValue(ok({ items: [] }));
   api.listCategories.mockResolvedValue(ok({ items: [] }));
   api.listApiKeys.mockResolvedValue(ok({ items: [existingKey, secondKey] }));
+  api.listAuditLog.mockResolvedValue(ok({ page: 1, limit: 20, total: 0, items: [] }));
+  api.listUsers.mockResolvedValue(ok({ page: 1, limit: 100, total: 0, items: [] }));
 });
 
 async function renderAs(role: PrincipalKey) {
@@ -588,5 +594,77 @@ describe('API keys: revoking asks first and never the last live key', () => {
   it('without canRevoke (store_staff never gets here; HQ passes none) there is no Revoke', () => {
     render(<ApiKeyList channels={channels} keys={[existingKey, secondKey]} />);
     expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+describe('the settings `updateStore` has always accepted (#870 item 7)', () => {
+  it('gives a store admin a form per card, with the value the store has now', async () => {
+    await renderAs('storeAdmin');
+
+    // One form per card, derived from the catalogue so adding a card does not need this edited:
+    // each save carries only that card's own paths.
+    for (const card of SETTINGS_CARDS) {
+      expect(screen.getByRole('form', { name: `${card.title} settings` })).toBeTruthy();
+    }
+    // Nothing under `tax` is in the fixture, so every tax field reads "not set (default: …)" —
+    // NOT "off" and not `table`. The #968 review made this the point: an absent path means the
+    // core's own default, and displaying it as a value is how a card ends up writing one.
+    const tax = screen.getByRole('form', { name: 'Tax settings' });
+    const inclusive = within(tax).getByLabelText('Prices include tax');
+    expect(inclusive).toHaveValue('');
+    expect(within(inclusive).getByRole('option', { selected: true })).toHaveTextContent(
+      /not set \(default: off/,
+    );
+    expect(within(tax).getByLabelText('Calculated by')).toHaveValue('');
+    // The refund ceiling is money: 5000 minor units in EUR, shown as an amount.
+    const refunds = screen.getByRole('form', { name: 'Refunds settings' });
+    expect(within(refunds).getByLabelText(/Support refund limit/)).toHaveValue('50.00');
+  });
+
+  it('shows the values to a support reader, with the relation needed to change them', async () => {
+    await renderAs('support');
+
+    expect(screen.queryByRole('form', { name: 'Tax settings' })).toBeNull();
+    // Still readable: a support user looking at a store should see how it is configured.
+    const card = document.getElementById('settings-refunds');
+    expect(card).not.toBeNull();
+    expect(card?.textContent).toContain('€50.00');
+    expect(card?.textContent).toMatch(/store_admin/);
+  });
+
+  it('shows a stored shipping.services read-only, and says it does nothing (#971 review)', async () => {
+    // Nothing in the core reads this path — the service list a carrier is asked for comes from the
+    // store's `shipping_option` rows — so it is not editable. But a store that already has one
+    // stored must still see it, and be told it has no effect, rather than have it quietly vanish.
+    api.getStore.mockResolvedValue(
+      ok({ ...store, settings: { ...store.settings, shipping: { services: ['ups_ground'] } } }),
+    );
+    await renderAs('storeAdmin');
+
+    const card = document.getElementById('settings-shipping');
+    expect(card?.textContent).toContain('ups_ground');
+    expect(card?.textContent).toMatch(/has no effect today/);
+    expect(card?.textContent).toMatch(/#972/);
+    // Read-only means read-only: no box for it, for anyone.
+    expect(screen.queryByLabelText(/Services offered/)).toBeNull();
+  });
+
+  it('says nothing about services when the store has none stored', async () => {
+    await renderAs('storeAdmin');
+    expect(document.getElementById('settings-shipping')?.textContent).not.toMatch(
+      /has no effect today/,
+    );
+  });
+
+  it('points each card at the store history it actually has', async () => {
+    await renderAs('storeAdmin');
+    const links = screen.getAllByRole('link', { name: 'History' });
+    expect(links.length).toBe(SETTINGS_CARDS.length);
+    for (const link of links) {
+      expect(link.getAttribute('href')).toBe(`/${STORE_ID}/settings?activity=1#activity`);
+    }
+    // The anchor and the panel exist, so the link is not a promise to nothing.
+    expect(document.getElementById('activity')).not.toBeNull();
+    expect(screen.getByText(/Who changed this store/)).toBeTruthy();
   });
 });

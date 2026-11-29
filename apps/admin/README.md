@@ -431,7 +431,11 @@ makes the product visible to shoppers, archive because `DELETE` is the verb even
 contract archives rather than hard-deletes — and both render what the server returned (`status`,
 `published_at`). Variants are created deliberately from the gap between the option matrix and what
 exists (one button per row, or "Create all N"), and edited inline (SKU, title, price per currency).
-`/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
+`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / bury per category or
+search query) with URL filters over the full list the API returns, an editor that picks products
+by name, bulk enable / disable / delete, a CSV, and "Publish to search", which reports each rule
+from the list read back afterwards (the API answers with counts only) and says when its counts
+disagree. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
 rather than dropping it, and is the source of the category picker.
 
 Every catalog mutation is a server action that calls the Admin API, which re-checks the operation's
@@ -560,13 +564,20 @@ customer ids, so the panel names the stores, links to each record, and says that
 records' names are not shown — reading one would be a second `getCustomer` behind a gate the
 reader may not hold on that store.
 
-**The GDPR export trail is shown; the bundle is not served.** `exportCustomer` and
-`listCustomerExports` are both `store_admin`, so a `support` reader is told as much and the trail is
-not fetched for them. `getCustomerExport` is deliberately not wrapped in `src/lib/api/admin.ts`:
-its 200 response _is_ one person's whole record as an attachment, so nothing in this app can pull
-it. The trail says who asked (a customer's self-service request is labelled, never named), what
+**The GDPR export trail, and handing a bundle over.** `exportCustomer` and `listCustomerExports`
+are both `store_admin`, so a `support` reader is told as much and the trail is not fetched for
+them. The trail says who asked (a customer's self-service request is labelled, never named), what
 became of the bundle, and how often it was downloaded. The staff-name lookup is `owner` on
 `organization:hq`, so it is skipped for a store admin instead of fetching a certain 403.
+
+A ready bundle is downloaded through `GET /{storeId}/customers/{customerId}/exports/{exportId}`,
+which gates on `store_admin` **in the handler** before fetching anything — a route is reachable by
+typing a URL, which a section guard cannot stop. `src/lib/customers/bundle.ts` reads the response
+as text and the handler streams it as an attachment: it is never parsed, rendered or logged, and
+the session token is attached server-side so nothing authenticating reaches a URL. A 410 becomes
+`export_expired` ("request a new export"), because a purged bundle is the normal end of its life.
+`mayAdministerCustomer` in `src/lib/customers/permissions.ts` is the single predicate the page and
+the route share, so the screen and the handler cannot disagree about who may do this.
 
 **A group is assigned by name**, through the same schema and the same action; the action's own
 `refuseUnlessPermitted('updateCustomer', storeId)` is the server-side check, and the core writes
@@ -689,6 +700,73 @@ prefix; choosing `paused` asked first (cancelled — the store stays active). As
 forms at all, every card read-only with the relation named, keys card the store_admin panel.
 No core defects found. Screenshots in [`docs/settings/`](./docs/settings/) — the revealed key is
 redacted in the DOM before capture; no key value is committed.
+
+### Store settings (#870 wave 1 item 7)
+
+`Store.settings` is `additionalProperties: true` in the contract: the paths the core reads live in
+`apps/core/src/modules/registry/settings-schema.ts` (`STORE_SETTINGS_SHAPES`), and its 422 names
+each offending path in `details.settings`. `src/lib/settings/fields.ts` mirrors that list per card,
+and `test/store-settings-drift.test.ts` reads the core's file as text and fails if either side moves
+— including when the core gains a path nobody has decided about. CONTRACT CHANGE #967 asks for the
+paths to be described in the yaml; the guard then reads that.
+
+**`updateStore` replaces the whole settings column**, so every save is a read-modify-write:
+re-read, deep-set only that card's paths into the settings as the core has them now, send the lot.
+A card that sent only its own group would delete every other module's keys. The form submits the
+`updated_at` it rendered and the action refuses a stale one, so a tab left open cannot undo another
+admin's change; one request's worth of window remains between the re-read and the PATCH, because
+the contract has no `If-Match`.
+
+**Only the fields someone changed are sent.** An absent path is not "off" or "empty" — the core
+has a default for it, and for `fraud.providers` that default is **both checks run**. A card that
+submitted every field would write `[]` for an absent `providers` the moment anyone pressed Save,
+switching fraud checking off on a store nobody had configured. So each field carries a
+`defaultLabel` (traced from the owning module's reader, not guessed), an absent value is shown as
+**"not set (default: …)"** rather than as a value, clearing a field **deletes the path**, and the
+request contains only the paths that differ from what the page rendered. The footer says how many.
+
+A **list** field (`shipping.carrier_account_ids`) is one entry per line and a **country map**
+(`fulfillment.routing.countries`) is `NL = wh-eu` per line; a line that parses as neither names
+itself rather than being dropped, and two lines for the same country are refused by name (the
+action upper-cases the keys and refuses an `nl` / `NL` collision too, because the core's own check
+accepts either case). An emptied list or map **clears the path** like every other kind: an empty
+`carrier_account_ids` would be stored as "no accounts", while absent means the carrier's own
+default. `fulfillment.routing.default` is a typed warehouse **code**, not a picker, because listing
+warehouses needs `operations` on the organization and a store admin would get a 403.
+
+**`shipping.services` is deliberately not editable.** The core parses it
+(`carrierConfigFor` → `StoreCarrierConfig.services`) and then reads it **nowhere**: the service list
+a carrier is asked for comes from the store's `shipping_option` rows (`rate-shopping.ts`), and
+`manual-provider.ts`'s `config.services` is its own `ManualCarrierConfig`. A stored value is shown
+read-only on the card, labelled as having no effect, with a pointer to issue #972; the drift guard
+pins the line that builds the real list, so the card can offer the field the day the core reads it.
+
+**The loose shapes are not the semantics, so the guard reads the owning module.**
+`settings-schema.ts` says `shipping.label_format` is a non-empty string and each parcel dimension a
+positive integer. What the core DOES with them is in `shipping/config.ts`: `labelFormatOf` accepts
+only `pdf` / `png` / `zpl` and silently falls back to `pdf` (so the field is an enum, not a text
+box), and `parcelOf` returns `null` unless **all four** dimensions are set, falling back to
+30×20×10 cm / 1000 g (so three of four is a silent no-op, and the action refuses a partial parcel
+while still allowing the one field that completes one). Every `defaultLabel` is a claim about
+another module, so `test/store-settings-drift.test.ts` pins those readers too —
+`shipping/config.ts`, `easypost-provider.ts` and `fulfillment/registry.ts` — and fails when one
+moves.
+
+**Consequential changes are confirmed against a diff**: money (`support_refund_limit_minor`,
+`tax.prices_include_tax`), `tax.shipping_taxable`, the fraud rules and
+`shipping.carrier_account_ids`. The dialog is in the form, but the **action** refuses an
+unconfirmed change to those paths — the check is not the UI. The confirmation is the
+`[{path, to}]` list the dialog showed, and the action refuses unless it matches the changes it
+recomputes from the store it just re-read, so a confirmation cannot be reused for a different
+value; editing any field withdraws it.
+
+Money is minor units on the wire and an amount on screen, in the store's currency. The refund
+ceiling is the exception worth knowing: the core compares it against the refund amount as a plain
+integer **without converting** (`apps/core/src/modules/payments/refunds.ts`), so on an order in
+another currency it means that many minor units of _that_ currency. The card says so; issue #969
+asks for the comparison to carry a currency.
+
+Below `store_admin` every value is still shown, read-only, with the relation needed to change it.
 
 ## HQ › Finance (issue #851; Accounting API 0.1.0)
 
