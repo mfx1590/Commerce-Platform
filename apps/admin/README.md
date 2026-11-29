@@ -731,8 +731,41 @@ Three things that are easy to get wrong, so they are enforced rather than docume
 **`rules` is a read-modify-write.** `updateShippingOption` replaces the whole jsonb
 (`rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END`) and the column is free-form, so a
 patch sets the four keys over the option's current rules and keeps anything else. A caller that does
-not edit rules — the Deactivate button, the readiness quick create — passes none, and the jsonb is
-left alone; without that, deactivating an option would wipe its free-shipping threshold.
+not edit rules — the readiness quick create — passes none, and the jsonb is left alone.
+
+**Nothing is written that the reader did not type, and nothing at all by (de)activating.** This went
+wrong twice before it was right (#977 review):
+
+1. the deactivate payload left the rules out, so switching an option off **wiped** its
+   free-shipping threshold;
+2. then it carried the rules — read when the page was rendered — so switching an option off wrote a
+   **stale snapshot** back over whatever another admin had changed since. A lost update instead of a
+   wipe.
+
+So `is_active` has its own action (`setShippingOptionActiveAction`) that sends `is_active` and
+nothing else. It cannot overwrite a field it never read, and it works on a legacy row whose stored
+values would not pass the form's schema today — such a row could otherwise never be switched off.
+
+The edit form submits **the baseline it was rendered with** alongside what was typed. The action
+re-reads the option, refuses with "this option changed since you opened it" when its own copy no
+longer matches that baseline, and then patches only the fields where typed ≠ baseline. That is
+#968's `updated_at` check done field-wise, and it is field-wise because `ShippingOption` carries no
+version token in the contract at all (noted on #870).
+
+**Two changes are confirmed against a diff first:** a free-shipping threshold that is **set** or
+**lowered** (always when it is 0, which is every cart), and `live` toggled either way. The
+confirmation is the `{ path, to }` list the dialog showed, and the action recomputes it from the
+baseline it just validated, so a dialog that said "free over ¥0" cannot authorise anything else. A
+higher threshold, a cleared one, a minimum subtotal and a weight limit need no confirmation: each
+can only make the option apply less often or cost more.
+
+**Live pricing is shopped from the STORE's integration**, not from the option's carrier:
+`rate-shopping.ts` resolves the provider with `carrierConfigFor(store.settings).provider` and then
+matches each rate to an option on **service and carrier**. So the hint names the integration that
+will be asked and warns when the option's carrier could not match a rate from it. It is a warning
+and not a refusal on purpose: the built-in `manual` provider does quote (its own table, a base plus
+a charge per started kilogram) and its rates carry `carrier: 'manual'`, so `live` with carrier
+`manual` is a real configuration — weight-based pricing instead of a flat amount.
 
 `test/shipping-option-rules-drift.test.ts` pins each of those readers, so the form cannot keep
 claiming behaviour the core has stopped having.

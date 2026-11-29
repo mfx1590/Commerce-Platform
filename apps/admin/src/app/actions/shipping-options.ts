@@ -12,11 +12,14 @@ import {
   shippingOptionUpdateSchema,
   toShippingOptionPatch,
   type ShippingOptionCreateValues,
-  type ShippingOptionUpdateValues,
   LIVE_WITHOUT_SERVICE,
   liveNeedsService,
   parseRuleValues,
   type RuleFormValues,
+  changedFields,
+  consequentialOptionChanges,
+  optionFormValues,
+  type OptionFormValues,
 } from '@/lib/shipping-options';
 
 /**
@@ -123,7 +126,12 @@ async function currentOptions(
 export async function updateShippingOptionAction(
   storeId: string,
   optionId: string,
-  values: Omit<ShippingOptionUpdateValues, 'currency'> & RuleFormValues,
+  /** What the form was rendered with, so a concurrent change can be detected. */
+  baseline: OptionFormValues,
+  /** What is in the boxes now. */
+  typed: OptionFormValues,
+  /** The `{ path, to }` entries the reader was shown and agreed to; `[]` when none were needed. */
+  confirmed: readonly { path: string; to: string }[] = [],
 ): Promise<ActionResult<ShippingOption | null>> {
   const refused = await refuseUnlessPermitted('updateShippingOption', storeId);
   if (refused !== null) return refused;
@@ -134,33 +142,104 @@ export async function updateShippingOptionAction(
   if (current === undefined) {
     return invalid('That shipping option was not found — it may belong to another store.');
   }
+
+  /*
+   * The lost-update check (#977 review). `ShippingOption` carries no version token in the contract,
+   * so the baseline the form was rendered with IS the token: if the option has moved since, this
+   * save would write fields nobody looked at — which is exactly what the old payload did when it
+   * sent a rules snapshot back. Field-wise #968.
+   */
+  const now = optionFormValues(current);
+  const moved = changedFields(now, baseline);
+  if (moved.length > 0) {
+    return invalid(
+      'This option changed since you opened it, so nothing was saved: somebody else edited it, or another tab did. Reload and make the change again.',
+    );
+  }
+
+  const edited = changedFields(baseline, typed);
+  if (edited.length === 0) return { status: 'success', data: null };
+
   const parsed = shippingOptionUpdateSchema.safeParse({
-    ...values,
+    ...typed,
     currency: current.price.currency,
   });
   if (!parsed.success) return fieldErrorsOf(parsed.error);
   // In the STORED currency, like the price: a page held open while the option changed must not read
   // a threshold with the wrong number of digits.
-  const rules = parseRuleValues(values, current.price.currency);
+  const rules = parseRuleValues(typed, current.price.currency);
   if (!rules.ok) return { status: 'error', fieldErrors: rules.errors, formError: null };
   if (liveNeedsService({ service: parsed.data.service, rules: rules.rules })) {
     return { status: 'error', fieldErrors: { service: LIVE_WITHOUT_SERVICE }, formError: null };
   }
-  const patch = toShippingOptionPatch(current, { ...parsed.data, rules: rules.rules });
+
+  // The confirmation names what was confirmed, and is recomputed here from the baseline this
+  // action just validated — a dialog that said "free over €0" cannot authorise anything else.
+  const needed = consequentialOptionChanges(baseline, typed, current.price.currency);
+  if (needed.length > 0) {
+    const asked = JSON.stringify(
+      [...needed].sort((a, b) => a.path.localeCompare(b.path)).map((c) => [c.path, c.to]),
+    );
+    const agreed = JSON.stringify(
+      [...confirmed].sort((a, b) => a.path.localeCompare(b.path)).map((c) => [c.path, c.to]),
+    );
+    if (asked !== agreed) {
+      return invalid(
+        'This change is not the one that was confirmed — it may have moved since you were asked. Nothing was saved; reload and try again.',
+      );
+    }
+  }
+
+  // Only the fields the reader actually typed into: `rules` only when a rule field was edited, so
+  // an unrelated save never rewrites the jsonb.
+  const touchedRules = edited.some((field) => RULE_FORM_FIELDS.includes(field as never));
+  const patch = toShippingOptionPatch(current, {
+    ...(edited.includes('name') ? { name: parsed.data.name } : {}),
+    ...(edited.includes('price') ? { price_minor: parsed.data.price_minor } : {}),
+    ...(edited.includes('countries') ? { countries: parsed.data.countries } : {}),
+    ...(edited.includes('carrier') ? { carrier: parsed.data.carrier } : {}),
+    ...(edited.includes('service') ? { service: parsed.data.service } : {}),
+    ...(edited.includes('sales_channel_id')
+      ? { sales_channel_id: parsed.data.sales_channel_id }
+      : {}),
+    ...(touchedRules ? { rules: rules.rules } : {}),
+  });
   if (patch === null) return { status: 'success', data: null };
   const result = await updateShippingOption(storeId, optionId, patch);
   if (!result.ok) {
-    return actionError(
-      describeShippingOptionError(result, [
-        'name',
-        'price',
-        'carrier',
-        'service',
-        'countries',
-        'is_active',
-      ]),
-      refusalOf(result.status, result.error),
-    );
+    return actionError(describeShippingOptionError(result), refusalOf(result.status, result.error));
+  }
+  revalidateOptions(storeId);
+  return { status: 'success', data: result.data };
+}
+
+/** The rule inputs, so a save can tell "a rule was edited" from "something else was". */
+const RULE_FORM_FIELDS = [
+  'min_subtotal',
+  'max_weight_g',
+  'free_over_subtotal',
+  'live',
+] as const satisfies ReadonlyArray<keyof OptionFormValues>;
+
+/**
+ * Activate or deactivate, and **nothing else** (#977 review).
+ *
+ * It sends `is_active` alone, so it cannot overwrite a field another admin changed since this page
+ * was rendered — the old payload re-sent the whole option, including a snapshot of its rules. It
+ * also works on a row whose stored values would not pass the form's schema today: such a row could
+ * otherwise never be deactivated, which is the one thing you always want to be able to do.
+ */
+export async function setShippingOptionActiveAction(
+  storeId: string,
+  optionId: string,
+  isActive: boolean,
+): Promise<ActionResult<ShippingOption | null>> {
+  const refused = await refuseUnlessPermitted('updateShippingOption', storeId);
+  if (refused !== null) return refused;
+  if (!UUID.safeParse(optionId).success) return invalid('That shipping option is not valid.');
+  const result = await updateShippingOption(storeId, optionId, { is_active: isActive });
+  if (!result.ok) {
+    return actionError(describeShippingOptionError(result), refusalOf(result.status, result.error));
   }
   revalidateOptions(storeId);
   return { status: 'success', data: result.data };
@@ -219,7 +298,14 @@ export async function createCountryShippingOptionAction(
       sales_channel_id: existing.sales_channel_id ?? '',
     });
     if (!parsed.success) return fieldErrorsOf(parsed.error);
-    const patch = toShippingOptionPatch(existing, parsed.data) ?? { is_active: true };
+    // Name, price, countries and `is_active` only: the three carrier fields are passed back as they
+    // are read, so they are never part of the patch even if the row has moved since.
+    const patch = toShippingOptionPatch(existing, {
+      name: parsed.data.name,
+      price_minor: parsed.data.price_minor,
+      countries: parsed.data.countries,
+      is_active: true,
+    }) ?? { is_active: true };
     const result = await updateShippingOption(storeId, existing.id, patch);
     if (!result.ok) {
       return actionError(

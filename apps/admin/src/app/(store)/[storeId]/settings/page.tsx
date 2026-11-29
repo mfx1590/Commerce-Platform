@@ -30,7 +30,7 @@ import {
   type SettingsPermissions,
 } from '@/lib/settings';
 import { mayManageTaxRates } from '@/lib/tax-rates';
-import { mayManageShippingOptions } from '@/lib/shipping-options';
+import { mayManageShippingOptions, storeShippingProvider } from '@/lib/shipping-options';
 import {
   CreateShippingOptionForm,
   ShippingOptionsTable,
@@ -107,6 +107,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ store
 
   const canManageTax = principal.ok && mayManageTaxRates(principal.data, storeId);
   const canManageShipping = principal.ok && mayManageShippingOptions(principal.data, storeId);
+
   const [store, domains, channels, keys, taxRates, categories, shippingOptions] = await Promise.all(
     [
       getStore(storeId),
@@ -119,6 +120,8 @@ export default async function SettingsPage({ params }: { params: Promise<{ store
       listShippingOptions(storeId),
     ],
   );
+  // Which integration live shipping rates would actually come from, for the option hints.
+  const storeProvider = store.ok ? storeShippingProvider(store.data.settings) : undefined;
   const categoryOptions = categories.ok
     ? categories.data.items.map((c) => ({ id: c.id, name: c.name }))
     : [];
@@ -224,6 +227,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ store
                 storeId={storeId}
                 options={shippingOptions.data.items}
                 channels={channels.ok ? channels.data.items : []}
+                {...(storeProvider === undefined ? {} : { storeProvider })}
                 canManage={canManageShipping}
                 locale={store.ok ? store.data.default_locale : 'en-GB'}
               />

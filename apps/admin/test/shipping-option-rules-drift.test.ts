@@ -28,11 +28,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { RULE_KEYS, liveNeedsService } from '@/lib/shipping-options';
+import { RULE_KEYS, carrierCanMatch, liveNeedsService } from '@/lib/shipping-options';
 
 const RATE_SHOPPING = resolve(
   process.cwd(),
   '../../apps/core/src/modules/shipping/rate-shopping.ts',
+);
+const MANUAL_PROVIDER = resolve(
+  process.cwd(),
+  '../../apps/core/src/modules/shipping/manual-provider.ts',
 );
 const REGISTRY = resolve(process.cwd(), '../../apps/core/src/modules/registry/shipping-options.ts');
 
@@ -100,5 +104,48 @@ describe('the rules this app edits are the rules the core reads', () => {
     expect(readFileSync(REGISTRY, 'utf8')).toContain(
       'rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END,',
     );
+  });
+});
+
+/**
+ * Where live rates actually come from — the claim the live-pricing hint makes.
+ *
+ * The #977 review asked for `live` + carrier `manual` to be refused as meaningless. It is not:
+ * rates are shopped from the **store's** integration (`settings.shipping.provider`), the built-in
+ * `manual` provider DOES quote (its own table: a base plus a charge per started kilogram), and its
+ * rates carry `carrier: 'manual'` by default, which `sameCarrier` matches against an option whose
+ * carrier is `manual`. So on the default provider, `live` + `manual` gives weight-based pricing
+ * instead of the flat amount — a real configuration, not a mistake.
+ *
+ * What IS true is that the option's carrier has to match a rate the STORE's provider returns, or
+ * the option silently keeps its flat price. So the form names the provider and warns, instead of
+ * refusing. These assertions are what make that warning honest.
+ */
+describe('live pricing comes from the store’s provider, not the option’s carrier', () => {
+  const shopping = readFileSync(RATE_SHOPPING, 'utf8');
+
+  it('pins that the provider is resolved from the store settings', () => {
+    expect(shopping).toContain('const config = carrierConfigFor(store.settings);');
+    expect(shopping).toContain('const provider = providerForStore(store, config);');
+    expect(shopping).toContain('const registered = carrierProvider(config.provider);');
+  });
+
+  it('pins that a rate is matched to an option on service AND carrier', () => {
+    expect(shopping).toContain(
+      '(rate) => rate.service === row.service && sameCarrier(rate.carrier, row.carrier),',
+    );
+    // A prefix match either way, which is why `manual` matches `manual` and `UPS` matches `UPSX`.
+    expect(shopping).toContain('return a === b || a.startsWith(b) || b.startsWith(a);');
+  });
+
+  it('pins that the manual provider really does quote, so live + manual is not refused', () => {
+    const manual = readFileSync(MANUAL_PROVIDER, 'utf8');
+    // Its own price table, and its rates name `manual` as the carrier by default.
+    expect(manual).toContain('perKgMinor');
+    expect(manual).toContain("carrier: 'manual',");
+    expect(carrierCanMatch('manual', 'manual')).toBe(true);
+    // Against a real integration the carriers are real (UPS, DHL), so the form warns rather than
+    // claiming to know: it cannot tell which carriers an EasyPost account will return.
+    expect(carrierCanMatch('manual', 'easypost')).toBe(true);
   });
 });

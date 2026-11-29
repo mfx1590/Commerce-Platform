@@ -116,11 +116,12 @@ export function parseRuleValues(
 
   const weight = values.max_weight_g.trim();
   if (weight !== '') {
-    const grams = Number(weight);
-    if (!Number.isInteger(grams) || grams < 0) {
+    // Digits only, deliberately: `Number()` accepts `1e3`, `0x10`, ` 12 ` and `Infinity`, and the
+    // core would then either store something nobody typed or drop the rule entirely (#977 review).
+    if (!/^[0-9]+$/.test(weight) || !Number.isSafeInteger(Number(weight))) {
       errors.max_weight_g = 'A whole number of grams, 0 or more. Leave empty for no weight limit.';
     } else {
-      rules.max_weight_g = grams;
+      rules.max_weight_g = Number(weight);
     }
   }
 
@@ -165,6 +166,135 @@ export function withRules(current: unknown, next: RulesPatch): Record<string, un
   }
   return merged;
 }
+
+/**
+ * `settings.shipping.provider`, when the store has one.
+ *
+ * Live rates are shopped from the **store's** integration, not from an option's `carrier`
+ * (`rate-shopping.ts` resolves the provider with `carrierConfigFor(store.settings).provider`), so
+ * the live-pricing hint names it. Read here rather than with the settings catalogue, which belongs
+ * to #870 item 7's own PRs and is not on main yet.
+ */
+export function storeShippingProvider(settings: unknown): string | undefined {
+  const root = settings !== null && typeof settings === 'object' ? settings : {};
+  const shipping = (root as Record<string, unknown>)['shipping'];
+  const provider =
+    shipping !== null && typeof shipping === 'object'
+      ? (shipping as Record<string, unknown>)['provider']
+      : undefined;
+  return typeof provider === 'string' && provider.trim() !== '' ? provider.trim() : undefined;
+}
+
+/**
+ * Whether a rate from `provider` could match an option whose carrier is `carrier`.
+ *
+ * Mirrors the core's `sameCarrier` (a prefix match, either way) against the provider name, which is
+ * what the built-in providers report as a rate's carrier. It is a HINT, not a rule: EasyPost
+ * reports real carriers (`UPS`, `DHL`), so a non-match there is normal and the text says "would
+ * keep its flat price" rather than refusing anything.
+ */
+export function carrierCanMatch(carrier: string, provider: string): boolean {
+  const a = carrier.trim().toLowerCase();
+  const b = provider.trim().toLowerCase();
+  if (a === '' || b === '') return true;
+  if (b !== 'manual') return true; // a real carrier's rates name the carrier, not the integration
+  return a === b || a.startsWith(b) || b.startsWith(a);
+}
+
+// ------------------------------------------------- the form's values, and the lost-update guard
+
+/** Every field of the edit form, as strings, exactly as the form holds them. */
+export interface OptionFormValues extends RuleFormValues {
+  name: string;
+  price: string;
+  countries: string;
+  carrier: string;
+  service: string;
+  sales_channel_id: string;
+}
+
+/**
+ * The option as the form would render it. This is the **baseline**: the form submits it alongside
+ * what was typed, and the action refuses the save when its own re-read does not match — the
+ * field-wise version of #968's `updated_at` check, needed because `ShippingOption` carries no
+ * version token in the contract at all.
+ */
+export function optionFormValues(option: ShippingOptionLike): OptionFormValues {
+  const currency = option.price.currency;
+  return {
+    name: option.name,
+    price: formatMoneyInput(option.price.amount_minor, currency),
+    countries: option.countries.join(', '),
+    carrier: option.carrier,
+    service: option.service ?? '',
+    sales_channel_id: option.sales_channel_id ?? '',
+    ...ruleFormValues(option.rules, currency),
+  };
+}
+
+/** What `optionFormValues` needs: the option as the API returns it. */
+export interface ShippingOptionLike {
+  name: string;
+  price: { amount_minor: number; currency: string };
+  carrier: string;
+  service: string | null;
+  sales_channel_id: string | null;
+  rules: Record<string, unknown>;
+  countries: string[];
+}
+
+/** The fields where two form states differ, by form key. */
+export function changedFields(
+  baseline: OptionFormValues,
+  typed: OptionFormValues,
+): Array<keyof OptionFormValues> {
+  return (Object.keys(baseline) as Array<keyof OptionFormValues>).filter(
+    (key) => baseline[key] !== typed[key],
+  );
+}
+
+/**
+ * The changes a reader must confirm against a diff before they are saved (#977 review).
+ *
+ * Only the two that give shipping away or hand pricing to a carrier:
+ *
+ * - `free_over_subtotal` when it is **set** or **lowered** — more carts ship free than before — and
+ *   **always** when it is 0, which is every cart in the store;
+ * - `live` either way: switching it on hands the price to the carrier, and switching it off takes
+ *   it back to a flat amount that may be years old.
+ *
+ * A higher threshold, a cleared one, `min_subtotal` and the weight limit are not here: each of
+ * those can only ever make the option apply less often or cost more.
+ */
+export function consequentialOptionChanges(
+  baseline: OptionFormValues,
+  typed: OptionFormValues,
+  currency: string,
+): Array<{ path: string; to: string }> {
+  const out: Array<{ path: string; to: string }> = [];
+
+  if (typed.free_over_subtotal !== baseline.free_over_subtotal) {
+    const before = parseMoney(baseline.free_over_subtotal, currency);
+    const after = parseMoney(typed.free_over_subtotal, currency);
+    const lowered = before.ok && after.ok && after.amountMinor < before.amountMinor;
+    const set = baseline.free_over_subtotal.trim() === '' && typed.free_over_subtotal.trim() !== '';
+    const everyCart = after.ok && after.amountMinor === 0;
+    if (set || lowered || everyCart) {
+      out.push({ path: 'free_over_subtotal', to: typed.free_over_subtotal });
+    }
+  }
+
+  if (typed.live !== baseline.live) {
+    out.push({ path: 'live', to: typed.live ? 'on' : 'off' });
+  }
+
+  return out;
+}
+
+/** True when a save needs the confirm step. */
+export const optionNeedsConfirmation = (
+  changes: readonly { path: string; to: string }[],
+): boolean => changes.length > 0;
 
 // ---------------------------------------------------------------------------- forms
 
@@ -333,31 +463,42 @@ export interface ShippingOptionPatch {
 /**
  * Only what changed — the contract's patch needs at least one property, and a field sent unchanged
  * is still a write the audit would record. Null when nothing changed.
+ *
+ * **Every field is optional**, and that is the point (#977 review). A caller that only flips
+ * `is_active` passes only `is_active`: it then cannot overwrite a field another admin changed since
+ * the page was rendered, and it works on a legacy row whose stored values would not pass today's
+ * form schema — such a row could otherwise never be deactivated at all.
  */
 export function toShippingOptionPatch(
   current: ShippingOptionCurrent,
   next: {
-    name: string;
-    price_minor: number;
-    carrier: string;
-    service: string | null;
-    sales_channel_id: string | null;
+    name?: string;
+    price_minor?: number;
+    carrier?: string;
+    service?: string | null;
+    sales_channel_id?: string | null;
     /** Omitted by a caller that does not edit rules, so the stored jsonb is left exactly as it is. */
     rules?: RulesPatch;
-    countries: string[];
-    is_active: boolean;
+    countries?: string[];
+    is_active?: boolean;
   },
 ): ShippingOptionPatch | null {
   const patch: ShippingOptionPatch = {};
-  if (next.name !== current.name) patch.name = next.name;
-  if (next.price_minor !== current.price.amount_minor) patch.price_minor = next.price_minor;
-  if (next.carrier !== current.carrier) patch.carrier = next.carrier;
-  if (next.service !== current.service) patch.service = next.service;
-  if (next.sales_channel_id !== current.sales_channel_id) {
+  if (next.name !== undefined && next.name !== current.name) patch.name = next.name;
+  if (next.price_minor !== undefined && next.price_minor !== current.price.amount_minor) {
+    patch.price_minor = next.price_minor;
+  }
+  if (next.carrier !== undefined && next.carrier !== current.carrier) patch.carrier = next.carrier;
+  if (next.service !== undefined && next.service !== current.service) patch.service = next.service;
+  if (next.sales_channel_id !== undefined && next.sales_channel_id !== current.sales_channel_id) {
     patch.sales_channel_id = next.sales_channel_id;
   }
-  if (next.countries.join(',') !== current.countries.join(',')) patch.countries = next.countries;
-  if (next.is_active !== current.is_active) patch.is_active = next.is_active;
+  if (next.countries !== undefined && next.countries.join(',') !== current.countries.join(',')) {
+    patch.countries = next.countries;
+  }
+  if (next.is_active !== undefined && next.is_active !== current.is_active) {
+    patch.is_active = next.is_active;
+  }
   // Rules are sent as a whole object or not at all, because the column is replaced wholesale. The
   // merge keeps every key this app does not own, and the comparison is on the MERGED object, so a
   // form that re-submits the same rules is not a write.

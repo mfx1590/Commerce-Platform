@@ -30,6 +30,7 @@ const shipActions = vi.hoisted(() => ({
   createShippingOptionAction: vi.fn(),
   createCountryShippingOptionAction: vi.fn(),
   updateShippingOptionAction: vi.fn(),
+  setShippingOptionActiveAction: vi.fn(),
 }));
 vi.mock('@/app/actions/shipping-options', () => shipActions);
 
@@ -160,7 +161,7 @@ describe('Store settings › Shipping options', () => {
   });
 
   it('deactivating on a live store, refused by the core, is said in words and stays listed', async () => {
-    shipActions.updateShippingOptionAction.mockResolvedValue({
+    shipActions.setShippingOptionActiveAction.mockResolvedValue({
       status: 'error',
       fieldErrors: {},
       formError:
@@ -170,19 +171,13 @@ describe('Store settings › Shipping options', () => {
     render(<ShippingOptionsTable storeId={STORE} options={[option()]} canManage locale="en-GB" />);
     await user.click(screen.getByRole('button', { name: 'Deactivate Standard (standard)' }));
 
-    expect(shipActions.updateShippingOptionAction).toHaveBeenCalledWith(STORE, option().id, {
-      name: 'Standard',
-      price: '1980',
-      countries: 'JP',
-      carrier: 'manual',
-      service: '',
-      sales_channel_id: '',
-      min_subtotal: '',
-      max_weight_g: '',
-      free_over_subtotal: '',
-      live: false,
-      is_active: false,
-    });
+    // `is_active` alone: nothing else can be overwritten by this click (#977 review).
+    expect(shipActions.setShippingOptionActiveAction).toHaveBeenCalledWith(
+      STORE,
+      option().id,
+      false,
+    );
+    expect(shipActions.updateShippingOptionAction).not.toHaveBeenCalled();
     expect(
       await screen.findByText(/would leave JP without an active shipping option/),
     ).toBeInTheDocument();
@@ -201,27 +196,35 @@ describe('Store settings › Shipping options', () => {
     await user.type(price, '2200');
     await user.type(within(form).getByLabelText('Countries'), ', KR');
     await user.click(within(form).getByRole('button', { name: 'Save' }));
-    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[2]).toEqual({
+    // The baseline the form was rendered with goes along with what was typed, so the action can
+    // refuse a save on an option that moved since (#977 review).
+    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[2]).toMatchObject({
+      name: 'Standard',
+      price: '1980',
+      countries: 'JP',
+    });
+    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[3]).toMatchObject({
       name: 'Standard',
       price: '2200',
       countries: 'JP, KR',
-      carrier: 'manual',
-      service: '',
-      sales_channel_id: '',
-      min_subtotal: '',
-      max_weight_g: '',
-      free_over_subtotal: '',
-      live: false,
-      is_active: true,
     });
+    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[4]).toEqual([]);
     expect(refresh).toHaveBeenCalled();
   });
 
-  it('deactivating carries the stored rules, so a threshold is not wiped by the click', async () => {
-    // The trap this guards: `updateShippingOption` REPLACES the whole `rules` jsonb, so a payload
-    // that left the rules out would deactivate the option and lose its free-shipping threshold in
-    // the same click. (De)activate sends the option exactly as it is, apart from `is_active`.
-    shipActions.updateShippingOptionAction.mockResolvedValue({ status: 'success', data: option() });
+  it('deactivating sends is_active and nothing else, so no stale field can be written', async () => {
+    /*
+     * Two bugs, in sequence, and this is the test for the second.
+     *
+     * First the payload left the rules out, so deactivating WIPED the free-shipping threshold.
+     * Then it carried the rules — read when the page rendered — so deactivating wrote a stale
+     * snapshot back over whatever another admin had changed since: a lost update rather than a
+     * wipe (#977 review). The fix is to send neither: `is_active` has its own action.
+     */
+    shipActions.setShippingOptionActiveAction.mockResolvedValue({
+      status: 'success',
+      data: option(),
+    });
     const withRules = {
       ...option(),
       service: 'UPSGround',
@@ -231,13 +234,12 @@ describe('Store settings › Shipping options', () => {
     render(<ShippingOptionsTable storeId={STORE} options={[withRules]} canManage locale="en-GB" />);
     await user.click(screen.getByRole('button', { name: 'Deactivate Standard (standard)' }));
 
-    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[2]).toMatchObject({
-      is_active: false,
-      service: 'UPSGround',
-      // JPY has no decimals, so 10,000 minor units reads as 10000.
-      free_over_subtotal: '10000',
-      live: true,
-    });
+    expect(shipActions.setShippingOptionActiveAction).toHaveBeenCalledWith(
+      STORE,
+      option().id,
+      false,
+    );
+    expect(shipActions.updateShippingOptionAction).not.toHaveBeenCalled();
   });
 
   it('edits the carrier fields and the rules, in the option’s own currency', async () => {
@@ -252,11 +254,66 @@ describe('Store settings › Shipping options', () => {
     await user.click(within(form).getByLabelText(/Price from the carrier/));
     await user.click(within(form).getByRole('button', { name: 'Save' }));
 
-    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[2]).toMatchObject({
+    // Both of these are consequential, so the dialog comes first and nothing is sent yet.
+    const dialog = screen.getByRole('group', { name: /Confirm the Standard \(standard\) change/ });
+    expect(within(dialog).getByText('Free over subtotal')).toBeInTheDocument();
+    expect(within(dialog).getByText('Price from the carrier')).toBeInTheDocument();
+    expect(shipActions.updateShippingOptionAction).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Yes, save it' }));
+    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[3]).toMatchObject({
       service: 'UPSGround',
       free_over_subtotal: '10000',
       live: true,
     });
+    // The confirmation names what it confirmed, and the action recomputes it.
+    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[4]).toEqual([
+      { path: 'free_over_subtotal', to: '10000' },
+      { path: 'live', to: 'on' },
+    ]);
+  });
+
+  it('a weight limit is saved without interrupting anyone', async () => {
+    shipActions.updateShippingOptionAction.mockResolvedValue({ status: 'success', data: option() });
+    const user = userEvent.setup();
+    render(<ShippingOptionsTable storeId={STORE} options={[option()]} canManage locale="en-GB" />);
+    await user.click(screen.getByRole('button', { name: 'Edit Standard (standard)' }));
+    const form = screen.getByRole('form', { name: 'Edit Standard (standard)' });
+    await user.type(within(form).getByLabelText('Up to weight (g)'), '2000');
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+    expect(screen.queryByRole('group', { name: /Confirm/ })).toBeNull();
+    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[4]).toEqual([]);
+  });
+
+  it('flags live pricing with no service, before anything is sent', async () => {
+    const user = userEvent.setup();
+    render(<ShippingOptionsTable storeId={STORE} options={[option()]} canManage locale="en-GB" />);
+    await user.click(screen.getByRole('button', { name: 'Edit Standard (standard)' }));
+    const form = screen.getByRole('form', { name: 'Edit Standard (standard)' });
+    await user.click(within(form).getByLabelText(/Price from the carrier/));
+
+    expect(within(form).getByRole('alert')).toHaveTextContent(/Add a carrier service/);
+  });
+
+  it('names the integration live rates actually come from', async () => {
+    const user = userEvent.setup();
+    render(
+      <ShippingOptionsTable
+        storeId={STORE}
+        options={[{ ...option(), service: 'UPSGround' }]}
+        storeProvider="easypost"
+        canManage
+        locale="en-GB"
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Edit Standard (standard)' }));
+    const form = screen.getByRole('form', { name: 'Edit Standard (standard)' });
+    await user.click(within(form).getByLabelText(/Price from the carrier/));
+
+    // Rates are shopped from the STORE's integration, not from the option's carrier, and the two
+    // have to agree or the option silently keeps its flat price.
+    expect(within(form).getByText(/Rates come from this store/)).toHaveTextContent(/easypost/);
   });
 
   it('offers the store’s channels as a picker, not a uuid box', async () => {

@@ -105,7 +105,7 @@ beforeEach(() => {
 const calls = {
   createShippingOption: () => actions.createShippingOptionAction(STORE, create),
   updateShippingOption: () =>
-    actions.updateShippingOptionAction(STORE, OPTION, { ...edit, name: 'Express' }),
+    actions.updateShippingOptionAction(STORE, OPTION, edit, { ...edit, name: 'Express' }),
 } as const;
 
 describe('the shipping-option table is the x-permission admin-api.yaml carries', () => {
@@ -162,7 +162,7 @@ describe('each shipping-option action refuses, server-side, before the API', () 
   });
 
   it('non-uuid ids never reach the API', async () => {
-    expect((await actions.updateShippingOptionAction(STORE, 'x', edit)).status).toBe('error');
+    expect((await actions.updateShippingOptionAction(STORE, 'x', edit, edit)).status).toBe('error');
     expect((await actions.createShippingOptionAction('x', create)).status).toBe('error');
     expect(api.updateShippingOption).not.toHaveBeenCalled();
     expect(api.createShippingOption).not.toHaveBeenCalled();
@@ -231,7 +231,7 @@ describe('createShippingOptionAction: money in the currency’s own units', () =
 
 describe('updateShippingOptionAction', () => {
   it('sends only what changed', async () => {
-    await actions.updateShippingOptionAction(STORE, OPTION, {
+    await actions.updateShippingOptionAction(STORE, OPTION, edit, {
       ...edit,
       price: '2200',
       countries: 'jp, kr',
@@ -242,13 +242,15 @@ describe('updateShippingOptionAction', () => {
     });
   });
 
-  it('deactivating sends is_active: false alone', async () => {
-    await actions.updateShippingOptionAction(STORE, OPTION, { ...edit, is_active: false });
+  it('deactivating sends is_active: false alone, through its own action', async () => {
+    // `is_active` is not part of the edit form at all since the #977 review: the button has its own
+    // action, so the request cannot carry anything else.
+    await actions.setShippingOptionActiveAction(STORE, OPTION, false);
     expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, { is_active: false });
   });
 
   it('nothing changed: no write at all', async () => {
-    expect(await actions.updateShippingOptionAction(STORE, OPTION, edit)).toEqual({
+    expect(await actions.updateShippingOptionAction(STORE, OPTION, edit, edit)).toEqual({
       status: 'success',
       data: null,
     });
@@ -256,7 +258,7 @@ describe('updateShippingOptionAction', () => {
   });
 
   it('the price is read with the option’s own currency, whatever the form claims', async () => {
-    const result = await actions.updateShippingOptionAction(STORE, OPTION, {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
       ...edit,
       price: '19.80',
     });
@@ -269,10 +271,7 @@ describe('updateShippingOptionAction', () => {
         missing_shipping_countries: ['NL', 'JP'],
       }),
     );
-    const result = await actions.updateShippingOptionAction(STORE, OPTION, {
-      ...edit,
-      is_active: false,
-    });
+    const result = await actions.setShippingOptionActiveAction(STORE, OPTION, false);
     expect(result).toMatchObject({ status: 'error', fieldErrors: {} });
     if (result.status === 'error') {
       expect(result.formError).toContain('the store is live');
@@ -395,7 +394,7 @@ describe('the rules, and the jsonb they live in (#870 item 7, B2)', () => {
   });
 
   it('live pricing needs a service, and that is the action’s refusal not the form’s', async () => {
-    const result = await actions.updateShippingOptionAction(STORE, OPTION, {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
       ...edit,
       live: true,
     });
@@ -407,11 +406,14 @@ describe('the rules, and the jsonb they live in (#870 item 7, B2)', () => {
   });
 
   it('accepts live pricing once a service is named', async () => {
-    const result = await actions.updateShippingOptionAction(STORE, OPTION, {
-      ...edit,
-      service: 'UPSGround',
-      live: true,
-    });
+    const result = await actions.updateShippingOptionAction(
+      STORE,
+      OPTION,
+      edit,
+      { ...edit, service: 'UPSGround', live: true },
+      // Toggling `live` is confirmed since the #977 review.
+      [{ path: 'live', to: 'on' }],
+    );
     expect(result.status).toBe('success');
     expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, {
       service: 'UPSGround',
@@ -422,7 +424,7 @@ describe('the rules, and the jsonb they live in (#870 item 7, B2)', () => {
   it('a threshold is parsed in the STORED currency, not the one a stale page carried', async () => {
     // The option is JPY. "1980" must be ¥1,980 — a page that thought it was EUR would have sent
     // 198000. Same reason the price is parsed from the stored currency.
-    const result = await actions.updateShippingOptionAction(STORE, OPTION, {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
       ...edit,
       min_subtotal: '1980',
     });
@@ -454,21 +456,24 @@ describe('the activation 409', () => {
 });
 
 describe('updateShippingOptionAction re-reads the option on the server (#815 review)', () => {
-  it('parses the price with the STORED currency and diffs against the stored row', async () => {
-    // The page may hold a stale copy; only the core's row counts. Here it is EUR, so 19.80 is 1980.
+  it('parses the price with the STORED currency, not the one the form was built with', async () => {
+    // Only the core's row decides how the digits are read: this one is EUR, so 19.80 is 1980 — as
+    // JPY it would have been refused outright. (A baseline that does NOT match the stored row is a
+    // different matter, and has its own refusal since the #977 review.)
     api.listShippingOptions.mockResolvedValue(
       ok({ items: [{ ...row, price: { amount_minor: 495, currency: 'EUR' }, name: 'Old' }] }),
     );
-    await actions.updateShippingOptionAction(STORE, OPTION, { ...edit, price: '19.80' });
-    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, {
-      name: 'Standard',
-      price_minor: 1980,
+    const baseline = { ...edit, name: 'Old', price: '4.95' };
+    await actions.updateShippingOptionAction(STORE, OPTION, baseline, {
+      ...baseline,
+      price: '19.80',
     });
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, { price_minor: 1980 });
   });
 
   it('an option the store does not list is refused before any write', async () => {
     api.listShippingOptions.mockResolvedValue(ok({ items: [] }));
-    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit);
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, edit);
     expect(result).toMatchObject({
       status: 'error',
       formError: expect.stringContaining('not found'),
@@ -478,7 +483,9 @@ describe('updateShippingOptionAction re-reads the option on the server (#815 rev
 
   it('a failed re-read is said in words, and nothing is written', async () => {
     api.listShippingOptions.mockResolvedValue(fail(503, 'unavailable', 'core unavailable'));
-    expect((await actions.updateShippingOptionAction(STORE, OPTION, edit)).status).toBe('error');
+    expect((await actions.updateShippingOptionAction(STORE, OPTION, edit, edit)).status).toBe(
+      'error',
+    );
     expect(api.updateShippingOption).not.toHaveBeenCalled();
   });
 });
@@ -602,6 +609,159 @@ describe('a zero-decimal amount typed with separators (#815 review)', () => {
     expect(result).toMatchObject({
       status: 'error',
       fieldErrors: { price: 'Type 1980 without separators: JPY amounts are whole units' },
+    });
+  });
+});
+
+describe('the lost update, and the confirmation (#977 review)', () => {
+  it('deactivating sends is_active and NOTHING else', async () => {
+    const result = await actions.setShippingOptionActiveAction(STORE, OPTION, false);
+    expect(result.status).toBe('success');
+    // Not the name, not the price, and above all not a snapshot of the rules: this request cannot
+    // overwrite a field somebody else changed since the page was rendered.
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, { is_active: false });
+  });
+
+  it('deactivating works on a row the form schema would reject', async () => {
+    // A legacy row with a name today's schema refuses: it must still be possible to switch it off.
+    api.listShippingOptions.mockResolvedValue(ok({ items: [{ ...row, name: '' }] }));
+    const result = await actions.setShippingOptionActiveAction(STORE, OPTION, false);
+    expect(result.status).toBe('success');
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, { is_active: false });
+  });
+
+  it('refuses a save when the option moved since the form was rendered', async () => {
+    // The re-read says the price is now 2500; the form was rendered at 1980.
+    api.listShippingOptions.mockResolvedValue(
+      ok({ items: [{ ...row, price: { amount_minor: 2500, currency: 'JPY' } }] }),
+    );
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
+      ...edit,
+      name: 'Express',
+    });
+    expect(result.status).toBe('error');
+    if (result.status === 'error') expect(result.formError).toMatch(/changed since you opened it/);
+    expect(api.updateShippingOption).not.toHaveBeenCalled();
+  });
+
+  it('sends only the fields that differ from the baseline', async () => {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
+      ...edit,
+      name: 'Express',
+    });
+    expect(result.status).toBe('success');
+    // No rules key at all: no rule input was touched, so the jsonb is not rewritten.
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, { name: 'Express' });
+  });
+
+  it('writes nothing when nothing was typed', async () => {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, edit);
+    expect(result).toEqual({ status: 'success', data: null });
+    expect(api.updateShippingOption).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['set from nothing', { free_over_subtotal: '5000' }, '5000'],
+    ['zero, which is every cart', { free_over_subtotal: '0' }, '0'],
+  ] as const)('needs a confirmation when free shipping is %s', async (_label, over, to) => {
+    const unconfirmed = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
+      ...edit,
+      ...over,
+    });
+    expect(unconfirmed.status).toBe('error');
+    if (unconfirmed.status === 'error') {
+      expect(unconfirmed.formError).toMatch(/not the one that was confirmed/);
+    }
+    expect(api.updateShippingOption).not.toHaveBeenCalled();
+
+    const confirmed = await actions.updateShippingOptionAction(
+      STORE,
+      OPTION,
+      edit,
+      { ...edit, ...over },
+      [{ path: 'free_over_subtotal', to }],
+    );
+    expect(confirmed.status).toBe('success');
+  });
+
+  it('needs a confirmation when free shipping is LOWERED, but not when it is raised', async () => {
+    const base = { ...edit, free_over_subtotal: '5000' };
+    const stored = { ...row, rules: { free_over_subtotal_minor: 5000 } };
+    api.listShippingOptions.mockResolvedValue(ok({ items: [stored] }));
+
+    const lowered = await actions.updateShippingOptionAction(STORE, OPTION, base, {
+      ...base,
+      free_over_subtotal: '2000',
+    });
+    expect(lowered.status).toBe('error');
+
+    const raised = await actions.updateShippingOptionAction(STORE, OPTION, base, {
+      ...base,
+      free_over_subtotal: '9000',
+    });
+    expect(raised.status).toBe('success');
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, {
+      rules: { free_over_subtotal_minor: 9000 },
+    });
+  });
+
+  it('needs a confirmation for live either way, and refuses one for a different value', async () => {
+    const on = await actions.updateShippingOptionAction(
+      STORE,
+      OPTION,
+      edit,
+      { ...edit, service: 'UPSGround', live: true },
+      // The dialog said "off" — it cannot authorise switching it on.
+      [{ path: 'live', to: 'off' }],
+    );
+    expect(on.status).toBe('error');
+    expect(api.updateShippingOption).not.toHaveBeenCalled();
+
+    const agreed = await actions.updateShippingOptionAction(
+      STORE,
+      OPTION,
+      edit,
+      { ...edit, service: 'UPSGround', live: true },
+      [{ path: 'live', to: 'on' }],
+    );
+    expect(agreed.status).toBe('success');
+  });
+
+  it('needs no confirmation for a weight limit or a minimum subtotal', async () => {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
+      ...edit,
+      min_subtotal: '5000',
+      max_weight_g: '2000',
+    });
+    expect(result.status).toBe('success');
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, {
+      rules: { min_subtotal_minor: 5000, max_weight_g: 2000 },
+    });
+  });
+
+  it.each(['1e3', '0x10', 'Infinity', '12.0', '-0', '1_000'])(
+    'refuses %s as a weight, because Number() would have taken it',
+    async (weight) => {
+      const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
+        ...edit,
+        max_weight_g: weight,
+      });
+      expect(result.status).toBe('error');
+      if (result.status === 'error') {
+        expect(result.fieldErrors?.['max_weight_g']).toMatch(/whole number of grams/);
+      }
+      expect(api.updateShippingOption).not.toHaveBeenCalled();
+    },
+  );
+
+  it('accepts a weight with spaces around it, because it is trimmed first', async () => {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, edit, {
+      ...edit,
+      max_weight_g: ' 12 ',
+    });
+    expect(result.status).toBe('success');
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, {
+      rules: { max_weight_g: 12 },
     });
   });
 });

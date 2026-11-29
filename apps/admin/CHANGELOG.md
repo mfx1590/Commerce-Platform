@@ -1530,10 +1530,39 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   the column is `additionalProperties: true` — so a patch sets these four keys over whatever the
   option already has and keeps every other key. The comparison is on the **merged** object with a
   stable key order, so re-submitting the same rules is not a write, and a caller that does not edit
-  rules (the Deactivate button, the readiness quick create) passes none at all and leaves the jsonb
-  untouched. **That button was the trap: without the rules in its payload, deactivating an option
-  would have wiped its free-shipping threshold in the same click.** Second surface of PR A's
-  wholesale-replace problem in this one item.
+  rules (the readiness quick create) passes none at all and leaves the jsonb untouched. Second
+  surface of PR A's wholesale-replace problem in this one item.
+- **Nothing is written that the reader did not type — and (de)activating writes nothing else at
+  all** (review of #977). This went wrong twice before it was right, and both are worth naming:
+  the first deactivate payload left the rules out, so switching an option off **wiped** its
+  free-shipping threshold; the fix then carried the rules, read when the page was rendered, so
+  switching an option off wrote a **stale snapshot** back over whatever another admin had changed
+  since — a lost update instead of a wipe. Now:
+  - `is_active` has its own action, which sends `is_active` and nothing else. It cannot overwrite a
+    field it never read, and it works on a legacy row whose stored values would not pass the form's
+    schema today — such a row could otherwise never be switched off, which is the one thing you
+    always want to be able to do.
+  - the edit form submits **the baseline it was rendered with** next to what was typed; the action
+    re-reads the option, refuses with "this option changed since you opened it" when its copy no
+    longer matches, and patches only the fields where typed ≠ baseline. #968's `updated_at` check,
+    done field-wise because `ShippingOption` carries **no version token in the contract at all**
+    (raised on #870 as a CONTRACT CHANGE worth making).
+- **Two changes are confirmed against a diff**: a free-shipping threshold **set** or **lowered**
+  (always when it is 0 — every cart in the store ships free), and `live` toggled either way. The
+  confirmation is the `{ path, to }` list the dialog showed and the action recomputes it from the
+  baseline it just validated, so a dialog that said "free over ¥0" cannot authorise anything else.
+  A raised or cleared threshold, a minimum subtotal and a weight limit need none: each can only make
+  the option apply less often or cost more.
+- **Live pricing names the integration it will actually ask.** Rates are shopped from the **store's**
+  `settings.shipping.provider`, not from the option's `carrier`, and each rate is matched to an
+  option on service **and** carrier — so an option whose carrier cannot match silently keeps its
+  flat price. The hint says which provider will be asked and warns when the two cannot match. It is
+  deliberately a warning and not a refusal: the built-in `manual` provider really does quote (its
+  own table, a base plus a charge per started kilogram) and its rates carry `carrier: 'manual'`, so
+  `live` with carrier `manual` is weight-based pricing rather than a mistake. The drift guard pins
+  all three of those facts.
+- The weight limit is parsed **strictly** (digits only): `Number()` would have taken `1e3`, `0x10`
+  and `Infinity`, and the core's `nonNegativeInt` would then have dropped the rule entirely.
 - The create forms stay narrow on purpose — a flat price on the contract's default carrier, no
   service, every channel, no rules — and a create payload now omits what would only repeat a
   default (`service: null`, `sales_channel_id: null`, `rules: {}`), because every property sent is

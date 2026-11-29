@@ -10,11 +10,18 @@ import {
   createCountryShippingOptionAction,
   createShippingOptionAction,
   updateShippingOptionAction,
+  setShippingOptionActiveAction,
 } from '@/app/actions/shipping-options';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import type { ActionRefusalInfo } from '@/lib/forms/action-result';
 import { currencyDigits, formatMoney, formatMoneyInput } from '@/lib/forms/money';
-import { ruleFormValues, type RuleFormValues } from '@/lib/shipping-options';
+import {
+  consequentialOptionChanges,
+  optionFormValues,
+  optionNeedsConfirmation,
+  type OptionFormValues,
+  carrierCanMatch,
+} from '@/lib/shipping-options';
 
 type ShippingOption = AdminComponents['ShippingOption'];
 type SalesChannel = AdminComponents['SalesChannel'];
@@ -122,18 +129,27 @@ export function ShippingOptionQuickCreate({
   );
 }
 
+/** The labels the confirm dialog shows, so a path is never shown raw. */
+const CONFIRM_LABELS: Record<string, string> = {
+  free_over_subtotal: 'Free over subtotal',
+  live: 'Price from the carrier',
+};
+
 // ---------------------------------------------------------------------------- store settings
 
 function OptionRow({
   storeId,
   option,
   channels,
+  storeProvider,
   canManage,
   locale,
 }: {
   storeId: string;
   option: ShippingOption;
   channels: readonly SalesChannel[];
+  /** `settings.shipping.provider`: the integration live rates are actually shopped from. */
+  storeProvider?: string | undefined;
   canManage: boolean;
   locale: string;
 }) {
@@ -147,53 +163,78 @@ function OptionRow({
   const [carrier, setCarrier] = useState(option.carrier);
   const [service, setService] = useState(option.service ?? '');
   const [channel, setChannel] = useState(option.sales_channel_id ?? '');
-  // The rules as this option has them, in ITS currency (#870 item 7, B2).
-  const storedRules = ruleFormValues(option.rules, currency);
-  const [minSubtotal, setMinSubtotal] = useState(storedRules.min_subtotal);
-  const [maxWeight, setMaxWeight] = useState(storedRules.max_weight_g);
-  const [freeOver, setFreeOver] = useState(storedRules.free_over_subtotal);
-  const [live, setLive] = useState(storedRules.live);
+  /**
+   * The option exactly as this page was given it. Everything the form does is measured against it:
+   * what to send (typed ≠ baseline), and whether the option moved under us — the action re-reads and
+   * refuses when its own copy no longer matches this (#977 review).
+   */
+  const baseline = optionFormValues(option);
+  const [minSubtotal, setMinSubtotal] = useState(baseline.min_subtotal);
+  const [maxWeight, setMaxWeight] = useState(baseline.max_weight_g);
+  const [freeOver, setFreeOver] = useState(baseline.free_over_subtotal);
+  const [live, setLive] = useState(baseline.live);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [pendingSave, setPendingSave] = useState<{
+    typed: OptionFormValues;
+    changes: Array<{ path: string; to: string }>;
+  } | null>(null);
   const label = `${option.name} (${option.code})`;
 
-  const save = (
-    values: {
-      name: string;
-      price: string;
-      countries: string;
-      carrier: string;
-      service: string;
-      sales_channel_id: string;
-      is_active: boolean;
-    } & RuleFormValues,
-  ) =>
+  const typedNow = (): OptionFormValues => ({
+    name,
+    price,
+    countries,
+    carrier,
+    service,
+    sales_channel_id: channel,
+    min_subtotal: minSubtotal,
+    max_weight_g: maxWeight,
+    free_over_subtotal: freeOver,
+    live,
+  });
+
+  const send = (typed: OptionFormValues, confirmed: Array<{ path: string; to: string }>) =>
     startTransition(async () => {
       setFailure(null);
-      const result = await updateShippingOptionAction(storeId, option.id, values);
+      const result = await updateShippingOptionAction(
+        storeId,
+        option.id,
+        baseline,
+        typed,
+        confirmed,
+      );
       if (result.status === 'success') {
+        setPendingSave(null);
         setEditing(false);
+        router.refresh();
+        return;
+      }
+      setPendingSave(null);
+      setFailure(failureOf(result));
+    });
+
+  /** Save what is in the boxes, asking first about anything that gives shipping away. */
+  const save = () => {
+    const typed = typedNow();
+    const changes = consequentialOptionChanges(baseline, typed, currency);
+    if (optionNeedsConfirmation(changes)) {
+      setPendingSave({ typed, changes });
+      return;
+    }
+    send(typed, []);
+  };
+
+  /** Activate or deactivate, and nothing else: no other field is in this request at all. */
+  const setActive = (isActive: boolean) =>
+    startTransition(async () => {
+      setFailure(null);
+      const result = await setShippingOptionActiveAction(storeId, option.id, isActive);
+      if (result.status === 'success') {
         router.refresh();
         return;
       }
       setFailure(failureOf(result));
     });
-
-  /**
-   * What (De)activate sends: the option exactly as it is, apart from `is_active`.
-   *
-   * The rules belong in here too. `updateShippingOption` REPLACES the whole `rules` jsonb, so a
-   * payload that left them out would deactivate an option and wipe its free-shipping threshold in
-   * the same click — and the patch builder only omits `rules` when the caller passes none at all.
-   */
-  const unchanged = {
-    name: option.name,
-    price: formatMoneyInput(option.price.amount_minor, currency),
-    countries: option.countries.join(', '),
-    carrier: option.carrier,
-    service: option.service ?? '',
-    sales_channel_id: option.sales_channel_id ?? '',
-    ...storedRules,
-  };
 
   return (
     <tr aria-label={`Shipping option ${label}`}>
@@ -206,19 +247,7 @@ function OptionRow({
             className="flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              save({
-                name,
-                price,
-                countries,
-                carrier,
-                service,
-                sales_channel_id: channel,
-                min_subtotal: minSubtotal,
-                max_weight_g: maxWeight,
-                free_over_subtotal: freeOver,
-                live,
-                is_active: option.is_active,
-              });
+              save();
             }}
           >
             <TextField
@@ -294,14 +323,38 @@ function OptionRow({
               onChange={(event) => setFreeOver(event.currentTarget.value)}
               error={failure?.fieldErrors?.['free_over_subtotal']}
             />
-            <label className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={live}
-                onChange={(event) => setLive(event.currentTarget.checked)}
-              />
-              Price from the carrier (needs a service)
-            </label>
+            <div className="basis-full">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={live}
+                  onChange={(event) => setLive(event.currentTarget.checked)}
+                />
+                Price from the carrier (needs a service)
+              </label>
+              {live && service.trim() === '' ? (
+                <p role="alert" className="text-danger mt-1 text-xs">
+                  Add a carrier service, or this stays on the flat price: with no service the
+                  carrier is never asked. Saving like this is refused.
+                </p>
+              ) : null}
+              {live && service.trim() !== '' ? (
+                <p className="text-muted mt-1 text-xs">
+                  {/*
+                    Rates are shopped from the STORE's integration (`settings.shipping.provider`),
+                    not from this option's carrier — the two have to agree or the option silently
+                    keeps its flat price. So say which one will be asked, instead of guessing that
+                    some carrier value is wrong: `manual` IS live-capable (its own weight-based
+                    price table), which is why this is a warning and not a refusal.
+                  */}
+                  Rates come from this store’s <strong>{storeProvider ?? 'manual'}</strong>{' '}
+                  integration, matched on carrier and service.
+                  {carrierCanMatch(carrier, storeProvider ?? 'manual')
+                    ? ''
+                    : ` A rate from ${storeProvider ?? 'manual'} will not match carrier “${carrier}”, so this option would keep its flat price.`}
+                </p>
+              ) : null}
+            </div>
             <Button type="submit" size="sm" disabled={pending}>
               Save
             </Button>
@@ -314,6 +367,44 @@ function OptionRow({
             >
               Cancel
             </Button>
+            {pendingSave !== null ? (
+              <div
+                role="group"
+                aria-label={`Confirm the ${label} change`}
+                className="border-line basis-full rounded-md border p-2 text-sm"
+              >
+                <ul className="mb-2 space-y-1">
+                  {pendingSave.changes.map((change) => (
+                    <li key={change.path}>
+                      <span className="font-medium">
+                        {CONFIRM_LABELS[change.path] ?? change.path}
+                      </span>{' '}
+                      →{' '}
+                      <span className="font-mono">{change.to === '' ? 'not set' : change.to}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={pending}
+                    onClick={() => send(pendingSave.typed, pendingSave.changes)}
+                  >
+                    Yes, save it
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={pending}
+                    onClick={() => setPendingSave(null)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </form>
         </td>
       ) : (
@@ -344,7 +435,7 @@ function OptionRow({
               variant="secondary"
               disabled={pending}
               aria-label={`${option.is_active ? 'Deactivate' : 'Reactivate'} ${label}`}
-              onClick={() => save({ ...unchanged, is_active: !option.is_active })}
+              onClick={() => setActive(!option.is_active)}
             >
               {option.is_active ? 'Deactivate' : 'Reactivate'}
             </Button>
@@ -361,6 +452,7 @@ export function ShippingOptionsTable({
   storeId,
   options,
   channels = [],
+  storeProvider,
   canManage,
   locale,
 }: {
@@ -368,6 +460,8 @@ export function ShippingOptionsTable({
   options: readonly ShippingOption[];
   /** The store's sales channels, so the channel is picked rather than typed as a uuid. */
   channels?: readonly SalesChannel[];
+  /** `settings.shipping.provider`, named on the live-pricing hint. */
+  storeProvider?: string | undefined;
   canManage: boolean;
   locale: string;
 }) {
@@ -398,6 +492,7 @@ export function ShippingOptionsTable({
               storeId={storeId}
               option={option}
               channels={channels}
+              storeProvider={storeProvider}
               canManage={canManage}
               locale={locale}
             />

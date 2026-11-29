@@ -330,6 +330,39 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## STOPPED for the day (2026-11-29) — what the next session picks up
+
+The owner closed the laptop; the manager asked me to finish the #977 push, record this, and start
+nothing new. **Nothing is in flight: the tree is clean and everything is pushed.**
+
+| PR                           | Head       | State                                                      |
+| ---------------------------- | ---------- | ---------------------------------------------------------- |
+| #968 (item 7 PR A, settings) | `d58c3668` | MERGE posted, in the manager's queue                       |
+| #971 (item 7 PR B, shipping) | `476d1a82` | MERGE posted; base is A's branch, retarget to main when #968 lands |
+| #977 (item 7 B2, options)    | see below  | review fixes pushed, awaiting the manager's re-review of the delta |
+
+**Next, in order:**
+
+1. the manager re-reviews #977's delta (the four BLOCK items + the held hint commit);
+2. #968 → #971 → #977 through the queue, retargeting #971 when A merges;
+3. then item 7 is done. Nothing of mine is blocked on another window.
+
+**Open with other people:**
+
+- **#972** (window 8): `shipping.services` is parsed and read by nobody — make it narrow, delete it
+  so a write 422s, or document it as reserved. The admin shows a stored value read-only meanwhile
+  and the drift guard fails the day the core starts reading it.
+- **#969** (window 7): `support_refund_limit_minor` is compared with no currency at all.
+- **#967**: the settings paths belong in the yaml; the drift guard reads the core's file until then.
+- **#870 comments**: two specialist gaps for the settings cards (ISO country validation / the
+  `UK` vs `GB` trap, warehouse codes validated nowhere) and three for the options
+  (no version token on `ShippingOption`, carrier/service free text with nothing to pick from, and
+  the live/flat price invisible until a cart prices).
+
+**One thing I did not do and would not without the owner in session:** the manager mentioned
+`fga:seed` after the Docker restart. Nothing in these PRs needs a live run, and a reseed rewrites
+the store every window's live runs resolve against, so it waits for the owner. The rule held.
+
 ## In progress — #870 item 7 B2, the shipping-option fields (2026-11-29)
 
 Branch `integration/admin-shipping-option-rules` from **main** `a67574be` (the manager's call: B2
@@ -361,6 +394,64 @@ has a MERGE on head `476d1a82`, retargeted to main and queued after #968.
 - The admin already has the pieces: `src/lib/shipping-options/index.ts` (schemas, permissions,
   `toShippingOptionPatch`, which already sends only what changed) and
   `src/components/shipping-options/shipping-option-forms.tsx`, both from #809 / #815.
+
+### The #977 BLOCK, fixed (2026-11-29)
+
+All of it in one push with the held hint commit. **The lesson I want to keep: I fixed a wipe into a
+lost update.** My first deactivate payload left the rules out, so switching an option off erased its
+free-shipping threshold. The fix sent the rules back — read when the page RENDERED — so switching an
+option off then overwrote whatever another admin had changed since. Both bugs have the same root:
+**a payload that means "leave this alone" must not CONTAIN the thing it is leaving alone.** The
+answer is a request that carries only what the click is about (`is_active` has its own action now),
+and for the form, the baseline-versus-re-read refusal instead of a snapshot write.
+
+Also worth keeping: `ShippingOption` has **no version token in the contract at all**, so the
+field-wise baseline comparison is the only concurrency check available to a client. Raised on #870
+as a CONTRACT CHANGE worth making (`updated_at` on the registry entities).
+
+Second time in two PRs that a **pure helper in a client module** bit me: the drift test could not
+import `carrierCanMatch` from the `'use client'` forms file at all ("This module cannot be imported
+from a Client Component module"), which is #968's `cardValues` crash from the other direction. Pure
+helpers go in the pure module, always.
+
+Head 605690ca + the held hint commit 8e2d67d6 (unpushed). One push when all of this is in.
+
+**(1) The lost update, and it is mine.** My fix for "Deactivate must not wipe the rules" created a
+different bug: `unchanged` spreads `...storedRules`, a snapshot taken when the page RENDERED, so
+Deactivate writes those rules back — overwriting anything another admin changed since. Not wiping,
+but still losing. Correct shape, per the manager:
+
+- **Deactivate sends `is_active` only.** Every other field becomes optional in
+  `toShippingOptionPatch`, so the rules are never in that payload. It also unblocks a legacy row
+  whose stored values would not pass today's schema — today such a row cannot even be deactivated.
+- **Save submits the baseline it was shown**, writes only what was typed ≠ that baseline, and the
+  action refuses with "changed since you opened it" when its re-read ≠ the submitted baseline.
+  That is #968's `updated_at` check, done field-wise, because `ShippingOption` carries no version
+  token in the contract at all.
+- README line ~734 and the CHANGELOG currently SAY the deactivate payload carries the rules. Both
+  have to become true again.
+
+**(2) Bound confirmation** (the manager's decision), recomputed in the action exactly like #968:
+`free_over_subtotal` when it is set or lowered (always for 0), and `live` toggled either way.
+Nothing for `min_subtotal` or the weight.
+
+**Cheap nits:** strict weight parse (`Number()` takes `1e3`, ` 12 `, `0x10`); the new fields added
+to the error-field list; the live checkbox flagged in the form when there is no service.
+
+**The one nit I did NOT implement as asked, and the manager has the reasoning: "refuse live +
+manual".** Traced it, and it would
+block a configuration that works. `shop()` resolves the provider from the STORE's
+`settings.shipping.provider` — not the option's `carrier` — and the manual provider DOES return
+rates, from its own `ManualCarrierConfig` price table (a base plus a charge per started kilogram),
+with `carrier: config.carrier`, which defaults to `manual`. `sameCarrier` is a prefix match, so a
+manual rate matches an option whose carrier is `manual`. On the default provider, `live` + `manual`
+therefore gives weight-based pricing instead of the flat price — genuinely different, and the kind
+of thing a merchant would want.
+
+What IS true and worth saying: live pricing only ever asks the **store's** provider, so an option
+whose `carrier` cannot match a rate from that provider silently falls back to its flat price. So
+instead of a refusal, the card names the provider that will actually be asked and warns when the
+option's carrier does not look like it could match. The settings page has both values already.
 
 ### Done (2026-11-29)
 
