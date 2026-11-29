@@ -701,6 +701,42 @@ forms at all, every card read-only with the relation named, keys card the store_
 No core defects found. Screenshots in [`docs/settings/`](./docs/settings/) — the revealed key is
 redacted in the DOM before capture; no key value is committed.
 
+### Shipping options: the fields, and the `rules` jsonb (#870 item 7, B2)
+
+Carrier, carrier service and sales channel are edited per option on Store › Settings (the channel
+is a picker over the store's own channels). The four keys in `rules` are the ones the core reads,
+and they come from `parseRules` in `apps/core/src/modules/shipping/rate-shopping.ts`, not from the
+contract — which says only `{ type: object, additionalProperties: true }`:
+
+| Input                  | Key                        | Absent means            |
+| ---------------------- | -------------------------- | ----------------------- |
+| Offered from subtotal  | `min_subtotal_minor`       | offered at any subtotal |
+| Up to weight (g)       | `max_weight_g`             | no weight limit         |
+| Free over subtotal     | `free_over_subtotal_minor` | never free              |
+| Price from the carrier | `live`                     | the flat price          |
+
+Three things that are easy to get wrong, so they are enforced rather than documented:
+
+- **`live` needs a `service`.** The core's `wantsLive` is `live && row.service`, so live pricing
+  with no service calls no carrier at all and the option quietly charges its flat price. The
+  **action** refuses it; the form is the convenience.
+- **Empty is not `0`.** Absent is "no rule"; `min_subtotal_minor: 0` is a threshold every cart
+  meets, and `free_over_subtotal_minor: 0` makes every cart ship free. Clearing an input deletes
+  the key.
+- **The numbers are money in the option's own currency** and re-parsed server-side from the
+  **stored** currency. A cart only ever sees options in its own currency
+  (`loadOptions` filters `AND currency = $2`), so unlike the refund limit (#969) there is no
+  ambiguity about which currency a threshold is in.
+
+**`rules` is a read-modify-write.** `updateShippingOption` replaces the whole jsonb
+(`rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END`) and the column is free-form, so a
+patch sets the four keys over the option's current rules and keeps anything else. A caller that does
+not edit rules — the Deactivate button, the readiness quick create — passes none, and the jsonb is
+left alone; without that, deactivating an option would wipe its free-shipping threshold.
+
+`test/shipping-option-rules-drift.test.ts` pins each of those readers, so the form cannot keep
+claiming behaviour the core has stopped having.
+
 ## HQ › Finance (issue #851; Accounting API 0.1.0)
 
 `/finance` reads the accounting service (apps/accounting, `packages/contracts/openapi/accounting.yaml`). It is

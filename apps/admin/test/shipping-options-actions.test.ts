@@ -35,6 +35,8 @@ const {
   SHIPPING_READS,
   parseCountries,
   readMissingShippingCountries,
+  parseRuleValues,
+  ruleFormValues,
   toShippingOptionPatch,
 } = await import('@/lib/shipping-options');
 const { activationMessage, MISSING_LABELS } = await import('@/lib/onboarding');
@@ -57,9 +59,23 @@ const row = {
 const current = {
   name: row.name,
   price: row.price,
+  carrier: row.carrier,
+  service: row.service,
+  sales_channel_id: row.sales_channel_id,
+  rules: row.rules,
   countries: row.countries,
   is_active: true,
 };
+/** The fields B2 added, at their "nothing set" values, so each case states only what it varies. */
+const plain = {
+  carrier: 'manual',
+  service: '',
+  sales_channel_id: '',
+  min_subtotal: '',
+  max_weight_g: '',
+  free_over_subtotal: '',
+  live: false,
+} as const;
 const create = {
   code: 'standard',
   name: 'Standard',
@@ -67,8 +83,9 @@ const create = {
   currency: 'jpy',
   countries: 'jp',
   is_active: true,
+  ...plain,
 };
-const edit = { name: 'Standard', price: '1980', countries: 'JP', is_active: true };
+const edit = { name: 'Standard', price: '1980', countries: 'JP', is_active: true, ...plain };
 
 const ok = (data: unknown, status = 200) => ({ ok: true as const, status, data });
 const fail = (status: number, code: string, message: string, details?: unknown) => ({
@@ -268,10 +285,151 @@ describe('updateShippingOptionAction', () => {
       toShippingOptionPatch(current, {
         name: 'Standard',
         price_minor: 1980,
+        carrier: 'manual',
+        service: null,
+        sales_channel_id: null,
         countries: ['JP'],
         is_active: true,
       }),
     ).toBeNull();
+  });
+});
+
+describe('the rules, and the jsonb they live in (#870 item 7, B2)', () => {
+  const next = (over: Partial<Parameters<typeof toShippingOptionPatch>[1]> = {}) => ({
+    name: 'Standard',
+    price_minor: 1980,
+    carrier: 'manual',
+    service: null,
+    sales_channel_id: null,
+    countries: ['JP'],
+    is_active: true,
+    ...over,
+  });
+
+  it('keeps a rules key this app does not own, because the column is REPLACED', () => {
+    // `rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END` in the core: a patch that
+    // sent only our four keys would delete anybody else's.
+    const withExtra = { ...current, rules: { live: true, promo_badge: 'xmas' } };
+    const patch = toShippingOptionPatch(withExtra, next({ service: 'UPSGround', rules: {} }));
+    expect(patch?.rules).toEqual({ promo_badge: 'xmas' });
+  });
+
+  it('sends no rules at all when the caller does not edit them', () => {
+    // The (de)activate path: `rules` is absent from `next`, so the stored jsonb is untouched.
+    const withRulesStored = { ...current, rules: { free_over_subtotal_minor: 5000 } };
+    const patch = toShippingOptionPatch(withRulesStored, next({ is_active: false }));
+    expect(patch).toEqual({ is_active: false });
+    expect(patch && 'rules' in patch).toBe(false);
+  });
+
+  it('is not a write when the same rules come back in another key order', () => {
+    const stored = { ...current, rules: { max_weight_g: 2000, live: true } };
+    const patch = toShippingOptionPatch(
+      stored,
+      next({ rules: { live: true, max_weight_g: 2000 } }),
+    );
+    expect(patch).toBeNull();
+  });
+
+  it('deletes a key that is no longer set, rather than storing a falsy value', () => {
+    const stored = { ...current, rules: { min_subtotal_minor: 5000, live: true } };
+    const patch = toShippingOptionPatch(stored, next({ rules: {} }));
+    // Absent is how the core reads "no rule": `min_subtotal_minor: 0` would be every cart, and
+    // `live: false` is a value the reader never needs.
+    expect(patch?.rules).toEqual({});
+  });
+
+  it('reads the thresholds in the option’s own currency, and empty as no rule', () => {
+    // JPY has no decimals: 1980 is ¥1,980, not 19.80.
+    expect(parseRuleValues({ ...plain, min_subtotal: '1980' }, 'JPY')).toEqual({
+      ok: true,
+      rules: { min_subtotal_minor: 1980 },
+    });
+    expect(parseRuleValues({ ...plain, min_subtotal: '19.80' }, 'EUR')).toEqual({
+      ok: true,
+      rules: { min_subtotal_minor: 1980 },
+    });
+    expect(parseRuleValues(plain, 'EUR')).toEqual({ ok: true, rules: {} });
+    // 0 is a rule, not the absence of one.
+    expect(parseRuleValues({ ...plain, free_over_subtotal: '0' }, 'EUR')).toEqual({
+      ok: true,
+      rules: { free_over_subtotal_minor: 0 },
+    });
+  });
+
+  it('refuses a weight the core would silently ignore', () => {
+    // `nonNegativeInt` drops a negative or fractional value, so the rule would do nothing at all.
+    for (const weight of ['-1', '1.5', 'heavy']) {
+      const parsed = parseRuleValues({ ...plain, max_weight_g: weight }, 'EUR');
+      expect(parsed.ok, weight).toBe(false);
+      if (!parsed.ok) expect(parsed.errors['max_weight_g']).toMatch(/whole number of grams/);
+    }
+  });
+
+  it('shows stored rules back in the option’s currency, and ignores a value the core would', () => {
+    expect(
+      ruleFormValues(
+        {
+          min_subtotal_minor: 5000,
+          max_weight_g: 2000,
+          free_over_subtotal_minor: 10_000,
+          live: true,
+        },
+        'EUR',
+      ),
+    ).toEqual({
+      min_subtotal: '50.00',
+      max_weight_g: '2000',
+      free_over_subtotal: '100.00',
+      live: true,
+    });
+    // `live` is `=== true` in the core, and a negative threshold is dropped there, so neither is
+    // shown as if it were in force.
+    expect(ruleFormValues({ live: 'true', min_subtotal_minor: -5 }, 'EUR')).toEqual({
+      min_subtotal: '',
+      max_weight_g: '',
+      free_over_subtotal: '',
+      live: false,
+    });
+  });
+
+  it('live pricing needs a service, and that is the action’s refusal not the form’s', async () => {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, {
+      ...edit,
+      live: true,
+    });
+    expect(result.status).toBe('error');
+    if (result.status === 'error') {
+      expect(result.fieldErrors?.['service']).toMatch(/needs a carrier service/);
+    }
+    expect(api.updateShippingOption).not.toHaveBeenCalled();
+  });
+
+  it('accepts live pricing once a service is named', async () => {
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, {
+      ...edit,
+      service: 'UPSGround',
+      live: true,
+    });
+    expect(result.status).toBe('success');
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, {
+      service: 'UPSGround',
+      rules: { live: true },
+    });
+  });
+
+  it('a threshold is parsed in the STORED currency, not the one a stale page carried', async () => {
+    // The option is JPY. "1980" must be ¥1,980 — a page that thought it was EUR would have sent
+    // 198000. Same reason the price is parsed from the stored currency.
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, {
+      ...edit,
+      min_subtotal: '1980',
+    });
+    expect(result.status).toBe('success');
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, {
+      rules: { min_subtotal_minor: 1980 },
+    });
   });
 });
 

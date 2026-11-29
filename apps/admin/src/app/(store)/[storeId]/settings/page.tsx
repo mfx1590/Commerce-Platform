@@ -223,6 +223,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ store
               <ShippingOptionsTable
                 storeId={storeId}
                 options={shippingOptions.data.items}
+                channels={channels.ok ? channels.data.items : []}
                 canManage={canManageShipping}
                 locale={store.ok ? store.data.default_locale : 'en-GB'}
               />

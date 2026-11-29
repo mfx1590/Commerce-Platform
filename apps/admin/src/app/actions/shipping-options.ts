@@ -13,6 +13,10 @@ import {
   toShippingOptionPatch,
   type ShippingOptionCreateValues,
   type ShippingOptionUpdateValues,
+  LIVE_WITHOUT_SERVICE,
+  liveNeedsService,
+  parseRuleValues,
+  type RuleFormValues,
 } from '@/lib/shipping-options';
 
 /**
@@ -49,16 +53,47 @@ function revalidateOptions(storeId: string): void {
   revalidatePath(`/onboarding/${storeId}`);
 }
 
+/**
+ * A create payload with nothing in it that only repeats a default.
+ *
+ * On create, `service: null`, `sales_channel_id: null` and `rules: {}` are exactly what the row
+ * would hold anyway, and every property sent is a property the audit trail records as set. On an
+ * UPDATE the opposite holds: an explicit `null` is how a service or a channel is cleared, so the
+ * patch keeps them.
+ */
+function leanCreate<T extends { service: string | null; sales_channel_id: string | null }>(
+  parsed: T,
+  rules: Record<string, unknown> = {},
+): Omit<T, 'service' | 'sales_channel_id'> & {
+  service?: string;
+  sales_channel_id?: string;
+  rules?: Record<string, unknown>;
+} {
+  const { service, sales_channel_id: channel, ...rest } = parsed;
+  return {
+    ...rest,
+    ...(service === null ? {} : { service }),
+    ...(channel === null ? {} : { sales_channel_id: channel }),
+    ...(Object.keys(rules).length === 0 ? {} : { rules }),
+  };
+}
+
 export async function createShippingOptionAction(
   storeId: string,
-  values: ShippingOptionCreateValues,
+  values: ShippingOptionCreateValues & RuleFormValues,
 ): Promise<ActionResult<ShippingOption>> {
   const refused = await refuseUnlessPermitted('createShippingOption', storeId);
   if (refused !== null) return refused;
   const parsed = shippingOptionCreateSchema.safeParse(values);
   if (!parsed.success) return fieldErrorsOf(parsed.error);
-  // `manual` is the contract's default carrier: a flat price, no live rate shopping.
-  const result = await createShippingOption(storeId, { ...parsed.data, carrier: 'manual' });
+  // The thresholds are in the option's OWN currency — the one being created here, not the store
+  // default: the core only ever offers an option to a cart in its own currency.
+  const rules = parseRuleValues(values, parsed.data.currency);
+  if (!rules.ok) return { status: 'error', fieldErrors: rules.errors, formError: null };
+  if (liveNeedsService({ service: parsed.data.service, rules: rules.rules })) {
+    return { status: 'error', fieldErrors: { service: LIVE_WITHOUT_SERVICE }, formError: null };
+  }
+  const result = await createShippingOption(storeId, leanCreate(parsed.data, { ...rules.rules }));
   if (!result.ok) {
     return actionError(describeShippingOptionError(result), refusalOf(result.status, result.error));
   }
@@ -88,7 +123,7 @@ async function currentOptions(
 export async function updateShippingOptionAction(
   storeId: string,
   optionId: string,
-  values: Omit<ShippingOptionUpdateValues, 'currency'>,
+  values: Omit<ShippingOptionUpdateValues, 'currency'> & RuleFormValues,
 ): Promise<ActionResult<ShippingOption | null>> {
   const refused = await refuseUnlessPermitted('updateShippingOption', storeId);
   if (refused !== null) return refused;
@@ -104,12 +139,26 @@ export async function updateShippingOptionAction(
     currency: current.price.currency,
   });
   if (!parsed.success) return fieldErrorsOf(parsed.error);
-  const patch = toShippingOptionPatch(current, parsed.data);
+  // In the STORED currency, like the price: a page held open while the option changed must not read
+  // a threshold with the wrong number of digits.
+  const rules = parseRuleValues(values, current.price.currency);
+  if (!rules.ok) return { status: 'error', fieldErrors: rules.errors, formError: null };
+  if (liveNeedsService({ service: parsed.data.service, rules: rules.rules })) {
+    return { status: 'error', fieldErrors: { service: LIVE_WITHOUT_SERVICE }, formError: null };
+  }
+  const patch = toShippingOptionPatch(current, { ...parsed.data, rules: rules.rules });
   if (patch === null) return { status: 'success', data: null };
   const result = await updateShippingOption(storeId, optionId, patch);
   if (!result.ok) {
     return actionError(
-      describeShippingOptionError(result, ['name', 'price', 'countries', 'is_active']),
+      describeShippingOptionError(result, [
+        'name',
+        'price',
+        'carrier',
+        'service',
+        'countries',
+        'is_active',
+      ]),
       refusalOf(result.status, result.error),
     );
   }
@@ -163,6 +212,11 @@ export async function createCountryShippingOptionAction(
       currency,
       countries: [...new Set([...existing.countries, country])].join(', '),
       is_active: true,
+      // This path only re-opens an option for one more country: carrier, service and channel stay
+      // as they are, and `rules` is left out of the patch entirely so the stored jsonb is untouched.
+      carrier: existing.carrier,
+      service: existing.service ?? '',
+      sales_channel_id: existing.sales_channel_id ?? '',
     });
     if (!parsed.success) return fieldErrorsOf(parsed.error);
     const patch = toShippingOptionPatch(existing, parsed.data) ?? { is_active: true };
@@ -186,9 +240,14 @@ export async function createCountryShippingOptionAction(
     currency,
     countries: country,
     is_active: true,
+    // The readiness quick create stays a flat price on the contract's default carrier: no service,
+    // every channel, no rules. All of those are edited per option on the settings page.
+    carrier: 'manual',
+    service: '',
+    sales_channel_id: '',
   });
   if (!parsed.success) return fieldErrorsOf(parsed.error);
-  const result = await createShippingOption(storeId, { ...parsed.data, carrier: 'manual' });
+  const result = await createShippingOption(storeId, leanCreate(parsed.data));
   if (!result.ok) {
     return actionError(describeShippingOptionError(result), refusalOf(result.status, result.error));
   }

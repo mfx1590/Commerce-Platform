@@ -128,6 +128,15 @@ describe('Store settings › Shipping options', () => {
       currency: 'JPY',
       countries: 'JP',
       is_active: true,
+      // This form stays the quick one (#870 item 7, B2): the default carrier, no service, every
+      // channel, no rules. Carrier, service, channel and the rules are edited per option.
+      carrier: 'manual',
+      service: '',
+      sales_channel_id: '',
+      min_subtotal: '',
+      max_weight_g: '',
+      free_over_subtotal: '',
+      live: false,
     });
     expect(await screen.findByRole('status')).toHaveTextContent(
       /^Added Standard: (JP)?¥1,980 to JP.$/,
@@ -165,6 +174,13 @@ describe('Store settings › Shipping options', () => {
       name: 'Standard',
       price: '1980',
       countries: 'JP',
+      carrier: 'manual',
+      service: '',
+      sales_channel_id: '',
+      min_subtotal: '',
+      max_weight_g: '',
+      free_over_subtotal: '',
+      live: false,
       is_active: false,
     });
     expect(
@@ -189,9 +205,80 @@ describe('Store settings › Shipping options', () => {
       name: 'Standard',
       price: '2200',
       countries: 'JP, KR',
+      carrier: 'manual',
+      service: '',
+      sales_channel_id: '',
+      min_subtotal: '',
+      max_weight_g: '',
+      free_over_subtotal: '',
+      live: false,
       is_active: true,
     });
     expect(refresh).toHaveBeenCalled();
+  });
+
+  it('deactivating carries the stored rules, so a threshold is not wiped by the click', async () => {
+    // The trap this guards: `updateShippingOption` REPLACES the whole `rules` jsonb, so a payload
+    // that left the rules out would deactivate the option and lose its free-shipping threshold in
+    // the same click. (De)activate sends the option exactly as it is, apart from `is_active`.
+    shipActions.updateShippingOptionAction.mockResolvedValue({ status: 'success', data: option() });
+    const withRules = {
+      ...option(),
+      service: 'UPSGround',
+      rules: { free_over_subtotal_minor: 10_000, live: true, promo_badge: 'xmas' },
+    };
+    const user = userEvent.setup();
+    render(<ShippingOptionsTable storeId={STORE} options={[withRules]} canManage locale="en-GB" />);
+    await user.click(screen.getByRole('button', { name: 'Deactivate Standard (standard)' }));
+
+    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[2]).toMatchObject({
+      is_active: false,
+      service: 'UPSGround',
+      // JPY has no decimals, so 10,000 minor units reads as 10000.
+      free_over_subtotal: '10000',
+      live: true,
+    });
+  });
+
+  it('edits the carrier fields and the rules, in the option’s own currency', async () => {
+    shipActions.updateShippingOptionAction.mockResolvedValue({ status: 'success', data: option() });
+    const user = userEvent.setup();
+    render(<ShippingOptionsTable storeId={STORE} options={[option()]} canManage locale="en-GB" />);
+    await user.click(screen.getByRole('button', { name: 'Edit Standard (standard)' }));
+    const form = screen.getByRole('form', { name: 'Edit Standard (standard)' });
+
+    await user.type(within(form).getByLabelText('Carrier service'), 'UPSGround');
+    await user.type(within(form).getByLabelText('Free over subtotal (JPY)'), '10000');
+    await user.click(within(form).getByLabelText(/Price from the carrier/));
+    await user.click(within(form).getByRole('button', { name: 'Save' }));
+
+    expect(shipActions.updateShippingOptionAction.mock.calls[0]?.[2]).toMatchObject({
+      service: 'UPSGround',
+      free_over_subtotal: '10000',
+      live: true,
+    });
+  });
+
+  it('offers the store’s channels as a picker, not a uuid box', async () => {
+    const user = userEvent.setup();
+    render(
+      <ShippingOptionsTable
+        storeId={STORE}
+        options={[option()]}
+        channels={[{ id: 'c1', code: 'web-eu', name: 'Web EU', type: 'web', is_active: true }]}
+        canManage
+        locale="en-GB"
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Edit Standard (standard)' }));
+    const channel = within(
+      screen.getByRole('form', { name: 'Edit Standard (standard)' }),
+    ).getByLabelText('Sales channel');
+    expect(
+      within(channel)
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['every channel', 'Web EU (web-eu)']);
   });
 });
 

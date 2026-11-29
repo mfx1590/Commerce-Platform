@@ -16,7 +16,7 @@ import { z } from 'zod';
 import type { AdminError } from '../api/admin-client';
 import type { FormErrors } from '../forms/server-errors';
 import { mapServerError } from '../forms/server-errors';
-import { moneyErrorMessage, parseMoney } from '../forms/money';
+import { formatMoneyInput, moneyErrorMessage, parseMoney } from '../forms/money';
 import type { Principal } from '../nav/navigation';
 import { holds, type PermissionRule } from '../permissions/rules';
 
@@ -34,6 +34,136 @@ export const SHIPPING_READS = {
 /** Whether the principal may change this store's options (a convenience: the server decides). */
 export function mayManageShippingOptions(principal: Principal, storeId: string): boolean {
   return holds(principal, SHIPPING_PERMISSIONS.createShippingOption, storeId);
+}
+
+// ---------------------------------------------------------------------------- rules (#870 item 7, B2)
+
+/**
+ * The `rules` keys the core reads, and nothing else.
+ *
+ * `rules` is a free-form jsonb column (`additionalProperties: true` in the contract) and
+ * `updateShippingOption` REPLACES it wholesale —
+ * `rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END` in the core's
+ * `registry/shipping-options.ts`. So a patch that touches rules is a read-modify-write: these four
+ * keys are set over whatever the option already has, and any other key survives. (Same shape of
+ * trap as `store.settings` in PR A; this is the second surface of it in this item.)
+ *
+ * The four come from `parseRules` in `apps/core/src/modules/shipping/rate-shopping.ts`, not from the
+ * contract — which says only "object". `test/shipping-option-rules-drift.test.ts` pins that reader.
+ */
+export const RULE_KEYS = [
+  'min_subtotal_minor',
+  'max_weight_g',
+  'free_over_subtotal_minor',
+  'live',
+] as const;
+
+/** What a form shows for the rules: amounts and the weight as typed, `''` meaning "no rule". */
+export interface RuleFormValues {
+  min_subtotal: string;
+  max_weight_g: string;
+  free_over_subtotal: string;
+  live: boolean;
+}
+
+/** The rules as the API takes them. A key the reader should treat as unset is simply absent. */
+export interface RulesPatch {
+  min_subtotal_minor?: number;
+  max_weight_g?: number;
+  free_over_subtotal_minor?: number;
+  live?: true;
+}
+
+/**
+ * `live` prices an option from the carrier — but only with a `service` to match the quote against.
+ * Without one the core calls no carrier at all (`wantsLive` requires `live && row.service`) and the
+ * option silently prices at its flat amount. So "live" and no service is never what anyone meant,
+ * and this refuses it. The form shows it; the ACTION enforces it.
+ */
+export function liveNeedsService(next: { service: string | null; rules: RulesPatch }): boolean {
+  return next.rules.live === true && (next.service === null || next.service.trim() === '');
+}
+
+export const LIVE_WITHOUT_SERVICE =
+  'Live carrier pricing needs a carrier service to match the quote against — without one the carrier is never called and the option quietly charges its flat price. Add a service, or switch live pricing off.';
+
+/**
+ * The rules as typed → the four keys, or a message per field.
+ *
+ * Empty means **no rule**, which is not the same as `0`: a `min_subtotal_minor` of 0 offers the
+ * option to every cart, and a `free_over_subtotal_minor` of 0 makes every cart ship free. The core
+ * reads each through `nonNegativeInt`, which **silently ignores** a negative or fractional value
+ * rather than refusing it, so anything it would drop is refused here instead — a threshold that
+ * does nothing is worse than one that is rejected.
+ */
+export function parseRuleValues(
+  values: RuleFormValues,
+  currency: string,
+): { ok: true; rules: RulesPatch } | { ok: false; errors: Record<string, string> } {
+  const rules: RulesPatch = {};
+  const errors: Record<string, string> = {};
+
+  for (const [field, key] of [
+    ['min_subtotal', 'min_subtotal_minor'],
+    ['free_over_subtotal', 'free_over_subtotal_minor'],
+  ] as const) {
+    const raw = values[field].trim();
+    if (raw === '') continue;
+    const parsed = parseMoney(raw, currency);
+    if (!parsed.ok) errors[field] = moneyErrorMessage(parsed.reason, currency, raw);
+    else rules[key] = parsed.amountMinor;
+  }
+
+  const weight = values.max_weight_g.trim();
+  if (weight !== '') {
+    const grams = Number(weight);
+    if (!Number.isInteger(grams) || grams < 0) {
+      errors.max_weight_g = 'A whole number of grams, 0 or more. Leave empty for no weight limit.';
+    } else {
+      rules.max_weight_g = grams;
+    }
+  }
+
+  if (values.live) rules.live = true;
+  return Object.keys(errors).length > 0 ? { ok: false, errors } : { ok: true, rules };
+}
+
+/** The rules of an option as a form shows them, in that option's own currency. */
+export function ruleFormValues(rules: unknown, currency: string): RuleFormValues {
+  const r = rules !== null && typeof rules === 'object' ? (rules as Record<string, unknown>) : {};
+  const amount = (value: unknown): string =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 0
+      ? formatMoneyInput(value, currency)
+      : '';
+  return {
+    min_subtotal: amount(r['min_subtotal_minor']),
+    free_over_subtotal: amount(r['free_over_subtotal_minor']),
+    max_weight_g:
+      typeof r['max_weight_g'] === 'number' && Number.isInteger(r['max_weight_g'])
+        ? String(r['max_weight_g'])
+        : '',
+    // `r.live === true` is exactly what the core tests, so "live" is false for `"true"` or `1`.
+    live: r['live'] === true,
+  };
+}
+
+/**
+ * The option's rules with these four keys set over them, and any other key kept.
+ *
+ * A key absent from the patch is DELETED, because absent is how the core reads "no rule" — storing
+ * `0` instead would mean "every cart", and `false` for `live` is a value the reader does not need.
+ */
+export function withRules(current: unknown, next: RulesPatch): Record<string, unknown> {
+  const merged: Record<string, unknown> =
+    current !== null && typeof current === 'object' && !Array.isArray(current)
+      ? { ...(current as Record<string, unknown>) }
+      : {};
+  for (const key of RULE_KEYS) {
+    const value = next[key];
+    if (value === undefined) delete merged[key];
+    else merged[key] = value;
+  }
+  return merged;
 }
 
 // ---------------------------------------------------------------------------- forms
@@ -95,6 +225,28 @@ export const shippingOptionCreateSchema = z
       .trim()
       .transform((value) => value.toUpperCase())
       .pipe(z.string().regex(/^[A-Z]{3}$/, "One of the store's currencies, e.g. JPY.")),
+    carrier: z
+      .string()
+      .trim()
+      .min(1, 'A carrier name, e.g. manual or easypost.')
+      .max(60, 'At most 60 characters.'),
+    /** Empty means no service: the option prices at its flat amount. */
+    service: z
+      .string()
+      .trim()
+      .max(60, 'At most 60 characters.')
+      .transform((value) => (value === '' ? null : value)),
+    /** Empty means every sales channel. */
+    sales_channel_id: z
+      .string()
+      .trim()
+      .transform((value) => (value === '' ? null : value))
+      .refine(
+        (value) =>
+          value === null ||
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value),
+        'Pick a sales channel, or leave it empty for all of them.',
+      ),
     countries,
     is_active: z.boolean().default(true),
   })
@@ -102,7 +254,35 @@ export const shippingOptionCreateSchema = z
 
 /** An edit: `code` and `currency` are fixed (the currency only decides how the price is read). */
 export const shippingOptionUpdateSchema = z
-  .object({ name, price: z.string(), currency: z.string(), countries, is_active: z.boolean() })
+  .object({
+    name,
+    price: z.string(),
+    currency: z.string(),
+    carrier: z
+      .string()
+      .trim()
+      .min(1, 'A carrier name, e.g. manual or easypost.')
+      .max(60, 'At most 60 characters.'),
+    /** Empty means no service: the option prices at its flat amount. */
+    service: z
+      .string()
+      .trim()
+      .max(60, 'At most 60 characters.')
+      .transform((value) => (value === '' ? null : value)),
+    /** Empty means every sales channel. */
+    sales_channel_id: z
+      .string()
+      .trim()
+      .transform((value) => (value === '' ? null : value))
+      .refine(
+        (value) =>
+          value === null ||
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value),
+        'Pick a sales channel, or leave it empty for all of them.',
+      ),
+    countries,
+    is_active: z.boolean(),
+  })
   .transform(withPrice);
 
 export type ShippingOptionCreateValues = z.input<typeof shippingOptionCreateSchema>;
@@ -113,14 +293,28 @@ export const SHIPPING_OPTION_FIELDS = [
   'name',
   'price',
   'currency',
+  'carrier',
+  'service',
+  'sales_channel_id',
   'countries',
   'is_active',
+  // The rules, which the form reads as their own inputs and `parseRuleValues` turns into the four
+  // keys the core reads.
+  'min_subtotal',
+  'max_weight_g',
+  'free_over_subtotal',
+  'live',
 ] as const;
 
 /** What an option already is, for the patch. */
 export interface ShippingOptionCurrent {
   name: string;
   price: { amount_minor: number; currency: string };
+  carrier: string;
+  service: string | null;
+  sales_channel_id: string | null;
+  /** The whole jsonb, not only the four keys: a patch has to send back what it did not touch. */
+  rules: Record<string, unknown>;
   countries: string[];
   is_active: boolean;
 }
@@ -128,6 +322,10 @@ export interface ShippingOptionCurrent {
 export interface ShippingOptionPatch {
   name?: string;
   price_minor?: number;
+  carrier?: string;
+  service?: string | null;
+  sales_channel_id?: string | null;
+  rules?: Record<string, unknown>;
   countries?: string[];
   is_active?: boolean;
 }
@@ -138,14 +336,43 @@ export interface ShippingOptionPatch {
  */
 export function toShippingOptionPatch(
   current: ShippingOptionCurrent,
-  next: { name: string; price_minor: number; countries: string[]; is_active: boolean },
+  next: {
+    name: string;
+    price_minor: number;
+    carrier: string;
+    service: string | null;
+    sales_channel_id: string | null;
+    /** Omitted by a caller that does not edit rules, so the stored jsonb is left exactly as it is. */
+    rules?: RulesPatch;
+    countries: string[];
+    is_active: boolean;
+  },
 ): ShippingOptionPatch | null {
   const patch: ShippingOptionPatch = {};
   if (next.name !== current.name) patch.name = next.name;
   if (next.price_minor !== current.price.amount_minor) patch.price_minor = next.price_minor;
+  if (next.carrier !== current.carrier) patch.carrier = next.carrier;
+  if (next.service !== current.service) patch.service = next.service;
+  if (next.sales_channel_id !== current.sales_channel_id) {
+    patch.sales_channel_id = next.sales_channel_id;
+  }
   if (next.countries.join(',') !== current.countries.join(',')) patch.countries = next.countries;
   if (next.is_active !== current.is_active) patch.is_active = next.is_active;
+  // Rules are sent as a whole object or not at all, because the column is replaced wholesale. The
+  // merge keeps every key this app does not own, and the comparison is on the MERGED object, so a
+  // form that re-submits the same rules is not a write.
+  if (next.rules !== undefined) {
+    const rules = withRules(current.rules, next.rules);
+    if (JSON.stringify(sortedKeys(rules)) !== JSON.stringify(sortedKeys(current.rules))) {
+      patch.rules = rules;
+    }
+  }
   return Object.keys(patch).length === 0 ? null : patch;
+}
+
+/** A stable key order, so "did the rules change?" is not answered by how the API serialised them. */
+function sortedKeys(value: Record<string, unknown>): Array<[string, unknown]> {
+  return Object.entries(value).sort(([a], [b]) => a.localeCompare(b));
 }
 
 // ---------------------------------------------------------------------------- words

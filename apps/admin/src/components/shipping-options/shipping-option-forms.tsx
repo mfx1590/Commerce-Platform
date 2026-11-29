@@ -14,8 +14,10 @@ import {
 import type { AdminComponents } from '@/lib/api/admin-client';
 import type { ActionRefusalInfo } from '@/lib/forms/action-result';
 import { currencyDigits, formatMoney, formatMoneyInput } from '@/lib/forms/money';
+import { ruleFormValues, type RuleFormValues } from '@/lib/shipping-options';
 
 type ShippingOption = AdminComponents['ShippingOption'];
+type SalesChannel = AdminComponents['SalesChannel'];
 
 interface Failure {
   message: string | null;
@@ -121,11 +123,13 @@ export function ShippingOptionQuickCreate({
 function OptionRow({
   storeId,
   option,
+  channels,
   canManage,
   locale,
 }: {
   storeId: string;
   option: ShippingOption;
+  channels: readonly SalesChannel[];
   canManage: boolean;
   locale: string;
 }) {
@@ -136,10 +140,29 @@ function OptionRow({
   const [name, setName] = useState(option.name);
   const [price, setPrice] = useState(formatMoneyInput(option.price.amount_minor, currency));
   const [countries, setCountries] = useState(option.countries.join(', '));
+  const [carrier, setCarrier] = useState(option.carrier);
+  const [service, setService] = useState(option.service ?? '');
+  const [channel, setChannel] = useState(option.sales_channel_id ?? '');
+  // The rules as this option has them, in ITS currency (#870 item 7, B2).
+  const storedRules = ruleFormValues(option.rules, currency);
+  const [minSubtotal, setMinSubtotal] = useState(storedRules.min_subtotal);
+  const [maxWeight, setMaxWeight] = useState(storedRules.max_weight_g);
+  const [freeOver, setFreeOver] = useState(storedRules.free_over_subtotal);
+  const [live, setLive] = useState(storedRules.live);
   const [failure, setFailure] = useState<Failure | null>(null);
   const label = `${option.name} (${option.code})`;
 
-  const save = (values: { name: string; price: string; countries: string; is_active: boolean }) =>
+  const save = (
+    values: {
+      name: string;
+      price: string;
+      countries: string;
+      carrier: string;
+      service: string;
+      sales_channel_id: string;
+      is_active: boolean;
+    } & RuleFormValues,
+  ) =>
     startTransition(async () => {
       setFailure(null);
       const result = await updateShippingOptionAction(storeId, option.id, values);
@@ -151,10 +174,21 @@ function OptionRow({
       setFailure(failureOf(result));
     });
 
+  /**
+   * What (De)activate sends: the option exactly as it is, apart from `is_active`.
+   *
+   * The rules belong in here too. `updateShippingOption` REPLACES the whole `rules` jsonb, so a
+   * payload that left them out would deactivate an option and wipe its free-shipping threshold in
+   * the same click — and the patch builder only omits `rules` when the caller passes none at all.
+   */
   const unchanged = {
     name: option.name,
     price: formatMoneyInput(option.price.amount_minor, currency),
     countries: option.countries.join(', '),
+    carrier: option.carrier,
+    service: option.service ?? '',
+    sales_channel_id: option.sales_channel_id ?? '',
+    ...storedRules,
   };
 
   return (
@@ -168,7 +202,19 @@ function OptionRow({
             className="flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              save({ name, price, countries, is_active: option.is_active });
+              save({
+                name,
+                price,
+                countries,
+                carrier,
+                service,
+                sales_channel_id: channel,
+                min_subtotal: minSubtotal,
+                max_weight_g: maxWeight,
+                free_over_subtotal: freeOver,
+                live,
+                is_active: option.is_active,
+              });
             }}
           >
             <TextField
@@ -192,6 +238,66 @@ function OptionRow({
               onChange={(event) => setCountries(event.currentTarget.value)}
               error={failure?.fieldErrors?.['countries']}
             />
+            <TextField
+              label="Carrier"
+              hint="manual = this flat price. A name nothing is registered under also falls back to it."
+              value={carrier}
+              onChange={(event) => setCarrier(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['carrier']}
+            />
+            <TextField
+              label="Carrier service"
+              hint="The carrier's own service code, e.g. UPSGround. Needed for live pricing; empty means this option always charges its flat price."
+              value={service}
+              onChange={(event) => setService(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['service']}
+            />
+            <SelectField
+              label="Sales channel"
+              hint="Which channel may offer this option."
+              options={[
+                { value: '', label: 'every channel' },
+                ...channels.map((option) => ({
+                  value: option.id,
+                  label: `${option.name} (${option.code})`,
+                })),
+              ]}
+              value={channel}
+              onChange={(event) => setChannel(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['sales_channel_id']}
+            />
+            <TextField
+              label={`Offered from subtotal (${currency})`}
+              inputMode="decimal"
+              hint="Empty = offered at any subtotal. 0 is not the same thing: it is a threshold every cart meets."
+              value={minSubtotal}
+              onChange={(event) => setMinSubtotal(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['min_subtotal']}
+            />
+            <TextField
+              label="Up to weight (g)"
+              inputMode="numeric"
+              hint="Empty = no weight limit. A variant with no weight counts as 500 g."
+              value={maxWeight}
+              onChange={(event) => setMaxWeight(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['max_weight_g']}
+            />
+            <TextField
+              label={`Free over subtotal (${currency})`}
+              inputMode="decimal"
+              hint="Empty = never free. 0 would make EVERY cart ship free. Applied after pricing, so it overrides a live carrier rate too."
+              value={freeOver}
+              onChange={(event) => setFreeOver(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['free_over_subtotal']}
+            />
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={live}
+                onChange={(event) => setLive(event.currentTarget.checked)}
+              />
+              Price from the carrier (needs a service)
+            </label>
             <Button type="submit" size="sm" disabled={pending}>
               Save
             </Button>
@@ -250,11 +356,14 @@ function OptionRow({
 export function ShippingOptionsTable({
   storeId,
   options,
+  channels = [],
   canManage,
   locale,
 }: {
   storeId: string;
   options: readonly ShippingOption[];
+  /** The store's sales channels, so the channel is picked rather than typed as a uuid. */
+  channels?: readonly SalesChannel[];
   canManage: boolean;
   locale: string;
 }) {
@@ -284,6 +393,7 @@ export function ShippingOptionsTable({
               key={option.id}
               storeId={storeId}
               option={option}
+              channels={channels}
               canManage={canManage}
               locale={locale}
             />
@@ -333,6 +443,16 @@ export function CreateShippingOptionForm({
             currency,
             countries,
             is_active: true,
+            // This form stays the quick one: a flat price on the contract's default carrier, with
+            // no service, every channel and no rules. Carrier, service, channel and the four rules
+            // are edited per option in the table above, where there is room to explain each.
+            carrier: 'manual',
+            service: '',
+            sales_channel_id: '',
+            min_subtotal: '',
+            max_weight_g: '',
+            free_over_subtotal: '',
+            live: false,
           });
           if (result.status === 'success') {
             setDone(

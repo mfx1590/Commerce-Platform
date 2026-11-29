@@ -330,6 +330,79 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## In progress — #870 item 7 B2, the shipping-option fields (2026-11-29)
+
+Branch `integration/admin-shipping-option-rules` from **main** `a67574be` (the manager's call: B2
+is its own PR so the Fable reviews stay small and the `live` guard gets its own look). PR B (#971)
+has a MERGE on head `476d1a82`, retargeted to main and queued after #968.
+
+### Research done before touching code (reader-first, after the `shipping.services` lesson)
+
+- **The four `rules` keys are real and read** — `parseRules` in
+  `apps/core/src/modules/shipping/rate-shopping.ts`: `min_subtotal_minor`, `max_weight_g`,
+  `free_over_subtotal_minor`, `live`. Window 8's README documents them; the reader confirms them.
+- **`live` is `r.live === true`, strictly.** `"true"` or `1` is false.
+- **`live: true` without a `service` does nothing at all.** Both `priceOf`
+  (`rules.live && row.service && rates`) and `wantsLive` (`live && row.service`) require the
+  service, so the option silently prices flat and no carrier is even called. **This is the guard.**
+- **Every number goes through `nonNegativeInt`**, which returns null for a non-integer, a negative
+  or a numeric string — so a bad value is **silently ignored**, not refused. The admin must
+  validate, or a merchant sets a threshold that does nothing.
+- **`free_over_subtotal_minor` is applied AFTER live pricing**, so it overrides a carrier rate too:
+  at or above that subtotal the option costs 0.
+- **The thresholds are unambiguously in the OPTION's own currency** — unlike the refund limit
+  (#969). `loadOptions` filters `AND currency = $2`, so a cart only ever sees options in its own
+  currency, and the row carries that currency. So the card formats them with the option's currency,
+  not the store default.
+- **`rules` is REPLACED wholesale**: `rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END`
+  in `registry/shipping-options.ts`, and the column is `additionalProperties: true` in the contract.
+  So a patch that sends `rules` must be a **read-modify-write** of the option's current rules —
+  exactly PR A's settings problem, second surface in the same item.
+- The admin already has the pieces: `src/lib/shipping-options/index.ts` (schemas, permissions,
+  `toShippingOptionPatch`, which already sends only what changed) and
+  `src/components/shipping-options/shipping-option-forms.tsx`, both from #809 / #815.
+
+### Done (2026-11-29)
+
+Built to the plan. Two things worth carrying forward:
+
+- **The Deactivate button was the trap.** It sends the option "exactly as it is, apart from
+  `is_active`" — and once `rules` was part of the payload, that payload had to carry the rules too,
+  or deactivating an option would wipe its free-shipping threshold in the same click. The patch
+  builder therefore takes `rules` as **optional**: a caller that does not edit rules passes none and
+  the jsonb is untouched (the readiness quick create does the same). **When a column is replaced
+  wholesale, every caller that sends it inherits the read-modify-write — including the ones that
+  think they are only flipping a flag.**
+- **The create payload now omits what only repeats a default** (`service: null`,
+  `sales_channel_id: null`, `rules: {}`), because every property sent is one the audit records as
+  set — while an UPDATE keeps an explicit `null`, since that is how a service or channel is cleared.
+  Two existing tests failed when I first sent the nulls, and they were right: they encoded the lean
+  payload on purpose.
+
+The new guard (`test/shipping-option-rules-drift.test.ts`, 7) pins the READER of every claim the
+form makes, including that **no fifth key** exists in `parseRules` — written that way because of the
+`shipping.services` lesson: a pin on a consumer proves nothing about the path from the field to it.
+
+### The plan
+
+1. `lib/shipping-options`: add `carrier`, `service`, `sales_channel_id` and the four rules keys to
+   the schemas and `SHIPPING_OPTION_FIELDS`; extend `ShippingOptionCurrent` / `ShippingOptionPatch`;
+   `toShippingOptionPatch` **merges** rules over the option's current object and sends `rules` only
+   when one of the four changed; a pure `live ⇒ service` check both the form and the action use.
+2. The action validates server-side and refuses `live` without a `service` — the form is the
+   convenience, the action is the check.
+3. The form: the new inputs, the three numbers with "not set = no threshold" (never `0`, which IS a
+   threshold), `live` as a checkbox whose hint says it needs a service and what happens without one.
+4. Tests: the patch builder preserving unknown `rules` keys, only-changed, the live refusal in the
+   action, thresholds read and shown in the option's currency.
+5. A guard test pinning what the card claims: `parseRules`' four keys, `live === true`,
+   `nonNegativeInt`, and the `rules = CASE WHEN ... jsonb` replace.
+6. README + CHANGELOG + this file; gates **including `pnpm --filter @platform/admin build`**; PR
+   from main.
+
+Research ran past the ~20-call budget before any code was written (reading, not building — the
+recorded exception), and the plan above is what it bought.
+
 ## In progress — #758 · a dependency path for the 19 starter-synced packages (2026-11-10)
 
 **APPROVED as written, BUILT, BLOCKED on one item, FIXED.** **PR #789**, branch
