@@ -1512,6 +1512,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - Rows can't be ticked while a search is pending; the answer drops a selection made on the listed rows.
   - Closing a bulk action's results inside a search runs the search again.
   - The test comment is corrected.
+
 ### Added — #870 wave 1 item 7 (PR A): the store settings `updateStore` always accepted
 
 - **Four new cards on Settings** — Tax, Fraud, Refunds and Brand voice — each showing every field
