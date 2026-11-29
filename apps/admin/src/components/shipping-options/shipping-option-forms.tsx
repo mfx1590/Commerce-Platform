@@ -111,6 +111,10 @@ export function ShippingOptionQuickCreate({
       <Button type="submit" size="sm" disabled={pending}>
         {pending ? 'Creating…' : `Create a shipping option for ${country}`}
       </Button>
+      <p className="text-muted basis-full text-xs">
+        A flat price on the <code>manual</code> carrier. Carrier pricing, weight limits and
+        free-shipping thresholds are set per option on Store › Settings.
+      </p>
       <div className="basis-full">
         <ActionRefusal refusal={failure?.refusal} message={failure?.message ?? null} />
       </div>
@@ -509,6 +513,16 @@ export function CreateShippingOptionForm({
           {pending ? 'Adding…' : 'Add shipping option'}
         </Button>
       </div>
+      {/*
+        The scope call, said out loud rather than left for someone to discover: this form creates a
+        flat-priced option on the default carrier. Carrier, service, channel and the rules are edited
+        per option in the table above, where each has room to be explained.
+      */}
+      <p className="text-muted sm:col-span-3 text-sm">
+        Creates a flat price on the <code>manual</code> carrier, offered on every channel with no
+        rules. To price from a carrier, or to set a weight limit or a free-shipping threshold, add
+        the option and then <strong>Edit</strong> it in the table above.
+      </p>
       <div className="sm:col-span-3">
         {done !== null && (
           <p role="status" className="text-success text-sm">
