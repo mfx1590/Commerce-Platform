@@ -410,6 +410,61 @@ export async function deleteProductMedia(
   });
 }
 
+// ---------------------------------------------------------------------------- merchandising rules (#870 item 5, PR C)
+
+/** Every rule of the store, all scopes. The operation has no filters and no paging. */
+export async function listMerchandisingRules(
+  storeId: string,
+): Promise<ApiResult<AdminResponse<'listMerchandisingRules'>>> {
+  return adminCall<'listMerchandisingRules'>({
+    path: buildPath('/admin/stores/{storeId}/merchandising/rules', { storeId }),
+  });
+}
+
+export async function createMerchandisingRule(
+  storeId: string,
+  body: AdminComponents['MerchandisingRuleInput'],
+): Promise<ApiResult<AdminResponse<'createMerchandisingRule'>>> {
+  return adminCall<'createMerchandisingRule'>({
+    path: buildPath('/admin/stores/{storeId}/merchandising/rules', { storeId }),
+    method: 'POST',
+    body,
+  });
+}
+
+/** Scope is immutable; pins/boosts/buries replace the whole list when given. */
+export async function updateMerchandisingRule(
+  storeId: string,
+  ruleId: string,
+  body: AdminComponents['MerchandisingRulePatch'],
+): Promise<ApiResult<AdminResponse<'updateMerchandisingRule'>>> {
+  return adminCall<'updateMerchandisingRule'>({
+    path: buildPath('/admin/stores/{storeId}/merchandising/rules/{ruleId}', { storeId, ruleId }),
+    method: 'PATCH',
+    body,
+  });
+}
+
+export async function deleteMerchandisingRule(
+  storeId: string,
+  ruleId: string,
+): Promise<ApiResult<AdminResponse<'deleteMerchandisingRule'>>> {
+  return adminCall<'deleteMerchandisingRule'>({
+    path: buildPath('/admin/stores/{storeId}/merchandising/rules/{ruleId}', { storeId, ruleId }),
+    method: 'DELETE',
+  });
+}
+
+/** Replaces the index's rules with every enabled, in-window rule; answers with counts only. */
+export async function publishMerchandisingRules(
+  storeId: string,
+): Promise<ApiResult<AdminResponse<'publishMerchandisingRules'>>> {
+  return adminCall<'publishMerchandisingRules'>({
+    path: buildPath('/admin/stores/{storeId}/merchandising/publish', { storeId }),
+    method: 'POST',
+  });
+}
+
 // ---------------------------------------------------------------------------- orders (task 2.2)
 
 /**
@@ -688,6 +743,44 @@ export async function listCustomerConsents(
 ): Promise<ApiResult<AdminResponse<'listCustomerConsents'>>> {
   return adminCall<'listCustomerConsents'>({
     path: buildPath('/admin/stores/{storeId}/customers/{customerId}/consents', {
+      storeId,
+      customerId,
+    }),
+  });
+}
+
+/**
+ * Schedules a GDPR export (`store_admin`; 202 with no body). The core builds the bundle and owns
+ * its delivery, and emits `customer.export_requested`.
+ */
+export async function exportCustomer(
+  storeId: string,
+  customerId: string,
+): Promise<ApiResult<AdminResponse<'exportCustomer'>>> {
+  return adminCall<'exportCustomer'>({
+    path: buildPath('/admin/stores/{storeId}/customers/{customerId}/export', {
+      storeId,
+      customerId,
+    }),
+    method: 'POST',
+  });
+}
+
+/**
+ * The customer's export REQUESTS in this store, newest first — ids, status, timestamps, sizes, who
+ * asked, and how often each bundle has been downloaded. Never the bundle itself (`store_admin`).
+ *
+ * **`getCustomerExport` is not wrapped here, on purpose.** That operation's 200 *is* the bundle —
+ * the whole of one person's data as an attachment — and `adminCall` parses every payload. It is
+ * fetched as raw text by `src/lib/customers/bundle.ts` and streamed straight to the browser by the
+ * download route, so the bundle is never an object in this process. Nothing else may read it.
+ */
+export async function listCustomerExports(
+  storeId: string,
+  customerId: string,
+): Promise<ApiResult<AdminResponse<'listCustomerExports'>>> {
+  return adminCall<'listCustomerExports'>({
+    path: buildPath('/admin/stores/{storeId}/customers/{customerId}/exports', {
       storeId,
       customerId,
     }),

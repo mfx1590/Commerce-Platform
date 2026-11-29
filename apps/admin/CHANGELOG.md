@@ -1486,3 +1486,101 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   to the `Consent by channel` table, which this PR does not touch and whose name is not a substring
   of `Consent history`; no spec reads the group field by label, and none touches addresses or
   identity. Nothing to update.
+
+### Added — #870 wave 1 item 5 (PR C): search merchandising rules (window 3; Opus review)
+
+- **Catalog › Search merchandising** (`/{storeId}/catalog/merchandising`): every pin / boost / bury rule of the store, per category or per whole search query. Reading needs store_staff; creating, editing, bulk changes and publishing need store_admin, checked server-side before the API (bulk: again per row).
+- **Each rule says what it is now:** Live, Disabled, Scheduled (not started) or Ended — the same rule a publish applies; "never published" / "changed since" when shoppers do not see it as it is; and when it names products shoppers would not see as intended (deleted, draft or archived).
+- **Filters in the URL** (scope, state, category, query text). The Admin API returns every rule at once with no filters or paging, so they apply to that full list; the screen says so.
+- **Editor:** scope (fixed once the rule exists — the API does not change it), pins in order (move up / down), boosts with a weight 1–100, buries, enabled, a start and end (local time). Products are chosen by name through a search (`listProducts` q, 20 at a time); a product already in a list is not offered again; draft or archived matches are marked. Checked here and again on the server: a category or a query, the contract's limits (50 / 200 / 200), whole weights 1–100, a product in one list once, the end after the start. A scope that already has a rule is said on the scope (409).
+- **Bulk Enable / Disable / Delete…** on ticked rules, every row reported (an already-enabled rule is "skipped"), results downloadable.
+- **Publish to search** (store_admin): first says what a publish now does (N live rules in, M skipped; how many have changes shoppers do not see), then asks. The API answers with counts only, so the rules are read back and **each rule is reported**: _Published_ only when this run stamped its publish time, _Skipped_ with the reason (disabled, starts …, ended …), otherwise _Not confirmed_. When the API's counts and the rules read back disagree, both are shown. No index (409): "Nothing was published". No answer (5xx / network): "the index may or may not have the rules — check the publish times before running it again". Rules not read back: the per-rule result is said to be unknown.
+- **Export CSV** of the rules shown (scope, state, window, publish time, pins / boosts / buries by product name).
+- **Not possible (said on screen; #870 gaps):** a preview of the ranked search result for a rule (no operation); server-side filtering or paging of rules.
+- Product names for the rules are read one product at a time (the API lists products by search, not by id), at most 300 per page view; any beyond that are said and show their id.
+- **Tests:** `merchandising-actions.test.ts` (states, filters, every save check, the per-rule publish report and its mismatch, store_staff refused before the API, 409 / 5xx / read-back failure, bulk skip and labels, the product search's section check) and `merchandising-screen.test.tsx`. The permissions are pinned to `admin-api.yaml` by the existing catalog loop. Mutation-checked (see the PR).
+- **Test fix (#948 follow-up):** the variant editor's "sends every attribute" test and the two product-form tests ("saves them merged…", "a long SEO title…") paste each value instead of typing it key by key; they ran past 5 s under loaded full runs. Their imports were already at module top.
+- **Schedule times (#963 review):** the browser turns the typed local time into a UTC instant before the action is called; an untouched start or end is sent back byte for byte (the input has minutes only); the server checks instants and refuses a time without its zone (it would be read in the server's zone); end-after-start compares instants. Times are said in UTC (table, skip reasons) and the CSV has ISO UTC. Tested with the zone pinned to New York; mutation-checked.
+
+### Added — #870 wave 1 item 4 (PR C): the GDPR export trail, beside erase
+
+- **Request an export** (`exportCustomer`, 202) and **the trail of every request**
+  (`listCustomerExports`): when it was asked for, by whom, what became of the bundle, its size, and
+  how many times it has been downloaded. Both are `store_admin`, so a `support` reader — who may
+  read the record on screen — is told it is store-admin work and **the trail is never fetched**.
+  `requestCustomerExportAction` is guarded by `refuseUnlessPermitted('exportCustomer', storeId)`;
+  the rule is in `CUSTOMER_PERMISSIONS`, which `test/action-permissions.test.ts` pins against the
+  `x-permission` in `admin-api.yaml` and now exercises for this action too.
+- **The bundle is not served from this screen, and `getCustomerExport` is not even wrapped.** That
+  operation's 200 _is_ the bundle — the whole of one person's record as an attachment. The panel
+  says so in a sentence, and a test asserts there is no download link or button anywhere in it. See
+  the PR for the question this leaves open.
+- **The states read as what they are.** "pending" is being built, "expired" is a purge and not a
+  failure, and the contract's two `reason` values are said in words ("the customer was erased
+  before the bundle was", "too large"). An empty trail says no export has ever been requested.
+- **Who asked, where that is knowable.** A customer's own self-service request is labelled as one
+  and never named. A staff id is resolved against `listUsers` — which is `owner` on
+  `organization:hq`, so the lookup is **skipped** for a store admin rather than fetching a certain
+  403, and the row reads "Staff (ab12cd34)". The one `listUsers` call a store admin still pays on
+  this page is the Activity panel's from #896, which asks unconditionally by design; gating that
+  would mean threading the principal into `loadActivity` and four pages, so it is named rather than
+  changed here.
+- An **erased** customer is not offered an export: there is nothing left to bundle.
+- Tests: `test/customers-export.test.tsx` (12) — no download anywhere, the two "do not ask what
+  would be refused" cases, the owner path naming the asker, the erased and empty states, a refused
+  trail, and the pure wording/size/count helpers. `test/action-permissions.test.ts` gained the
+  export action. Grepped `apps/*/e2e`: no spec touches exports or the new table.
+
+### Added — #870 wave 1 item 4 (follow-up): handing a GDPR bundle over
+
+- **`GET /{storeId}/customers/{customerId}/exports/{exportId}`** downloads one ready export bundle.
+  #962 shipped the trail and deliberately did not wrap `getCustomerExport`, because that operation's
+  200 **is** the bundle; the decision afterwards was that a subject-access request cannot be
+  answered without it, so this is the route that hands it over.
+- **Gated in the handler, before anything is fetched.** `loadPrincipal()` + `store_admin` on that
+  store — a route handler is reachable by typing a URL, which a section guard cannot stop (the #896
+  review's finding on `/audit/export`). No session is 401; a failed `/admin/me` forwards its own
+  status, so a fail-closed 503 stays 503; a reader without the relation, **including a store admin
+  of a different store**, is 403; and a path that is not three uuids is 400. Every refusal is
+  asserted to happen with the fetch never called.
+- **Streamed, never read.** `src/lib/customers/bundle.ts` reads the response as text and the handler
+  passes it through with `content-disposition: attachment` and `cache-control: no-store` — it is
+  never parsed, rendered or logged, and the admin is a conduit rather than a reader. It does not go
+  through `adminCall`, which parses every payload; same raw-fetch shape as the BI CSV export. The
+  session token is attached **server-side**, so nothing authenticating is in a URL — the only thing
+  in the path is the export's own uuid, which is not a credential.
+- **410 is a state, not a failure:** forwarded as `export_expired` with "request a new export",
+  because a purged bundle is the normal end of its life.
+- **A second bundle is not queued by accident** (#962 review nit): a pending export replaces the
+  request button with the reason, read from the **trail's** status rather than the control's own
+  state — before this, a reload re-armed the button while the core was still building one.
+- `mayAdministerCustomer` moved into `src/lib/customers/permissions.ts` and is now the one predicate
+  the page and the route share: the screen and the handler cannot drift about who may do this.
+- The download is audited by the core, verified rather than assumed:
+  `apps/core/src/modules/customers/export-delivery.ts` writes `customer_export.download` (ids and a
+  byte count) on the single path behind both the customer's own download and this one.
+- Tests: `test/customer-export-download.test.ts` (14) for the route; the panel's tests now pin
+  **where** a bundle may be reached from — a link on a ready row only, none while pending or after a
+  purge — replacing #962's "no download anywhere", which was true of that PR and is not of this one.
+
+- #965 review (Fable):
+  - **The route no longer echoes the Admin API's failure body.** Every non-410 failure becomes one
+    of our own messages — 404 `not_found`, 401/403 `forbidden` with the status kept, everything else
+    502 `unavailable` — instead of forwarding `bundle.body` with its upstream `content-type`. On a
+    route whose success case is one person's whole record, handing back bytes this handler never
+    looked at (an upstream proxy's HTML error page, say) is not something to do for convenience. A
+    test feeds it an HTML 404 and asserts none of that text, and no `text/html`, reaches the caller.
+  - **`fetchExportBundle` has its own tests** (9): the URL built from the three encoded ids, the
+    token in an **Authorization header and never in the URL**, `cache: 'no-store'`, the body read as
+    text and handed back unparsed, and a thrown fetch becoming a 503 rather than an exception.
+  - **The route's `status === 0` branch was dead** — the module answers 503 when it cannot reach the
+    API — so it is gone, and 503 now lands in the same 502 `unavailable` as any other unexpected
+    status. Tested for 500, 503 and an unexpected 418.
+  - `redirect: 'error'` on the fetch: a 3xx would otherwise be followed **with the Authorization
+    header attached**, to wherever it pointed.
+  - `x-content-type-options: nosniff` on the bundle and on every error response.
+  - `getCustomerExport` added to `CUSTOMER_PERMISSIONS`, so the download's relation is pinned
+    against the yaml like the rest. It is the one entry guarding a **route** rather than a server
+    action, which the exhaustiveness test now names explicitly rather than being loosened.
+  - A `support` reader has no way to reach a bundle from anywhere on the page: asserted by href, not
+    only by the panel being absent.

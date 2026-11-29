@@ -431,7 +431,11 @@ makes the product visible to shoppers, archive because `DELETE` is the verb even
 contract archives rather than hard-deletes — and both render what the server returned (`status`,
 `published_at`). Variants are created deliberately from the gap between the option matrix and what
 exists (one button per row, or "Create all N"), and edited inline (SKU, title, price per currency).
-`/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
+`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / bury per category or
+search query) with URL filters over the full list the API returns, an editor that picks products
+by name, bulk enable / disable / delete, a CSV, and "Publish to search", which reports each rule
+from the list read back afterwards (the API answers with counts only) and says when its counts
+disagree. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
 rather than dropping it, and is the source of the category picker.
 
 Every catalog mutation is a server action that calls the Admin API, which re-checks the operation's
@@ -559,6 +563,21 @@ the page tells them that in a sentence and never makes the call. The answer carr
 customer ids, so the panel names the stores, links to each record, and says that the other
 records' names are not shown — reading one would be a second `getCustomer` behind a gate the
 reader may not hold on that store.
+
+**The GDPR export trail, and handing a bundle over.** `exportCustomer` and `listCustomerExports`
+are both `store_admin`, so a `support` reader is told as much and the trail is not fetched for
+them. The trail says who asked (a customer's self-service request is labelled, never named), what
+became of the bundle, and how often it was downloaded. The staff-name lookup is `owner` on
+`organization:hq`, so it is skipped for a store admin instead of fetching a certain 403.
+
+A ready bundle is downloaded through `GET /{storeId}/customers/{customerId}/exports/{exportId}`,
+which gates on `store_admin` **in the handler** before fetching anything — a route is reachable by
+typing a URL, which a section guard cannot stop. `src/lib/customers/bundle.ts` reads the response
+as text and the handler streams it as an attachment: it is never parsed, rendered or logged, and
+the session token is attached server-side so nothing authenticating reaches a URL. A 410 becomes
+`export_expired` ("request a new export"), because a purged bundle is the normal end of its life.
+`mayAdministerCustomer` in `src/lib/customers/permissions.ts` is the single predicate the page and
+the route share, so the screen and the handler cannot disagree about who may do this.
 
 **A group is assigned by name**, through the same schema and the same action; the action's own
 `refuseUnlessPermitted('updateCustomer', storeId)` is the server-side check, and the core writes
