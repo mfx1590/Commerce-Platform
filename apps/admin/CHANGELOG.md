@@ -1563,6 +1563,15 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   currency it acts as that many minor units of **that** currency. The card says this to every
   reader, because it changes what the number means. Issue #969 asks for the comparison to carry a
   currency; this PR does not change the core.
+- **Fixed before merge: the settings page crashed in a production build.** `cardValues` — the pure
+  helper the **server** component uses to build each card's props — was exported from the
+  `'use client'` form module. It type-checked, every unit test passed (they import the function
+  directly) and `next dev` ran it happily; a real build threw _"Attempted to call cardValues() from
+  the server"_ and took the **whole** settings page down, the pre-existing General settings and
+  API-key cards with it. Only the e2e caught it, because that is the one gate that builds for real.
+  The helper now lives in `src/lib/settings/fields.ts`, and a test asserts the page imports nothing
+  but the component itself out of the client module. **A function a server component calls must not
+  live in a client file, and `pnpm --filter @platform/admin build` is the gate that proves it.**
 - Tests: `store-settings-action.test.ts` (21) — only the card's paths written, other modules' keys
   preserved, the stale-`updated_at` refusal, the unconfirmed-change refusal per consequential path,
   the four binding cases above, clearing a number / an enum / an array by **deleting the path**, the
@@ -1626,6 +1635,20 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   `[]`, the country map read from lines and upper-cased, the wrong line named, the carrier-account
   confirmation, and the core defaults shown for an unset list and format);
   `store-settings-drift.test.ts` 7 → **11**. Grepped `apps/*/e2e`: no spec touches these cards.
+### Added — #870 wave 1 item 5 (PR C): search merchandising rules (window 3; Opus review)
+
+- **Catalog › Search merchandising** (`/{storeId}/catalog/merchandising`): every pin / boost / bury rule of the store, per category or per whole search query. Reading needs store_staff; creating, editing, bulk changes and publishing need store_admin, checked server-side before the API (bulk: again per row).
+- **Each rule says what it is now:** Live, Disabled, Scheduled (not started) or Ended — the same rule a publish applies; "never published" / "changed since" when shoppers do not see it as it is; and when it names products shoppers would not see as intended (deleted, draft or archived).
+- **Filters in the URL** (scope, state, category, query text). The Admin API returns every rule at once with no filters or paging, so they apply to that full list; the screen says so.
+- **Editor:** scope (fixed once the rule exists — the API does not change it), pins in order (move up / down), boosts with a weight 1–100, buries, enabled, a start and end (local time). Products are chosen by name through a search (`listProducts` q, 20 at a time); a product already in a list is not offered again; draft or archived matches are marked. Checked here and again on the server: a category or a query, the contract's limits (50 / 200 / 200), whole weights 1–100, a product in one list once, the end after the start. A scope that already has a rule is said on the scope (409).
+- **Bulk Enable / Disable / Delete…** on ticked rules, every row reported (an already-enabled rule is "skipped"), results downloadable.
+- **Publish to search** (store_admin): first says what a publish now does (N live rules in, M skipped; how many have changes shoppers do not see), then asks. The API answers with counts only, so the rules are read back and **each rule is reported**: _Published_ only when this run stamped its publish time, _Skipped_ with the reason (disabled, starts …, ended …), otherwise _Not confirmed_. When the API's counts and the rules read back disagree, both are shown. No index (409): "Nothing was published". No answer (5xx / network): "the index may or may not have the rules — check the publish times before running it again". Rules not read back: the per-rule result is said to be unknown.
+- **Export CSV** of the rules shown (scope, state, window, publish time, pins / boosts / buries by product name).
+- **Not possible (said on screen; #870 gaps):** a preview of the ranked search result for a rule (no operation); server-side filtering or paging of rules.
+- Product names for the rules are read one product at a time (the API lists products by search, not by id), at most 300 per page view; any beyond that are said and show their id.
+- **Tests:** `merchandising-actions.test.ts` (states, filters, every save check, the per-rule publish report and its mismatch, store_staff refused before the API, 409 / 5xx / read-back failure, bulk skip and labels, the product search's section check) and `merchandising-screen.test.tsx`. The permissions are pinned to `admin-api.yaml` by the existing catalog loop. Mutation-checked (see the PR).
+- **Test fix (#948 follow-up):** the variant editor's "sends every attribute" test and the two product-form tests ("saves them merged…", "a long SEO title…") paste each value instead of typing it key by key; they ran past 5 s under loaded full runs. Their imports were already at module top.
+- **Schedule times (#963 review):** the browser turns the typed local time into a UTC instant before the action is called; an untouched start or end is sent back byte for byte (the input has minutes only); the server checks instants and refuses a time without its zone (it would be read in the server's zone); end-after-start compares instants. Times are said in UTC (table, skip reasons) and the CSV has ISO UTC. Tested with the zone pinned to New York; mutation-checked.
 
 ### Added — #870 wave 1 item 4 (PR C): the GDPR export trail, beside erase
 
