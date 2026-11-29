@@ -1730,6 +1730,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - Mutation-checked: an unconditional lookup fails 13 tests.
   - `customers-export` now pins 0 lookups for a store admin (it pinned the refused one).
   - `audit-screens` reads as an owner.
+
 ### Added — #870 wave 1 item 4 (follow-up): handing a GDPR bundle over
 
 - **`GET /{storeId}/customers/{customerId}/exports/{exportId}`** downloads one ready export bundle.
