@@ -31,6 +31,8 @@ const api = vi.hoisted(() => ({
   deleteFeed: vi.fn(),
 }));
 vi.mock('@/app/(store)/[storeId]/marketing/_api', () => api);
+const adminApi = vi.hoisted(() => ({ getStore: vi.fn() }));
+vi.mock('@/lib/api/admin', () => adminApi);
 
 const actions = await import('@/app/(store)/[storeId]/marketing/_actions');
 const edit = await import('@/lib/marketing/edit');
@@ -153,6 +155,70 @@ describe('lost updates: the record is read back first', () => {
   });
 });
 
+describe('#974 review: the budget currency', () => {
+  const body = (currency: string | null, amount = 150000) => ({
+    ...edit.campaignInputOf(campaign(1)),
+    budget: currency === null ? null : { amount_minor: amount, currency },
+  });
+  beforeEach(() => {
+    api.getCampaign.mockResolvedValue(ok(campaign(1)));
+    api.updateCampaign.mockResolvedValue(ok(campaign(1)));
+    adminApi.getStore.mockResolvedValue(ok({ currencies: ['EUR', 'JPY'] }));
+  });
+
+  it('a newly chosen currency that is not the store’s is refused on the budget, before the PATCH', async () => {
+    expect(await actions.updateCampaignAction(STORE, ID(1), RENDERED, body('USD'))).toMatchObject({
+      status: 'error',
+      fieldErrors: { budget: "USD is not one of this store's currencies (EUR, JPY)." },
+    });
+    expect(api.updateCampaign).not.toHaveBeenCalled();
+  });
+
+  it('a newly chosen store currency is saved', async () => {
+    expect(
+      (await actions.updateCampaignAction(STORE, ID(1), RENDERED, body('JPY', 1980))).status,
+    ).toBe('success');
+    expect(api.updateCampaign).toHaveBeenCalledTimes(1);
+  });
+
+  it('an UNCHANGED legacy currency is kept (the store is not even read)', async () => {
+    api.getCampaign.mockResolvedValue(
+      ok(campaign(1, { budget: { amount_minor: 5000, currency: 'GBP' } })),
+    );
+    expect(
+      (await actions.updateCampaignAction(STORE, ID(1), RENDERED, body('GBP', 7000))).status,
+    ).toBe('success');
+    expect(adminApi.getStore).not.toHaveBeenCalled();
+  });
+
+  it('a first budget on a campaign without one must be a store currency', async () => {
+    api.getCampaign.mockResolvedValue(ok(campaign(1, { budget: null })));
+    expect((await actions.updateCampaignAction(STORE, ID(1), RENDERED, body('USD'))).status).toBe(
+      'error',
+    );
+    expect(api.updateCampaign).not.toHaveBeenCalled();
+  });
+
+  it('the store not read and a new currency: refused, nothing saved', async () => {
+    adminApi.getStore.mockResolvedValue({
+      ok: false,
+      status: 503,
+      error: { code: 'x', message: 'down' },
+    });
+    expect(await actions.updateCampaignAction(STORE, ID(1), RENDERED, body('JPY'))).toMatchObject({
+      fieldErrors: { budget: expect.stringContaining('could not be read') },
+    });
+    expect(api.updateCampaign).not.toHaveBeenCalled();
+  });
+
+  it('no budget: no currency check', async () => {
+    expect((await actions.updateCampaignAction(STORE, ID(1), RENDERED, body(null))).status).toBe(
+      'success',
+    );
+    expect(adminApi.getStore).not.toHaveBeenCalled();
+  });
+});
+
 describe('delete', () => {
   it('needs the name typed exactly; a launched campaign is refused with the reason', async () => {
     api.getCampaign.mockResolvedValue(ok(campaign(1)));
@@ -221,6 +287,13 @@ describe('bulk', () => {
     if (result.status !== 'success') throw new Error('bulk failed');
     expect(api.launchCampaign).toHaveBeenCalledTimes(1);
     expect(result.data.results.map((r) => r.outcome)).toEqual(['done', 'skipped']);
+  });
+
+  it('an unknown kind — even an inherited name like toString — is refused', async () => {
+    expect(
+      await actions.bulkCampaignsAction(STORE, { mode: 'rows', ids: [ID(1)] }, 'toString' as never),
+    ).toMatchObject({ status: 'error', formError: 'Unknown action.' });
+    expect(api.getCampaign).not.toHaveBeenCalled();
   });
 
   it('refused up front without store_admin', async () => {

@@ -129,6 +129,64 @@ describe('the campaign editor', () => {
   });
 });
 
+describe('#974 review: the budget when the store could not be read', () => {
+  it('no budget input; saving sends the budget back exactly as it was', async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue({ status: 'success', data: CAMPAIGN });
+    render(
+      <CampaignEditor
+        campaign={CAMPAIGN}
+        currencies={null}
+        promotions={[]}
+        segments={[]}
+        save={save}
+      />,
+    );
+    expect(screen.queryByLabelText('Budget amount')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Budget currency')).not.toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent("store's currencies could not be read");
+    await user.click(screen.getByRole('button', { name: 'Save campaign' }));
+    expect(save.mock.calls[0]![1].budget).toEqual({ amount_minor: 150000, currency: 'EUR' });
+  });
+
+  it('no invented EUR: a campaign without a budget and an unread store stays without one', async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue({ status: 'success', data: CAMPAIGN });
+    render(
+      <CampaignEditor
+        campaign={{ ...CAMPAIGN, budget: null } as typeof CAMPAIGN}
+        currencies={null}
+        promotions={[]}
+        segments={[]}
+        save={save}
+      />,
+    );
+    expect(screen.queryByText(/EUR/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save campaign' }));
+    expect(save.mock.calls[0]![1].budget).toBeNull();
+  });
+
+  it('a legacy currency is offered only as the kept current one, and said', () => {
+    render(
+      <CampaignEditor
+        campaign={
+          { ...CAMPAIGN, budget: { amount_minor: 5000, currency: 'GBP' } } as typeof CAMPAIGN
+        }
+        currencies={['EUR', 'JPY']}
+        promotions={[]}
+        segments={[]}
+        save={vi.fn()}
+      />,
+    );
+    const options = within(screen.getByLabelText('Budget currency')).getAllByRole('option');
+    expect(options.map((o) => o.textContent)).toEqual([
+      'GBP (kept as it is: no longer a store currency)',
+      'EUR',
+      'JPY',
+    ]);
+  });
+});
+
 describe('delete', () => {
   it('waits for the exact name', async () => {
     const user = userEvent.setup();
@@ -194,6 +252,40 @@ describe('the feed editor', () => {
         in_stock_only: false,
       },
     });
+  });
+});
+
+describe('#974 review: a feed in error', () => {
+  const ERRORED = {
+    id: 'f2',
+    name: 'Meta',
+    channel: 'meta',
+    locale: 'en-GB',
+    currency: 'EUR',
+    status: 'error',
+    filters: {},
+    mapping: {},
+    updated_at: '2026-11-20T10:00:00Z',
+  } as unknown as AdminComponents['ProductFeed'];
+
+  it('shows the error status (not "draft") and does not send a status unless one is picked', async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue({ status: 'success', data: {} });
+    render(
+      <FeedEditor
+        feed={ERRORED}
+        currencies={['EUR']}
+        locales={['en-GB']}
+        categories={[]}
+        save={save}
+      />,
+    );
+    expect(screen.getByLabelText('Status')).toHaveValue('error');
+    await user.click(screen.getByRole('button', { name: 'Save feed' }));
+    expect(save.mock.calls[0]![1]).not.toHaveProperty('status');
+    await user.selectOptions(screen.getByLabelText('Status'), 'paused');
+    await user.click(screen.getByRole('button', { name: 'Save feed' }));
+    expect(save.mock.calls[1]![1]).toMatchObject({ status: 'paused' });
   });
 });
 

@@ -71,7 +71,7 @@ export default async function CampaignDetailPage({
   // A convenience: the server checks store_admin on every save and delete.
   const canAdmin =
     principal.ok && holds(principal.data, MARKETING_PERMISSIONS.updateCampaign, storeId);
-  const currencies = store.ok ? store.data.currencies : [];
+  const currencies = store.ok ? store.data.currencies : null;
 
   return (
     <StoreSectionGuard storeId={storeId} id="marketing">
@@ -186,12 +186,6 @@ export default async function CampaignDetailPage({
                 </p>
               ) : (
                 <>
-                  {!store.ok && (
-                    <p role="alert" className="text-warning mb-2 text-sm">
-                      The store&apos;s currencies could not be read: only the budget&apos;s current
-                      currency is offered.
-                    </p>
-                  )}
                   <CampaignEditor
                     campaign={campaign}
                     currencies={currencies}

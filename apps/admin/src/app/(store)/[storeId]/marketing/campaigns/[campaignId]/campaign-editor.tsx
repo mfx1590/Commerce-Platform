@@ -66,8 +66,11 @@ export function CampaignEditor({
   save,
 }: {
   campaign: Campaign;
-  /** The store's currencies: a budget is in one of them. */
-  currencies: readonly string[];
+  /**
+   * The store's currencies: a newly chosen budget currency is one of them (#974 review). null =
+   * the store could not be read: the budget is shown, not edited, and sent back as it is.
+   */
+  currencies: readonly string[] | null;
   promotions: readonly { id: string; name: string }[];
   segments: readonly { id: string; name: string }[];
   save: (renderedUpdatedAt: string, body: CampaignInput) => Promise<ActionResult<Campaign>>;
@@ -83,8 +86,10 @@ export function CampaignEditor({
   }));
   const [starts, setStarts] = useState(opened.starts);
   const [ends, setEnds] = useState(opened.ends);
-  const budgetCurrency0 = current.budget?.currency ?? currencies[0] ?? 'EUR';
-  const [budgetCurrency, setBudgetCurrency] = useState(budgetCurrency0);
+  // No invented default (#974 review): the current currency, else the store's first.
+  const budgetCurrency0 = current.budget?.currency ?? currencies?.[0] ?? null;
+  const budgetEditable = currencies !== null && budgetCurrency0 !== null;
+  const [budgetCurrency, setBudgetCurrency] = useState(budgetCurrency0 ?? '');
   const [budget, setBudget] = useState(
     current.budget ? formatMoneyInput(current.budget.amount_minor, current.budget.currency) : '',
   );
@@ -102,7 +107,8 @@ export function CampaignEditor({
 
   const startsAt = scheduleValue(current.starts_at ?? null, opened.starts, starts);
   const endsAt = scheduleValue(current.ends_at ?? null, opened.ends, ends);
-  const parsedBudget = budget.trim() === '' ? null : parseMoney(budget, budgetCurrency);
+  const parsedBudget =
+    !budgetEditable || budget.trim() === '' ? null : parseMoney(budget, budgetCurrency);
   const problems: Record<string, string> = {};
   if (name.trim() === '') problems['name'] = 'A name is needed.';
   if (startsAt === undefined) problems['starts_at'] = 'Not a date and time.';
@@ -136,8 +142,10 @@ export function CampaignEditor({
           type,
           starts_at: startsAt ?? null,
           ends_at: endsAt ?? null,
-          budget:
-            parsedBudget === null || !parsedBudget.ok
+          // Not editable (the store's currencies unread): the budget goes back exactly as it was.
+          budget: !budgetEditable
+            ? (current.budget ?? null)
+            : parsedBudget === null || !parsedBudget.ok
               ? null
               : { amount_minor: parsedBudget.amountMinor, currency: budgetCurrency },
           utm_source: orNull(text.utm_source),
@@ -206,34 +214,52 @@ export function CampaignEditor({
             className={control}
           />
         </Field>
-        <Field
-          label="Budget"
-          hint="The planned budget, in the currency shown; empty = none. Spend is not reported by the API."
-          error={problem('budget')}
-        >
-          <div className="flex gap-2">
-            <input
-              inputMode="decimal"
-              aria-label="Budget amount"
-              value={budget}
-              onChange={(e) => setBudget(e.currentTarget.value)}
-              className={`${control} w-32`}
-            />
-            <select
-              aria-label="Budget currency"
-              value={budgetCurrency}
-              onChange={(e) => setBudgetCurrency(e.currentTarget.value)}
-              className={control}
-            >
-              {[...new Set([budgetCurrency0, ...currencies])].map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                  {currencies.includes(c) ? '' : ' (not a store currency)'}
-                </option>
-              ))}
-            </select>
+        {!budgetEditable ? (
+          <div className="flex flex-col gap-1 text-sm">
+            <span>Budget</span>
+            <span className="font-mono">
+              {current.budget
+                ? `${formatMoneyInput(current.budget.amount_minor, current.budget.currency)} ${current.budget.currency}`
+                : 'none'}
+            </span>
+            <span role="note" className="text-warning text-xs">
+              {currencies === null
+                ? "Not editable now: the store's currencies could not be read. Saving keeps the budget as it is."
+                : 'Not editable: the store has no currencies.'}
+            </span>
           </div>
-        </Field>
+        ) : (
+          <Field
+            label="Budget"
+            hint="The planned budget, in the currency shown; empty = none. Spend is not reported by the API."
+            error={problem('budget')}
+          >
+            <div className="flex gap-2">
+              <input
+                inputMode="decimal"
+                aria-label="Budget amount"
+                value={budget}
+                onChange={(e) => setBudget(e.currentTarget.value)}
+                className={`${control} w-32`}
+              />
+              <select
+                aria-label="Budget currency"
+                value={budgetCurrency}
+                onChange={(e) => setBudgetCurrency(e.currentTarget.value)}
+                className={control}
+              >
+                {[...new Set([budgetCurrency0 ?? '', ...(currencies ?? [])])].map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                    {(currencies ?? []).includes(c)
+                      ? ''
+                      : ' (kept as it is: no longer a store currency)'}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </Field>
+        )}
         <Field label="Promotion" hint="The offer the campaign carries, by name.">
           <select
             value={promotionId}

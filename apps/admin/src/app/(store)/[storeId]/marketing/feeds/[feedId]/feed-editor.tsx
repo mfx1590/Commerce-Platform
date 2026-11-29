@@ -51,7 +51,9 @@ export function FeedEditor({
   const [channel, setChannel] = useState(current.channel);
   const [locale, setLocale] = useState(current.locale);
   const [currency, setCurrency] = useState(current.currency);
-  const [status, setStatus] = useState(current.status ?? 'draft');
+  // The feed's real status, `error` included (#974 review): an errored feed is not shown as a draft,
+  // and its status is sent only when someone picks another one (`error` is set by publishing only).
+  const [status, setStatus] = useState<string>(feed.status);
   const [categoryIds, setCategoryIds] = useState<string[]>(filters.category_ids ?? []);
   const [tags, setTags] = useState((filters.tags ?? []).join(', '));
   const [inStockOnly, setInStockOnly] = useState(filters.in_stock_only === true);
@@ -75,7 +77,9 @@ export function FeedEditor({
           channel,
           locale,
           currency,
-          status,
+          ...(status === 'error'
+            ? {}
+            : { status: status as NonNullable<ProductFeedInput['status']> }),
           // Unknown keys of the filters object are kept; the three edited here are replaced.
           filters: {
             ...(current.filters ?? {}),
@@ -133,11 +137,12 @@ export function FeedEditor({
           <span>Status</span>
           <select
             value={status}
-            onChange={(e) =>
-              setStatus(e.currentTarget.value as NonNullable<ProductFeedInput['status']>)
-            }
+            onChange={(e) => setStatus(e.currentTarget.value)}
             className={control}
           >
+            {feed.status === 'error' && (
+              <option value="error">error — the last publish failed (kept unless changed)</option>
+            )}
             <option value="draft">draft</option>
             <option value="active">active</option>
             <option value="paused">paused</option>

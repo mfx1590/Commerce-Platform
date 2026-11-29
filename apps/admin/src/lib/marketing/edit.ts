@@ -218,3 +218,25 @@ export function attributionCsv(
   ]);
   return { header, rows };
 }
+
+// ------------------------------------------------------------------- budget currency (#974 review)
+
+/**
+ * Why a campaign's budget currency cannot be saved, or null. The core checks only its shape, so the
+ * admin checks it is one of the store's currencies — but only when it is NEWLY chosen: an unchanged
+ * currency the store has since dropped (a legacy budget) is kept (the manager's decision).
+ * `storeCurrencies` null = the store could not be read.
+ */
+export function budgetCurrencyProblem(
+  next: { currency: string } | null | undefined,
+  current: { currency: string } | null | undefined,
+  storeCurrencies: readonly string[] | null,
+): string | null {
+  if (next === null || next === undefined) return null;
+  if (current !== null && current !== undefined && next.currency === current.currency) return null;
+  if (storeCurrencies === null) {
+    return "The store's currencies could not be read, so a new budget currency cannot be checked; nothing was saved. Try again.";
+  }
+  if (storeCurrencies.includes(next.currency)) return null;
+  return `${next.currency} is not one of this store's currencies (${storeCurrencies.join(', ') || 'none'}).`;
+}

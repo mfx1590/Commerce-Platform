@@ -18,6 +18,7 @@ import { revalidatePath } from 'next/cache';
 import { actionError, toActionResult, type ActionResult } from '@/lib/forms/action-result';
 import { mapServerError } from '@/lib/forms/server-errors';
 import {
+  budgetCurrencyProblem,
   campaignBulkSkip,
   confirmationMatches,
   isStale,
@@ -28,6 +29,7 @@ import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
 import { CAMPAIGN_FILTER_KEYS } from './campaigns/campaigns-table.config';
 import type { AdminComponents, AdminError } from '@/lib/api/admin-client';
+import { getStore } from '@/lib/api/admin';
 import { refuseUnlessPermitted } from '@/lib/permissions/guard';
 import {
   createCampaign,
@@ -253,6 +255,19 @@ export async function updateCampaignAction(
       'An ended campaign is not edited: it is the record attribution reads. Create a new one.',
     );
   }
+  // #974 review: a NEWLY chosen budget currency must be one of the store's (the core checks only
+  // its shape); an unchanged legacy one is kept. The store is read only when it changed.
+  const changedCurrency =
+    body.budget !== null &&
+    body.budget !== undefined &&
+    body.budget.currency !== current.data.budget?.currency;
+  let storeCurrencies: string[] | null = null;
+  if (changedCurrency) {
+    const store = await getStore(storeId);
+    storeCurrencies = store.ok ? store.data.currencies : null;
+  }
+  const currencyProblem = budgetCurrencyProblem(body.budget, current.data.budget, storeCurrencies);
+  if (currencyProblem !== null) return refuse(currencyProblem, 'budget');
   const result = await updateCampaign(storeId, campaignId, body);
   if (result.ok) {
     revalidateCampaigns(storeId);
@@ -304,7 +319,7 @@ export async function bulkCampaignsAction(
   selection: BulkSelection,
   kind: CampaignBulkKind,
 ): Promise<ActionResult<BulkReport>> {
-  if (!(kind in BULK_OPERATION)) return refuse('Unknown action.');
+  if (!Object.hasOwn(BULK_OPERATION, kind)) return refuse('Unknown action.');
   return runStoreBulkAction<Campaign>({
     operation: BULK_OPERATION[kind],
     storeId,
