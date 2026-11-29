@@ -40,7 +40,7 @@ const SETTINGS = {
   payment: { invoice_allowed: true, methods: ['card'] },
   tax: { provider: 'table', prices_include_tax: false, shipping_taxable: true },
   fraud: { providers: ['rules'], velocity: { max_orders: 5, window_minutes: 60 } },
-  shipping: { provider: 'easypost', carrier_account_ids: ['ca_1'] },
+  shipping: { provider: 'easypost', carrier_account_ids: ['ca_1'], services: ['ups_ground'] },
   fulfillment: { provider: 'memory', routing: { default: 'wh-eu' } },
   support_refund_limit_minor: 5000,
   content: { brand_voice: 'Plain and precise.' },
@@ -330,6 +330,186 @@ describe('the guards', () => {
       expect(result.formError).toMatch(/tax.prices_include_tax must be boolean/);
       expect(result.formError).toMatch(/Nothing was saved/);
     }
+  });
+
+  it('refuses a parcel with three of its four numbers (#870 item 7 PR B)', async () => {
+    // `parcelOf` in the core returns null unless all four are present and positive, and the whole
+    // parcel then falls back to 30x20x10 / 1000g. Writing three would be a silent no-op, so it is
+    // refused here rather than stored.
+    const result = await saveStoreSettingsAction(
+      STORE,
+      'shipping',
+      {
+        'shipping.default_parcel.length_cm': 40,
+        'shipping.default_parcel.width_cm': 30,
+        'shipping.default_parcel.height_cm': 20,
+      },
+      LOADED,
+      [],
+    );
+    expect(result.status).toBe('error');
+    if (result.status === 'error') expect(result.formError).toMatch(/all four/);
+    expect(api.updateStore).not.toHaveBeenCalled();
+  });
+
+  it('allows the one field that COMPLETES a parcel, because only changed fields are sent', async () => {
+    api.getStore.mockResolvedValue(
+      ok(
+        store({
+          settings: {
+            ...SETTINGS,
+            shipping: {
+              ...SETTINGS.shipping,
+              default_parcel: { length_cm: 40, width_cm: 30, height_cm: 20 },
+            },
+          },
+        }),
+      ),
+    );
+    const result = await saveStoreSettingsAction(
+      STORE,
+      'shipping',
+      { 'shipping.default_parcel.weight_g': 2000 },
+      LOADED,
+      [],
+    );
+    expect(result.status).toBe('success');
+    const parcel = (sentSettings()['shipping'] as Record<string, unknown>)['default_parcel'];
+    expect(parcel).toEqual({ length_cm: 40, width_cm: 30, height_cm: 20, weight_g: 2000 });
+  });
+
+  it('clearing the whole parcel is allowed: none is as valid as four', async () => {
+    api.getStore.mockResolvedValue(
+      ok(
+        store({
+          settings: {
+            ...SETTINGS,
+            shipping: {
+              ...SETTINGS.shipping,
+              default_parcel: { length_cm: 40, width_cm: 30, height_cm: 20, weight_g: 2000 },
+            },
+          },
+        }),
+      ),
+    );
+    const result = await saveStoreSettingsAction(
+      STORE,
+      'shipping',
+      {
+        'shipping.default_parcel.length_cm': undefined,
+        'shipping.default_parcel.width_cm': undefined,
+        'shipping.default_parcel.height_cm': undefined,
+        'shipping.default_parcel.weight_g': undefined,
+      },
+      LOADED,
+      [],
+    );
+    expect(result.status).toBe('success');
+    expect((sentSettings()['shipping'] as Record<string, unknown>)['default_parcel']).toEqual({});
+  });
+
+  it('refuses a label format the core would silently ignore', async () => {
+    const result = await saveStoreSettingsAction(
+      STORE,
+      'shipping',
+      { 'shipping.label_format': 'PDF417' },
+      LOADED,
+      [],
+    );
+    expect(result.status).toBe('error');
+    if (result.status === 'error') {
+      expect(Object.keys(result.fieldErrors ?? {})).toEqual(['shipping.label_format']);
+    }
+    expect(api.updateStore).not.toHaveBeenCalled();
+  });
+
+  it('refuses an empty entry in a list rather than storing an id that matches nothing', async () => {
+    const result = await saveStoreSettingsAction(
+      STORE,
+      'shipping',
+      { 'shipping.carrier_account_ids': ['ca_1', '  '] },
+      LOADED,
+      [{ path: 'shipping.carrier_account_ids', to: ['ca_1', '  '] }],
+    );
+    expect(result.status).toBe('error');
+    expect(api.updateStore).not.toHaveBeenCalled();
+  });
+
+  it('ignores shipping.services even when a request carries it (#971 review)', async () => {
+    // Nothing in the core reads it: `rate-shopping` builds the shopped service list from the
+    // store's `shipping_option` rows. It is not a card field, so a crafted request cannot write it.
+    const result = await saveStoreSettingsAction(
+      STORE,
+      'shipping',
+      { 'shipping.services': ['ups_ground'], 'shipping.label_format': 'zpl' },
+      LOADED,
+      [],
+    );
+    expect(result.status).toBe('success');
+    const shipping = sentSettings()['shipping'] as Record<string, unknown>;
+    expect(shipping['label_format']).toBe('zpl');
+    // Whatever was there before survives untouched; this save neither writes nor deletes it.
+    expect(shipping['services']).toEqual(SETTINGS.shipping.services);
+  });
+
+  it('upper-cases country keys and refuses a collision the core would not catch', async () => {
+    // The core's `countryCodeMap` accepts either case, so `nl` beside `NL` would store one and let
+    // the other win at random. One country, one warehouse.
+    const collision = await saveStoreSettingsAction(
+      STORE,
+      'fulfillment',
+      { 'fulfillment.routing.countries': { NL: 'wh-eu', nl: 'wh-ams' } },
+      LOADED,
+      [],
+    );
+    expect(collision.status).toBe('error');
+    if (collision.status === 'error') {
+      expect(collision.fieldErrors?.['fulfillment.routing.countries']).toMatch(/more than once/);
+    }
+    expect(api.updateStore).not.toHaveBeenCalled();
+
+    const lower = await saveStoreSettingsAction(
+      STORE,
+      'fulfillment',
+      { 'fulfillment.routing.countries': { jp: 'wh-jp' } },
+      LOADED,
+      [{ path: 'fulfillment.routing.countries', to: { JP: 'wh-jp' } }],
+    );
+    expect(lower.status).toBe('success');
+    const routing = (sentSettings()['fulfillment'] as Record<string, unknown>)['routing'];
+    expect((routing as Record<string, unknown>)['countries']).toEqual({ JP: 'wh-jp' });
+  });
+
+  it.each([
+    ['shipping.provider', 'shipping', { 'shipping.provider': 'manual' }],
+    ['fulfillment.provider', 'fulfillment', { 'fulfillment.provider': 'acme3pl' }],
+    ['fulfillment.routing.default', 'fulfillment', { 'fulfillment.routing.default': 'wh-us' }],
+    [
+      'fulfillment.routing.countries',
+      'fulfillment',
+      { 'fulfillment.routing.countries': { NL: 'wh-ams' } },
+    ],
+  ] as const)('refuses an unconfirmed change to %s (#971 review)', async (_path, card, values) => {
+    // Each one silently reroutes money or goods: a provider name nothing is registered under falls
+    // back instead of failing, and the routing pair decides which warehouse ships.
+    const result = await saveStoreSettingsAction(STORE, card, values, LOADED, []);
+    expect(result.status).toBe('error');
+    if (result.status === 'error') {
+      expect(result.formError).toMatch(/not the one that was confirmed/);
+    }
+    expect(api.updateStore).not.toHaveBeenCalled();
+  });
+
+  it('refuses a country map key that is not a country', async () => {
+    const result = await saveStoreSettingsAction(
+      STORE,
+      'fulfillment',
+      { 'fulfillment.routing.countries': { Netherlands: 'wh-eu' } },
+      LOADED,
+      [],
+    );
+    expect(result.status).toBe('error');
+    expect(api.updateStore).not.toHaveBeenCalled();
   });
 
   it('refuses an unknown card', async () => {

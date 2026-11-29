@@ -33,6 +33,19 @@ import {
 
 const SCHEMA = resolve(process.cwd(), '../../apps/core/src/modules/registry/settings-schema.ts');
 const SETTINGS_DIR = resolve(process.cwd(), 'src/app/(store)/[storeId]/settings');
+const CARRIER_CONFIG = resolve(process.cwd(), '../../apps/core/src/modules/shipping/config.ts');
+const RATE_SHOPPING = resolve(
+  process.cwd(),
+  '../../apps/core/src/modules/shipping/rate-shopping.ts',
+);
+const EASYPOST_PROVIDER = resolve(
+  process.cwd(),
+  '../../apps/core/src/modules/shipping/easypost-provider.ts',
+);
+const FULFILLMENT_REGISTRY = resolve(
+  process.cwd(),
+  '../../apps/core/src/modules/fulfillment/registry.ts',
+);
 
 /** The quoted keys of `STORE_SETTINGS_SHAPES`, in the order the core lists them. */
 function corePaths(): string[] {
@@ -100,6 +113,12 @@ describe('the admin and the core agree about store.settings', () => {
         if (field.kind === 'text') {
           expect(typeof field.maxLength, `${field.path} needs a maximum length`).toBe('number');
         }
+        // `textList` and `countryMap` are free-form by the core's own check (array of strings /
+        // object of country -> code), so they carry no bounds — but they must carry a hint, because
+        // nothing about "one per line" or "NL = wh-eu" is guessable.
+        if (field.kind === 'textList' || field.kind === 'countryMap') {
+          expect(field.hint, `${field.path} needs a hint explaining its format`).toBeTruthy();
+        }
       }
     }
   });
@@ -126,6 +145,64 @@ describe('the admin and the core agree about store.settings', () => {
   });
 });
 
+/**
+ * The shapes in `settings-schema.ts` are deliberately loose — `shipping.label_format` is just
+ * `nonEmptyString` there, and each parcel field just `positiveInt`. What the core actually DOES
+ * with those values lives in the owning module, and this app's cards make three claims about it:
+ * the label format is one of three words, the parcel is all-or-nothing, and an absent field means a
+ * specific default (every `defaultLabel`). A claim about another module with no guard is the same
+ * mirror-shaped lie the block above exists to prevent, so these read that module too.
+ */
+describe('the cards tell the truth about what the core does with these values', () => {
+  const byPath = new Map(SETTINGS_CARDS.flatMap((card) => card.fields).map((f) => [f.path, f]));
+
+  it('offers exactly the label formats the core accepts', () => {
+    const source = readFileSync(CARRIER_CONFIG, 'utf8');
+    // Anything else is silently ignored and quoted as `pdf`, so a free-text box would lie.
+    expect(source).toContain(
+      "const LABEL_FORMATS: readonly LabelFormat[] = ['pdf', 'png', 'zpl'];",
+    );
+    expect(byPath.get('shipping.label_format')?.options).toEqual(['pdf', 'png', 'zpl']);
+    expect(byPath.get('shipping.label_format')?.kind).toBe('enum');
+  });
+
+  it('still needs all four parcel numbers, or the all-or-nothing refusal is wrong', () => {
+    const source = readFileSync(CARRIER_CONFIG, 'utf8');
+    expect(source).toContain(
+      'if (length === null || width === null || height === null || weight === null) return null;',
+    );
+    expect(source).toContain('parcelOf(shipping?.default_parcel) ?? DEFAULT_PARCEL');
+    expect(source).toContain(
+      'export const DEFAULT_PARCEL: Parcel = { lengthCm: 30, widthCm: 20, heightCm: 10, weightG: 1000 };',
+    );
+  });
+
+  it('names the same fallbacks the core uses when a path is absent', () => {
+    const carrier = readFileSync(CARRIER_CONFIG, 'utf8');
+    expect(carrier).toContain("stringOf(shipping?.provider) ?? 'manual'");
+    expect(carrier).toContain("labelFormatOf(shipping?.label_format) ?? 'pdf'");
+    expect(byPath.get('shipping.provider')?.defaultLabel).toMatch(/^manual /);
+    expect(byPath.get('shipping.label_format')?.defaultLabel).toBe('pdf');
+
+    expect(readFileSync(FULFILLMENT_REGISTRY, 'utf8')).toContain(
+      "export const DEFAULT_FULFILLMENT_PROVIDER = 'memory';",
+    );
+    expect(byPath.get('fulfillment.provider')?.defaultLabel).toMatch(/^memory /);
+
+    // An empty account list is simply not sent, so the carrier uses its own default — reading it
+    // as "no accounts" would be backwards.
+    const easypost = readFileSync(EASYPOST_PROVIDER, 'utf8');
+    expect(easypost).toContain('request.carrierAccountIds && request.carrierAccountIds.length > 0');
+    expect(byPath.get('shipping.carrier_account_ids')?.defaultLabel).toMatch(/none sent/);
+  });
+
+  it('gives every field a default label, since an absent path is never blank on screen', () => {
+    for (const field of byPath.values()) {
+      expect(field.defaultLabel, `${field.path} needs a defaultLabel`).toBeTruthy();
+    }
+  });
+});
+
 describe('the settings page stays on its side of the client boundary', () => {
   it('takes nothing but the component out of the client form module', () => {
     // `cardValues` was exported from the `'use client'` form file and called by the server
@@ -147,5 +224,36 @@ describe('the settings page stays on its side of the client boundary', () => {
     expect(readFileSync(resolve(SETTINGS_DIR, 'settings-card-form.tsx'), 'utf8')).toContain(
       "'use client'",
     );
+  });
+});
+
+const byPath2 = new Map(SETTINGS_CARDS.flatMap((card) => card.fields).map((f) => [f.path, f]));
+
+describe('shipping.services is not editable, because nothing reads it', () => {
+  it('is listed as deliberately not edited, with no card offering it', () => {
+    expect(NOT_EDITED_PATHS).toContain('shipping.services');
+    expect(EDITED_PATHS).not.toContain('shipping.services');
+  });
+
+  it('pins where the shopped service list REALLY comes from', () => {
+    // The #971 review's finding: `carrierConfigFor` parses `shipping.services` into
+    // `StoreCarrierConfig.services`, and no consumer reads that field. The list a carrier is asked
+    // for is built from the store's `shipping_option` ROWS, right here. (The `config.services` in
+    // `manual-provider.ts` is its own `ManualCarrierConfig`, a different type entirely.) If this
+    // ever starts reading the setting, the card can offer it again — and this test says so.
+    const shopping = readFileSync(RATE_SHOPPING, 'utf8');
+    expect(shopping).toContain(
+      'const services = [...new Set(rows.map((row) => row.service).filter((s): s is string => !!s))];',
+    );
+    expect(shopping).not.toContain('config.services');
+  });
+
+  it('pins that a quote uses the cart’s weight, not the stored one', () => {
+    // So the card can say that the three dimensions are quoted for and the weight is not.
+    expect(readFileSync(RATE_SHOPPING, 'utf8')).toContain(
+      'const parcel: Parcel = { ...config.defaultParcel, weightG };',
+    );
+    expect(byPath2.get('shipping.default_parcel.weight_g')?.defaultLabel).toMatch(/labels only/);
+    expect(byPath2.get('shipping.default_parcel.length_cm')?.defaultLabel).toMatch(/quoted for/);
   });
 });

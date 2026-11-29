@@ -1582,6 +1582,90 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   `store-settings-drift.test.ts` (7); three more in `settings.test.tsx`. Grepped `apps/*/e2e`: the
   settings assertions are scoped forms and specific text, and no form name collides.
 
+### Added — #870 wave 1 item 7 (PR B): shipping defaults and fulfilment routing
+
+- **Two more settings cards**, on PR A's pattern and under its rules (only changed fields sent, an
+  absent path shown as "not set (default: …)", clearing deletes the path): **Shipping defaults**
+  (`shipping.provider`, `shipping.carrier_account_ids`, the four
+  `shipping.default_parcel.*` dimensions, `shipping.label_format`) and **Fulfilment routing**
+  (`fulfillment.provider`, `fulfillment.routing.default`, `fulfillment.routing.countries`). Every
+  path moved out of `NOT_EDITED_PATHS` into a card, and the drift guard — which accounts for
+  **every** path the core reads — is what proves nothing was dropped on the way.
+- **Two new field kinds, both with their format explained** rather than guessable: a **list** one
+  per line (`services`, `carrier_account_ids`) and a **country map** written `NL = wh-eu`. A colon
+  is accepted too because somebody will type one, a lower-case country is upper-cased, and a line
+  that is neither says **which line** rather than being dropped. The drift guard requires a hint on
+  both kinds, since nothing about "one per line" is discoverable from the field itself.
+- **Three things the core does with these values that the first cut got wrong.** The shapes in
+  `settings-schema.ts` are deliberately loose, so what a value MEANS lives in the owning module,
+  and reading it changed the cards:
+  - **`shipping.label_format` is an enum, not free text.** `labelFormatOf` accepts only `pdf`,
+    `png` and `zpl` and **silently falls back to `pdf`** for anything else — a text box would have
+    accepted `PDF417` and looked saved while the core ignored it. It is now a select of three.
+  - **`shipping.default_parcel` is all-or-nothing.** `parcelOf` returns `null` unless length,
+    width, height and weight are **all** present and positive, and the whole parcel then falls back
+    to 30×20×10 cm / 1000 g — so filling three boxes changes **nothing**. The card says so and the
+    **action refuses a partial parcel**, while still allowing the one field that completes one
+    (which matters precisely because only changed fields are now sent) and allowing all four to be
+    cleared together.
+  - **An empty list is not "none".** An empty `carrier_account_ids` means no account list is sent
+    at all, so the carrier's own default applies — reading it as "no accounts" is backwards, so the
+    default label says what absent really does.
+- **`shipping.services` is not offered at all, because nothing in the core reads it** (the #971
+  review's finding, verified here). `carrierConfigFor` parses it into `StoreCarrierConfig.services`
+  and **no consumer reads that field**: the service list a carrier is asked for is built from the
+  store's `shipping_option` **rows** in `rate-shopping.ts`, and the `config.services` in
+  `manual-provider.ts` is its own `ManualCarrierConfig`, a different type. The first cut offered it
+  as "services offered" with a hint claiming it narrowed live shopping — behaviour the core does not
+  have. It is now in `NOT_EDITED_PATHS`; a store that already has one stored sees it **read-only**
+  on the card, labelled "stored, but has no effect today" with a pointer to issue **#972**, rather
+  than having it vanish from the screen; and the drift guard pins the `rate-shopping.ts` line that
+  builds the real list, so if the core ever starts reading the setting the suite fails and the card
+  can offer it again.
+- **The drift guard now reads the owning modules too.** Every `defaultLabel` is a claim about
+  another module, so `store-settings-drift.test.ts` also pins `shipping/config.ts` (the three label
+  formats, `parcelOf`'s all-four line, `DEFAULT_PARCEL`'s numbers, the `?? 'manual'` and `?? 'pdf'`
+  fallbacks), `easypost-provider.ts` (that `services` narrows and an empty account list is not
+  sent) and `fulfillment/registry.ts` (`DEFAULT_FULFILLMENT_PROVIDER`). If window 8 adds a label
+  format or makes the parcel per-field, this fails instead of the card quietly lying.
+- **`fulfillment.routing.default` is a typed warehouse CODE, not a picker.** Listing warehouses
+  needs `operations` on the organization, which a store admin does not have, so a picker would be a
+  certain 403 — the hint says where the codes come from instead. The card also says what these two
+  fields really do: they override only the front of the core's order (country, then this default,
+  then destination country, then region, then lowest priority), so clearing them hands the decision
+  back to the last three rules rather than switching routing off.
+- **Five paths are now confirmed against a diff on these cards**:
+  `shipping.carrier_account_ids` (it changes who is billed), and — from the #971 review —
+  `shipping.provider`, `fulfillment.provider`, `fulfillment.routing.default` and
+  `fulfillment.routing.countries`. Each silently reroutes money or goods: a provider name nothing is
+  registered under **falls back** (`manual` / `memory`) instead of failing, so a typo changes how
+  every order ships or fulfils with no error to notice, and the routing pair decides **which
+  warehouse ships** — stock, staff and shipping cost.
+- **One country, one warehouse.** Two lines for the same country are refused by name in the form,
+  and the action upper-cases the keys and refuses a `nl` / `NL` collision — the core's own
+  `countryCodeMap` accepts either case, so a request carrying both would have stored one and let the
+  other win at random.
+- **The parcel card now says which numbers do what.** A quote is built as
+  `{ ...config.defaultParcel, weightG }` — the cart's real weight **overrides** the stored one — so
+  the three dimensions are what a rate is quoted for and `weight_g` is not; it is used when a label
+  is bought without a parcel of its own. The drift guard pins that line too.
+- The settings tests derive the card list from the catalogue, so adding a card no longer edits them.
+- **Specialist gaps named, not hidden** (added to #870 for wave 2): a country code is checked for
+  shape and not for existence, so `UK = wh-gb` stores happily and never fires because the core keys
+  on `GB`; and a warehouse code is typed, not picked, and unknown codes are refused nowhere — the
+  core just falls through to its own rules. Both need data or a contract this screen does not have
+  today, so the cards say what they are instead of implying more.
+- Tests: `store-settings-action.test.ts` 21 → **33** (the partial-parcel refusal, the field that
+  completes a parcel, clearing all four, a label format the core would ignore, an empty list entry,
+  a country-map key that is not a country, `shipping.services` ignored even when a request carries
+  it, the upper-casing and collision refusal, and the four new confirmed paths);
+  `store-settings-form.test.tsx` 12 → **20** (a list shown one per line and sent as an array, an
+  emptied list clearing the path instead of sending `[]`, the country map read from lines and
+  upper-cased, the wrong line named, a duplicate country named, no Services box at all, the
+  carrier-account confirmation, and the core defaults shown for an unset list and format);
+  `store-settings-drift.test.ts` 7 → **15**; `settings.test.tsx` gained the read-only services line
+  and its absence. Grepped `apps/*/e2e`: no spec touches these cards.
+
 ### Added — #870 wave 1 item 5 (PR C): search merchandising rules (window 3; Opus review)
 
 - **Catalog › Search merchandising** (`/{storeId}/catalog/merchandising`): every pin / boost / bury rule of the store, per category or per whole search query. Reading needs store_staff; creating, editing, bulk changes and publishing need store_admin, checked server-side before the API (bulk: again per row).
