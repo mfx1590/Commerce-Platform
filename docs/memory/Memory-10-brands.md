@@ -339,7 +339,7 @@ nothing new. **Nothing is in flight: the tree is clean and everything is pushed.
 | ---------------------------- | ---------- | ---------------------------------------------------------- |
 | #968 (item 7 PR A, settings) | `d58c3668` | MERGE posted, in the manager's queue                       |
 | #971 (item 7 PR B, shipping) | `476d1a82` | MERGE posted; base is A's branch, retarget to main when #968 lands |
-| #977 (item 7 B2, options)    | see below  | review fixes pushed, awaiting the manager's re-review of the delta |
+| #977 (item 7 B2, options)    | `50ed923d` | review fixes + the hint commit pushed, awaiting the manager's re-review of the delta |
 
 **Next, in order:**
 
