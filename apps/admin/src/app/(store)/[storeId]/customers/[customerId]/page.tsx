@@ -40,6 +40,7 @@ import { EraseControl } from './erase-control';
 import { ExportControl } from './export-control';
 import { ActivityPanel, activityPage } from '@/components/audit/activity-panel';
 import { loadActivity } from '@/lib/audit/load';
+import { mayReadStaffNames } from '@/lib/audit/staff';
 
 export const dynamic = 'force-dynamic';
 
@@ -145,9 +146,7 @@ export default async function CustomerDetailPage({
   // `listUsers` is `owner` on organization:hq. A store admin reading their own store's trail would
   // be refused, so the call is made only by a reader who holds that relation — the same rule as the
   // identity panel above. Without it the trail says "Staff (ab12cd34)", which is never a blocker.
-  const mayReadStaff =
-    principal.ok &&
-    expandOrganizationRelations(principal.data.organization_relations as Relation[]).has('owner');
+  const mayReadStaff = principal.ok && mayReadStaffNames(principal.data);
   const staff =
     exports !== null && exports.ok && mayReadStaff ? await listUsers({ limit: 100 }) : null;
   const staffNames = new Map<string, string>(
