@@ -1530,3 +1530,15 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   would be refused" cases, the owner path naming the asker, the erased and empty states, a refused
   trail, and the pure wording/size/count helpers. `test/action-permissions.test.ts` gained the
   export action. Grepped `apps/*/e2e`: no spec touches exports or the new table.
+
+### Added — #870 wave 1 item 6 (D1): campaigns and feeds — edit, delete, bulk; attribution any range (window 3; Opus review)
+
+- **Campaign edit** on the campaign page (store_admin): every field at its current value — name, type, start / end (typed in local time, sent as instants made in the browser; untouched ones byte for byte, #963), budget (major units typed, minor units sent, in one of the store's currencies), utm fields, landing path, external ref, promotion and segment chosen by name. The whole campaign is sent (`updateCampaign` replaces every column; metadata kept). An ended campaign is not edited.
+- **Lost-update guard:** `updateCampaignAction` / `updateFeedAction` read the record again and refuse — "changed since you opened it, so nothing was saved; reload" — when its `updated_at` differs from the one the form was rendered with (compared as instants). The API has no conditional write; a change between that read and the PATCH is not caught (said in the README).
+- **Delete with the name typed:** a draft campaign (a launched one is refused with "end it instead"), a feed (its file stops being served). The server checks the typed name too.
+- **Campaign list:** status and type filters in the URL; bulk **Launch**, **End**, **Delete drafts…** through `runStoreBulkAction` — per row the permission, the current status, one call; a campaign whose status does not allow it is **skipped with the reason** (a launched one on delete), never a failure.
+- **Feed edit** on the feed page (store_admin): name, channel, status, locale and currency (the store's), categories by name, tags, in stock only; the mapping overrides and unknown filter keys are kept exactly. **Feed list:** channel and status filters in the URL.
+- **Attribution** on the Overview: first or last touch and any range (`from` / `to` as whole UTC days, inclusive) in the URL; a bad or inverted range is said and the last 30 days shown. **Export CSV**: aggregates only (source, medium, campaign, campaign name, orders, `revenue_minor_<CUR>`, the total) — no customer or order ids, even if the API sent some (tested).
+- **Said on screen:** spend actuals are not reported (the budget is the planned one); attribution revenue is in the store's default currency only.
+- Permissions: `updateCampaign`, `deleteCampaign`, `updateFeed`, `deleteFeed` added to `MARKETING_PERMISSIONS`, pinned to the yaml by `test/marketing/action-permissions.test.ts` (refused before any call, the read-back included).
+- Tests: `test/marketing/campaigns-feeds-edit.test.ts`, `test/marketing/campaign-feed-editors.test.tsx`. Mutation-checked: removing either stale check, deleting launched campaigns in bulk, ignoring the typed name on the server, copying every report field into the CSV, dropping metadata or mapping on edit — each fails a test.

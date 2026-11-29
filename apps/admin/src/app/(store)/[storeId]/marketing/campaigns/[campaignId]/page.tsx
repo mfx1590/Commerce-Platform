@@ -4,8 +4,18 @@ import { ApiStatePanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { formatMoney } from '@/lib/forms/money';
-import { endCampaignAction, launchCampaignAction } from '../../_actions';
-import { getCampaign } from '../../_api';
+import { getStore, listPromotions } from '@/lib/api/admin';
+import { MARKETING_PERMISSIONS } from '@/lib/marketing/permissions';
+import { holds } from '@/lib/permissions/rules';
+import { loadPrincipal } from '@/lib/principal';
+import {
+  deleteCampaignAction,
+  endCampaignAction,
+  launchCampaignAction,
+  updateCampaignAction,
+} from '../../_actions';
+import { getCampaign, listSegments } from '../../_api';
+import { CampaignEditor, DeleteCampaign } from './campaign-editor';
 import { MarketingNav } from '../../section-nav';
 import { CAMPAIGN_STATUS_TONE, ENDABLE, LAUNCHABLE } from '../campaigns-table.config';
 import { CampaignControls } from './campaign-controls';
@@ -24,7 +34,13 @@ export default async function CampaignDetailPage({
   params: Promise<{ storeId: string; campaignId: string }>;
 }) {
   const { storeId, campaignId } = await params;
-  const result = await getCampaign(storeId, campaignId);
+  const [result, store, promotions, segments, principal] = await Promise.all([
+    getCampaign(storeId, campaignId),
+    getStore(storeId),
+    listPromotions(storeId, { limit: 100, page: 1 }),
+    listSegments(storeId, { limit: 100, page: 1 }),
+    loadPrincipal(),
+  ]);
 
   if (!result.ok) {
     return (
@@ -50,6 +66,12 @@ export default async function CampaignDetailPage({
   // an arrow wrapper, for anything crossing the boundary).
   const launch = launchCampaignAction.bind(null, storeId, campaignId);
   const end = endCampaignAction.bind(null, storeId, campaignId);
+  const save = updateCampaignAction.bind(null, storeId, campaignId);
+  const remove = deleteCampaignAction.bind(null, storeId, campaignId);
+  // A convenience: the server checks store_admin on every save and delete.
+  const canAdmin =
+    principal.ok && holds(principal.data, MARKETING_PERMISSIONS.updateCampaign, storeId);
+  const currencies = store.ok ? store.data.currencies : [];
 
   return (
     <StoreSectionGuard storeId={storeId} id="marketing">
@@ -134,8 +156,62 @@ export default async function CampaignDetailPage({
                 </div>
               </dl>
             </div>
+            <p role="note" className="text-muted border-line border-t pt-3 text-xs">
+              Spend is not shown: the Admin API has the planned budget only, not what was spent at
+              the channel. Revenue credited to the campaign is on the Overview (attribution).
+            </p>
           </CardBody>
         </Card>
+
+        {canAdmin && (
+          <Card>
+            <CardHeader
+              title="Edit"
+              description={
+                campaign.status === 'ended'
+                  ? undefined
+                  : 'Every field starts at its current value. Saving checks nobody changed the campaign since this page was opened.'
+              }
+              action={
+                campaign.status === 'draft' ? (
+                  <DeleteCampaign name={campaign.name} storeId={storeId} remove={remove} />
+                ) : undefined
+              }
+            />
+            <CardBody>
+              {campaign.status === 'ended' ? (
+                <p className="text-muted text-sm">
+                  An ended campaign is not edited: it is the record the attribution report reads.
+                  Create a new campaign instead.
+                </p>
+              ) : (
+                <>
+                  {!store.ok && (
+                    <p role="alert" className="text-warning mb-2 text-sm">
+                      The store&apos;s currencies could not be read: only the budget&apos;s current
+                      currency is offered.
+                    </p>
+                  )}
+                  <CampaignEditor
+                    campaign={campaign}
+                    currencies={currencies}
+                    promotions={
+                      promotions.ok
+                        ? promotions.data.items.map((p) => ({ id: p.id, name: p.name }))
+                        : []
+                    }
+                    segments={
+                      segments.ok
+                        ? segments.data.items.map((s) => ({ id: s.id, name: s.name }))
+                        : []
+                    }
+                    save={save}
+                  />
+                </>
+              )}
+            </CardBody>
+          </Card>
+        )}
       </div>
     </StoreSectionGuard>
   );

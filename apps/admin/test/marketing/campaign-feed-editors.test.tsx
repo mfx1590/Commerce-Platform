@@ -1,0 +1,214 @@
+/**
+ * #870 wave 1 item 6 (D1), the screens: every edit starts at the current values; an untouched
+ * campaign saves back exactly as it was (seconds in a date, metadata) with the `updated_at` it was
+ * rendered with; the budget goes in minor units of its currency; delete waits for the typed name;
+ * the feed editor keeps the mapping and unknown filter keys; the attribution window goes to the URL.
+ */
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  CampaignEditor,
+  DeleteCampaign,
+} from '@/app/(store)/[storeId]/marketing/campaigns/[campaignId]/campaign-editor';
+import { FeedEditor } from '@/app/(store)/[storeId]/marketing/feeds/[feedId]/feed-editor';
+import { AttributionControls } from '@/app/(store)/[storeId]/marketing/attribution-controls';
+import type { AdminComponents } from '@/lib/api/admin-client';
+
+const replace = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push, replace, refresh: vi.fn(), back: vi.fn() }),
+  usePathname: () => '/s1/marketing',
+}));
+
+const PROMO = '70000000-0000-4000-8000-000000000001';
+const SEG = '71000000-0000-4000-8000-000000000001';
+const CAMPAIGN = {
+  id: '80000000-0000-4000-8000-000000000001',
+  store_id: 's1',
+  name: 'Autumn',
+  type: 'email',
+  status: 'draft',
+  starts_at: '2026-12-01T09:00:30Z',
+  ends_at: null,
+  budget: { amount_minor: 150000, currency: 'EUR' },
+  utm_source: 'newsletter',
+  utm_medium: 'email',
+  utm_campaign: 'autumn',
+  promotion_id: PROMO,
+  segment_id: null,
+  landing_path: '/autumn',
+  external_ref: null,
+  launched_at: null,
+  ended_at: null,
+  metadata: { owner_note: 'keep me' },
+  created_at: '2026-11-01T00:00:00Z',
+  updated_at: '2026-11-20T10:00:00Z',
+} as unknown as AdminComponents['Campaign'];
+
+function editor(save = vi.fn().mockResolvedValue({ status: 'success', data: CAMPAIGN })) {
+  render(
+    <CampaignEditor
+      campaign={CAMPAIGN}
+      currencies={['EUR', 'JPY']}
+      promotions={[{ id: PROMO, name: 'Autumn 10%' }]}
+      segments={[{ id: SEG, name: 'VIP' }]}
+      save={save}
+    />,
+  );
+  return save;
+}
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('the campaign editor', () => {
+  it('starts at the current values; an untouched save sends the campaign back exactly, with its updated_at', async () => {
+    const user = userEvent.setup();
+    const save = editor();
+    expect(screen.getByLabelText('Name')).toHaveValue('Autumn');
+    expect(screen.getByLabelText('Budget amount')).toHaveValue('1500.00');
+    expect(screen.getByLabelText('Promotion')).toHaveValue(PROMO);
+    await user.click(screen.getByRole('button', { name: 'Save campaign' }));
+    expect(save).toHaveBeenCalledWith('2026-11-20T10:00:00Z', {
+      name: 'Autumn',
+      type: 'email',
+      starts_at: '2026-12-01T09:00:30Z',
+      ends_at: null,
+      budget: { amount_minor: 150000, currency: 'EUR' },
+      utm_source: 'newsletter',
+      utm_medium: 'email',
+      utm_campaign: 'autumn',
+      promotion_id: PROMO,
+      segment_id: null,
+      landing_path: '/autumn',
+      external_ref: null,
+      metadata: { owner_note: 'keep me' },
+    });
+  });
+
+  it('a budget is typed in major units and sent in minor units of its currency; a segment is chosen by name', async () => {
+    const user = userEvent.setup();
+    const save = editor();
+    const amount = screen.getByLabelText('Budget amount');
+    await user.clear(amount);
+    await user.type(amount, '1980');
+    await user.selectOptions(screen.getByLabelText('Budget currency'), 'JPY');
+    await user.selectOptions(screen.getByLabelText('Segment'), 'VIP');
+    await user.click(screen.getByRole('button', { name: 'Save campaign' }));
+    expect(save.mock.calls[0]![1]).toMatchObject({
+      budget: { amount_minor: 1980, currency: 'JPY' },
+      segment_id: SEG,
+    });
+  });
+
+  it('a budget that is not money holds Save and says why; a cleared budget is null', async () => {
+    const user = userEvent.setup();
+    const save = editor();
+    const amount = screen.getByLabelText('Budget amount');
+    await user.clear(amount);
+    await user.type(amount, '12.345');
+    expect(screen.getByRole('button', { name: 'Save campaign' })).toBeDisabled();
+    await user.clear(amount);
+    await user.click(screen.getByRole('button', { name: 'Save campaign' }));
+    expect(save.mock.calls[0]![1].budget).toBeNull();
+  });
+
+  it('the stale refusal is shown, nothing is claimed saved', async () => {
+    const user = userEvent.setup();
+    editor(
+      vi.fn().mockResolvedValue({
+        status: 'error',
+        fieldErrors: {},
+        formError: 'This campaign was changed since you opened it, so nothing was saved.',
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: 'Save campaign' }));
+    expect(await screen.findByText(/nothing was saved/)).toBeInTheDocument();
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+});
+
+describe('delete', () => {
+  it('waits for the exact name', async () => {
+    const user = userEvent.setup();
+    const remove = vi.fn().mockResolvedValue({ status: 'success', data: null });
+    render(<DeleteCampaign name="Autumn" storeId="s1" remove={remove} />);
+    await user.click(screen.getByRole('button', { name: 'Delete draft…' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete this campaign?' });
+    const go = within(dialog).getByRole('button', { name: 'Delete campaign' });
+    expect(go).toBeDisabled();
+    await user.type(within(dialog).getByLabelText('Type the campaign name to confirm'), 'autumn');
+    expect(go).toBeDisabled();
+    await user.clear(within(dialog).getByLabelText('Type the campaign name to confirm'));
+    await user.type(within(dialog).getByLabelText('Type the campaign name to confirm'), 'Autumn');
+    await user.click(go);
+    expect(remove).toHaveBeenCalledWith('Autumn');
+    expect(push).toHaveBeenCalledWith('/s1/marketing/campaigns');
+  });
+});
+
+describe('the feed editor', () => {
+  it('keeps the mapping and unknown filter keys; categories by name; tags de-duplicated', async () => {
+    const user = userEvent.setup();
+    const CAT = '72000000-0000-4000-8000-000000000001';
+    const save = vi.fn().mockResolvedValue({ status: 'success', data: {} });
+    render(
+      <FeedEditor
+        feed={
+          {
+            id: 'f1',
+            name: 'Google',
+            channel: 'google_merchant',
+            locale: 'en-GB',
+            currency: 'EUR',
+            status: 'active',
+            filters: { tags: ['linen'], future_key: 1 },
+            mapping: { brand: 'Brand A' },
+            updated_at: '2026-11-20T10:00:00Z',
+          } as unknown as AdminComponents['ProductFeed']
+        }
+        currencies={['EUR']}
+        locales={['en-GB']}
+        categories={[{ id: CAT, name: 'Kitchen' }]}
+        save={save}
+      />,
+    );
+    expect(screen.getByText(/brand → "Brand A"/)).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Kitchen' }));
+    const tags = screen.getByLabelText(/Tags/);
+    await user.clear(tags);
+    await user.type(tags, 'linen, kitchen, linen');
+    await user.click(screen.getByRole('button', { name: 'Save feed' }));
+    expect(save).toHaveBeenCalledWith('2026-11-20T10:00:00Z', {
+      name: 'Google',
+      channel: 'google_merchant',
+      locale: 'en-GB',
+      currency: 'EUR',
+      status: 'active',
+      mapping: { brand: 'Brand A' },
+      filters: {
+        future_key: 1,
+        category_ids: [CAT],
+        tags: ['linen', 'kitchen'],
+        in_stock_only: false,
+      },
+    });
+  });
+});
+
+describe('the attribution window', () => {
+  it('touch and range go to the URL, other parameters kept', async () => {
+    const user = userEvent.setup();
+    render(
+      <AttributionControls
+        search={{ x: '1' }}
+        fromDay="2026-10-28"
+        toDay="2026-11-26"
+        touch="last"
+      />,
+    );
+    await user.selectOptions(screen.getByLabelText('Touch'), 'first');
+    expect(replace).toHaveBeenLastCalledWith('/s1/marketing?x=1&touch=first');
+  });
+});

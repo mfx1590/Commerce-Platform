@@ -34,15 +34,31 @@ counterpart is `src/app/(hq)/marketing/`.
 
 ## The screens
 
-| Screen                 | Reads                                                                             | Writes                                                            |
-| ---------------------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| Overview `page.tsx`    | `getAttributionReport`, `getPromotionReport`, `getAbandonedCartReport` (`viewer`) | —                                                                 |
-| Campaigns `campaigns/` | `listCampaigns`, `getCampaign` (`store_staff`)                                    | `createCampaign`, `launchCampaign`, `endCampaign` (`store_admin`) |
-| Segments `segments/`   | `listSegments`, `getSegment` (`store_staff`), `previewSegment` (`store_staff`)    | `updateSegment` (`store_admin`)                                   |
-| Feeds `feeds/`         | `listFeeds`, `getFeed`, `listFeedItems` (`store_staff`)                           | `publishFeed` (`store_admin`)                                     |
+| Screen                 | Reads                                                                                                                                    | Writes                                                                                                                                     |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Overview `page.tsx`    | `getAttributionReport` (any `from`/`to`, first/last `touch`, in the URL; CSV), `getPromotionReport`, `getAbandonedCartReport` (`viewer`) | —                                                                                                                                          |
+| Campaigns `campaigns/` | `listCampaigns` (status / type filters), `getCampaign` (`store_staff`)                                                                   | `createCampaign`, `updateCampaign`, `deleteCampaign` (drafts), `launchCampaign`, `endCampaign`, bulk launch / end / delete (`store_admin`) |
+| Segments `segments/`   | `listSegments`, `getSegment` (`store_staff`), `previewSegment` (`store_staff`)                                                           | `updateSegment` (`store_admin`)                                                                                                            |
+| Feeds `feeds/`         | `listFeeds` (channel / status filters), `getFeed`, `listFeedItems` (`store_staff`)                                                       | `updateFeed`, `deleteFeed`, `publishFeed` (`store_admin`)                                                                                  |
 
 Every number on Overview comes from `attribution` rows and orders, computed in the core — never from a pixel or
 an ad platform's own figure. The page says so, because that is the whole point of the section.
+
+## Editing (#870 wave 1 item 6, D1)
+
+- **Full-object PATCHes.** `updateCampaign` and `updateFeed` take the whole input and the core writes every
+  column (metadata and mapping included). The edit forms start from the record's current values
+  (`src/lib/marketing/edit.ts`: `campaignInputOf`, `feedInputOf`) and change only what was changed.
+- **Lost updates.** The API has no conditional write. The action reads the record again and refuses — "reload,
+  nothing was saved" — when its `updated_at` is not the one the form was rendered with. A change landing between
+  that read and the PATCH is not caught; only the core could close that window.
+- **Dates** are typed in the person's own time and become instants in the browser; an untouched date goes back
+  exactly as it was (#963).
+- **Delete** needs the record's name typed. Only a draft campaign is deleted; in bulk a launched one is
+  "skipped" with the reason, never a failure.
+- **Attribution CSV** is aggregates only (no customer or order ids) with the currency in the header.
+- **Not possible (#870):** campaign spend actuals (only the planned budget; said on the campaign screen),
+  attribution in more than one currency.
 
 ## The rule builder
 

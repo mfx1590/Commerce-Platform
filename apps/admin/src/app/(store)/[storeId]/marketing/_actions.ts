@@ -15,18 +15,36 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { toActionResult, type ActionResult } from '@/lib/forms/action-result';
-import type { AdminComponents } from '@/lib/api/admin-client';
+import { actionError, toActionResult, type ActionResult } from '@/lib/forms/action-result';
+import { mapServerError } from '@/lib/forms/server-errors';
+import {
+  campaignBulkSkip,
+  confirmationMatches,
+  isStale,
+  staleMessage,
+  type CampaignBulkKind,
+} from '@/lib/marketing/edit';
+import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk';
+import { runStoreBulkAction } from '@/lib/table/bulk-server';
+import { CAMPAIGN_FILTER_KEYS } from './campaigns/campaigns-table.config';
+import type { AdminComponents, AdminError } from '@/lib/api/admin-client';
 import { refuseUnlessPermitted } from '@/lib/permissions/guard';
 import {
   createCampaign,
   createFeed,
   createSegment,
+  deleteCampaign,
+  deleteFeed,
   endCampaign,
+  getCampaign,
+  getFeed,
   launchCampaign,
+  listCampaigns,
   materializeSegment,
   previewSegment,
   publishFeed,
+  updateCampaign,
+  updateFeed,
   updateSegment,
 } from './_api';
 
@@ -185,5 +203,174 @@ export async function publishFeedAction(
     revalidateFeeds(storeId);
     revalidatePath(`/${storeId}/marketing/feeds/${feedId}`);
   }
+  return toActionResult(result, []);
+}
+
+// ------------------------------------------------------------- edit / delete / bulk (#870 item 6, D1)
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function refuse(message: string, field?: string): ActionResult<never> {
+  return actionError(
+    field === undefined
+      ? { fieldErrors: {}, formError: message }
+      : { fieldErrors: { [field]: message }, formError: null },
+  );
+}
+
+function readFailure(result: {
+  ok: false;
+  status: number;
+  error: AdminError;
+}): ActionResult<never> {
+  const failure = { status: result.status, error: result.error };
+  return actionError(
+    mapServerError(failure),
+    failure.status === 401 || failure.status === 403 ? failure : undefined,
+  );
+}
+
+/**
+ * Saves the WHOLE campaign (`updateCampaign` replaces every column). The form sends what it was
+ * rendered with (`renderedUpdatedAt`): the campaign is read again first, and when it changed in
+ * between — someone else saved, launched or ended it — nothing is written ("reload"). An ended
+ * campaign is never edited (the core refuses too: it is the record attribution reads).
+ */
+export async function updateCampaignAction(
+  storeId: string,
+  campaignId: string,
+  renderedUpdatedAt: string,
+  body: AdminComponents['CampaignInput'],
+): Promise<ActionResult<Campaign>> {
+  const refused = await refuseUnlessPermitted('updateCampaign', storeId);
+  if (refused) return refused;
+  if (!UUID.test(campaignId)) return refuse('That campaign is not valid.');
+  const current = await getCampaign(storeId, campaignId);
+  if (!current.ok) return readFailure(current);
+  if (isStale(renderedUpdatedAt, current.data.updated_at)) return refuse(staleMessage('campaign'));
+  if (current.data.status === 'ended') {
+    return refuse(
+      'An ended campaign is not edited: it is the record attribution reads. Create a new one.',
+    );
+  }
+  const result = await updateCampaign(storeId, campaignId, body);
+  if (result.ok) {
+    revalidateCampaigns(storeId);
+    revalidatePath(`/${storeId}/marketing/campaigns/${campaignId}`);
+  }
+  return toActionResult(result, CAMPAIGN_FIELDS);
+}
+
+/** Deletes a DRAFT campaign, after its name is typed. A launched one is ended, never deleted. */
+export async function deleteCampaignAction(
+  storeId: string,
+  campaignId: string,
+  typedName: string,
+): Promise<ActionResult<null>> {
+  const refused = await refuseUnlessPermitted('deleteCampaign', storeId);
+  if (refused) return refused;
+  if (!UUID.test(campaignId)) return refuse('That campaign is not valid.');
+  const current = await getCampaign(storeId, campaignId);
+  if (!current.ok) return readFailure(current);
+  if (!confirmationMatches(typedName, current.data.name)) {
+    return refuse('Type the campaign’s name exactly to delete it.', 'confirm');
+  }
+  const skip = campaignBulkSkip('delete', current.data.status);
+  if (skip !== null) return refuse(skip);
+  const result = await deleteCampaign(storeId, campaignId);
+  if (result.ok) revalidateCampaigns(storeId);
+  return toActionResult(result, []);
+}
+
+const BULK_DONE: Record<CampaignBulkKind, string> = {
+  launch: 'Launched.',
+  end: 'Ended.',
+  delete: 'Deleted.',
+};
+
+const BULK_OPERATION = {
+  launch: 'launchCampaign',
+  end: 'endCampaign',
+  delete: 'deleteCampaign',
+} as const;
+
+/**
+ * Launch, end or delete the ticked campaigns, or every one matching the list's filters. Per row:
+ * the permission again, the campaign's current status, then one call. A campaign whose status does
+ * not allow it (a launched one on delete) is "skipped" with the reason, never a failure.
+ */
+export async function bulkCampaignsAction(
+  storeId: string,
+  selection: BulkSelection,
+  kind: CampaignBulkKind,
+): Promise<ActionResult<BulkReport>> {
+  if (!(kind in BULK_OPERATION)) return refuse('Unknown action.');
+  return runStoreBulkAction<Campaign>({
+    operation: BULK_OPERATION[kind],
+    storeId,
+    selection,
+    filterKeys: CAMPAIGN_FILTER_KEYS,
+    idOf: (campaign) => campaign.id,
+    labelOf: (campaign) => campaign.name,
+    listPage: (filters) => (page, limit) => listCampaigns(storeId, { ...filters, page, limit }),
+    perRow: async (campaignId, row) => {
+      if (!UUID.test(campaignId)) return { outcome: 'failed', message: 'Not a campaign id.' };
+      let campaign = row;
+      if (campaign === null) {
+        const read = await getCampaign(storeId, campaignId);
+        if (!read.ok) return outcomeOf(read, '');
+        campaign = read.data;
+      }
+      const skip = campaignBulkSkip(kind, campaign.status);
+      if (skip !== null) return { outcome: 'skipped', message: skip, label: campaign.name };
+      const result =
+        kind === 'launch'
+          ? await launchCampaign(storeId, campaignId)
+          : kind === 'end'
+            ? await endCampaign(storeId, campaignId)
+            : await deleteCampaign(storeId, campaignId);
+      return { ...outcomeOf(result, BULK_DONE[kind]), label: campaign.name };
+    },
+    revalidate: [`/${storeId}/marketing/campaigns`, `/${storeId}/marketing`],
+  });
+}
+
+/** Saves the WHOLE feed (`updateFeed` replaces it), with the same stale check as a campaign. */
+export async function updateFeedAction(
+  storeId: string,
+  feedId: string,
+  renderedUpdatedAt: string,
+  body: AdminComponents['ProductFeedInput'],
+): Promise<ActionResult<ProductFeed>> {
+  const refused = await refuseUnlessPermitted('updateFeed', storeId);
+  if (refused) return refused;
+  if (!UUID.test(feedId)) return refuse('That feed is not valid.');
+  const current = await getFeed(storeId, feedId);
+  if (!current.ok) return readFailure(current);
+  if (isStale(renderedUpdatedAt, current.data.updated_at)) return refuse(staleMessage('feed'));
+  const result = await updateFeed(storeId, feedId, body);
+  if (result.ok) {
+    revalidateFeeds(storeId);
+    revalidatePath(`/${storeId}/marketing/feeds/${feedId}`);
+  }
+  return toActionResult(result, FEED_FIELDS);
+}
+
+/** Deletes a feed after its name is typed; its published file stops being served. */
+export async function deleteFeedAction(
+  storeId: string,
+  feedId: string,
+  typedName: string,
+): Promise<ActionResult<null>> {
+  const refused = await refuseUnlessPermitted('deleteFeed', storeId);
+  if (refused) return refused;
+  if (!UUID.test(feedId)) return refuse('That feed is not valid.');
+  const current = await getFeed(storeId, feedId);
+  if (!current.ok) return readFailure(current);
+  if (!confirmationMatches(typedName, current.data.name)) {
+    return refuse('Type the feed’s name exactly to delete it.', 'confirm');
+  }
+  const result = await deleteFeed(storeId, feedId);
+  if (result.ok) revalidateFeeds(storeId);
   return toActionResult(result, []);
 }
