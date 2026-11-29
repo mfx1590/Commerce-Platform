@@ -1710,6 +1710,27 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   trail, and the pure wording/size/count helpers. `test/action-permissions.test.ts` gained the
   export action. Grepped `apps/*/e2e`: no spec touches exports or the new table.
 
+### Fixed — #964: the Activity panel asks for staff names only as an owner
+
+- `loadActivity` and `loadOrderPaymentActivity` called `listUsers` (owner on organization:hq) for every
+  reader. Every store admin, store staff and support view of a product, order, customer or promotion page paid
+  one refused request, and put a 403 in the Admin API's log.
+- The lookup is now made only when the principal is an owner. That's decided on the server, from
+  `loadPrincipal` (cached per render, so no extra `/admin/me`), with `mayReadStaffNames`
+  (`src/lib/audit/staff.ts`). It's the same rule the customer page's export trail already used, and that page
+  now uses the shared helper.
+- **Non-owners:** a staff actor reads "Staff (<short id>)". No lookup ran, so "Unknown staff" (kept for an
+  owner whose lookup didn't name the id) would be wrong.
+- **REQUEST #891** (names readable below owner) is still open. When it lands, non-owners can get names too.
+- **Tests:**
+  - `activity-staff-lookup` (18): `listUsers` call counts on the product, order, customer and promotion
+    pages, for an owner and for store admin, store staff and support. The owner makes 1 call, 2 on the order
+    page (its history and its payments); the others make 0.
+  - The non-owner label.
+  - Mutation-checked: an unconditional lookup fails 13 tests.
+  - `customers-export` now pins 0 lookups for a store admin (it pinned the refused one).
+  - `audit-screens` reads as an owner.
+
 ### Added — #870 wave 1 item 4 (follow-up): handing a GDPR bundle over
 
 - **`GET /{storeId}/customers/{customerId}/exports/{exportId}`** downloads one ready export bundle.
