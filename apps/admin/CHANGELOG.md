@@ -1487,6 +1487,185 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   of `Consent history`; no spec reads the group field by label, and none touches addresses or
   identity. Nothing to update.
 
+### Added — #870 wave 1 item 7 (PR A): the store settings `updateStore` always accepted
+
+- **Four new cards on Settings** — Tax, Fraud, Refunds and Brand voice — each showing every field
+  with the value the store has now: `tax.provider`, `tax.prices_include_tax`, `tax.shipping_taxable`,
+  `fraud.providers`, `fraud.velocity.max_orders`, `fraud.velocity.window_minutes`,
+  `fraud.country_mismatch`, `fraud.radar_highest`, `support_refund_limit_minor`,
+  `content.brand_voice`, `content.audience`. Shipping defaults and fulfilment routing follow in PR B.
+- **Each card saves only its own paths — through a read-modify-write, because `updateStore`
+  REPLACES the whole settings column** (`settings = $n` in the core's `updateStoreInTx`; not a
+  shallow merge, a wholesale one). The store is re-read and the card's paths are deep-set into the
+  settings as the core has them now, so no other module's keys are lost. A crafted request cannot
+  reach another card's path, or `payment.methods`, which the core refuses anyway. This generalises
+  what `store-payment.ts` did for one key in #825.
+- **A stale page cannot undo someone else's edit:** the form submits the `updated_at` it rendered
+  and the action refuses when the store has moved since. One request's worth of window remains
+  between that re-read and the PATCH — the contract has no `If-Match` — and the merge preserves
+  every key read in the same breath, so the exposure is one card's fields rather than the object.
+- **A diff before a consequential save:** money (`support_refund_limit_minor`,
+  `tax.prices_include_tax`) and, by the manager's decision, the fraud rules and
+  `shipping.carrier_account_ids` — loosening a fraud check lets orders through unchecked, which is
+  as consequential as an amount. The dialog is a courtesy; **the action refuses an unconfirmed
+  change to one of those paths**, so skipping the dialog does not skip the check.
+- **Money is the store's own:** the refund ceiling is read and shown as an amount in the store
+  currency and sent as minor units — ¥1,980 is 1980, and a zero-decimal store never sees "19.80".
+  The Refunds card says what the limit does: it bounds what **support** may refund, and does not
+  limit a store admin.
+- **Below `store_admin` the values are still shown**, read-only, with the relation needed to change
+  them — a support user reading a store should be able to see how it is configured.
+- **Each card links to the store's own history**, and the page now renders the `entity_type: 'store'`
+  Activity panel that link points at. (It was a link to nothing for about ten minutes; a link to a
+  route or anchor that does not exist is worse than no link.)
+- **A drift guard instead of a mirrored list nobody checks.** `Store.settings` is
+  `additionalProperties: true` in the contract, so the path list lives in the core
+  (`STORE_SETTINGS_SHAPES`). `test/store-settings-drift.test.ts` reads that file as **text** — no
+  import across an app boundary — and fails **both** ways: a path this app edits that the core does
+  not read, and a path the core reads that this app neither edits nor lists as deliberately not
+  edited. It also pins the core's own enums and bounds rather than a guess at them. CONTRACT CHANGE
+  #967 asks for the paths to be described in the yaml; the guard then reads that instead.
+- `theme` stays read-only (a free-form object with no shape to validate), and `payment.methods` is
+  shown as derived and never offered as an input.
+- **Only the fields someone changed are sent, and an absent one reads "not set" (review of #968).**
+  The first cut submitted every field on the card, so an untouched **absent** `fraud.providers`
+  went out as `[]` — and the core reads an absent `providers` as **both checks run**, so opening a
+  card and pressing Save would have switched fraud checking **off** on any store nobody had
+  configured. Now:
+  - the form sends **only the paths whose value differs from what the page rendered** ("N fields
+    changed; the rest are not sent." under each card), so a card can never write a default it
+    merely displayed;
+  - an absent path is shown as **"not set (default: …)"** naming what the **core** does without it —
+    traced from each owning module's reader, not guessed: `fraud.providers` absent runs **both**
+    checks, `fraud.radar_highest` absent **refuses** the payment, `support_refund_limit_minor`
+    absent is **no ceiling at all**, `tax.shipping_taxable` absent is taxable only for an EU legal
+    entity;
+  - clearing a field **deletes the path** rather than storing `''`, `0` or `[]`, which is the only
+    way to say "no ceiling" and the only value the core reads as "use my default". (Two bugs lived
+    here. An unset integer rendered as `''` parsed back as `0` and failed its own minimum, so a
+    card with any unset number could not be saved at all; and the action cleared only `text`
+    fields, so `z.number()` refused the `undefined` a cleared amount sends — "support has no
+    ceiling" was unsayable. The form test could not see the second one: there the action is a mock.
+    It took an action test to find it.)
+  - unchecking every fraud check therefore leaves the path **not set**, and the hint says so:
+    switching fraud checking off is deliberately not reachable from a checkbox.
+- **`tax.shipping_taxable` joined the confirmed set** — it changes what every order is taxed on and
+  its default depends on the legal entity's country, so flipping it is never obviously right.
+- **The confirmation is bound to the values that were shown, not a boolean (review of #968).** The
+  form sends the `[{path, to}]` list the dialog displayed, and the action recomputes the
+  consequential changes from the store it just re-read and **refuses unless the two match exactly**
+  — a confirmation for €500 cannot save €5,000, a confirmation naming a path this save does not
+  change is refused, and one of two changes left unconfirmed refuses the whole save. Editing any
+  field after the dialog opens withdraws the confirmation.
+- **The refund card says which currency the limit is compared in.** The core compares
+  `support_refund_limit_minor` against the refund amount as a **plain integer, without converting**
+  (`refunds.ts`; its own error prints the limit with no currency at all), so on an order in another
+  currency it acts as that many minor units of **that** currency. The card says this to every
+  reader, because it changes what the number means. Issue #969 asks for the comparison to carry a
+  currency; this PR does not change the core.
+- **Fixed before merge: the settings page crashed in a production build.** `cardValues` — the pure
+  helper the **server** component uses to build each card's props — was exported from the
+  `'use client'` form module. It type-checked, every unit test passed (they import the function
+  directly) and `next dev` ran it happily; a real build threw _"Attempted to call cardValues() from
+  the server"_ and took the **whole** settings page down, the pre-existing General settings and
+  API-key cards with it. Only the e2e caught it, because that is the one gate that builds for real.
+  The helper now lives in `src/lib/settings/fields.ts`, and a test asserts the page imports nothing
+  but the component itself out of the client module. **A function a server component calls must not
+  live in a client file, and `pnpm --filter @platform/admin build` is the gate that proves it.**
+- Tests: `store-settings-action.test.ts` (21) — only the card's paths written, other modules' keys
+  preserved, the stale-`updated_at` refusal, the unconfirmed-change refusal per consequential path,
+  the four binding cases above, clearing a number / an enum / an array by **deleting the path**, the
+  core's 422 said in words;
+  `store-settings-form.test.tsx` (12) — the diff shown before a save, cancel, an ordinary change
+  not interrupted, money in EUR and JPY, **only the touched field sent**, an edit withdrawing the
+  confirmation, a cleared limit reading "not set", and the core default shown for an unset field;
+  `store-settings-drift.test.ts` (7); three more in `settings.test.tsx`. Grepped `apps/*/e2e`: the
+  settings assertions are scoped forms and specific text, and no form name collides.
+
+### Added — #870 wave 1 item 7 (PR B): shipping defaults and fulfilment routing
+
+- **Two more settings cards**, on PR A's pattern and under its rules (only changed fields sent, an
+  absent path shown as "not set (default: …)", clearing deletes the path): **Shipping defaults**
+  (`shipping.provider`, `shipping.carrier_account_ids`, the four
+  `shipping.default_parcel.*` dimensions, `shipping.label_format`) and **Fulfilment routing**
+  (`fulfillment.provider`, `fulfillment.routing.default`, `fulfillment.routing.countries`). Every
+  path moved out of `NOT_EDITED_PATHS` into a card, and the drift guard — which accounts for
+  **every** path the core reads — is what proves nothing was dropped on the way.
+- **Two new field kinds, both with their format explained** rather than guessable: a **list** one
+  per line (`services`, `carrier_account_ids`) and a **country map** written `NL = wh-eu`. A colon
+  is accepted too because somebody will type one, a lower-case country is upper-cased, and a line
+  that is neither says **which line** rather than being dropped. The drift guard requires a hint on
+  both kinds, since nothing about "one per line" is discoverable from the field itself.
+- **Three things the core does with these values that the first cut got wrong.** The shapes in
+  `settings-schema.ts` are deliberately loose, so what a value MEANS lives in the owning module,
+  and reading it changed the cards:
+  - **`shipping.label_format` is an enum, not free text.** `labelFormatOf` accepts only `pdf`,
+    `png` and `zpl` and **silently falls back to `pdf`** for anything else — a text box would have
+    accepted `PDF417` and looked saved while the core ignored it. It is now a select of three.
+  - **`shipping.default_parcel` is all-or-nothing.** `parcelOf` returns `null` unless length,
+    width, height and weight are **all** present and positive, and the whole parcel then falls back
+    to 30×20×10 cm / 1000 g — so filling three boxes changes **nothing**. The card says so and the
+    **action refuses a partial parcel**, while still allowing the one field that completes one
+    (which matters precisely because only changed fields are now sent) and allowing all four to be
+    cleared together.
+  - **An empty list is not "none".** An empty `carrier_account_ids` means no account list is sent
+    at all, so the carrier's own default applies — reading it as "no accounts" is backwards, so the
+    default label says what absent really does.
+- **`shipping.services` is not offered at all, because nothing in the core reads it** (the #971
+  review's finding, verified here). `carrierConfigFor` parses it into `StoreCarrierConfig.services`
+  and **no consumer reads that field**: the service list a carrier is asked for is built from the
+  store's `shipping_option` **rows** in `rate-shopping.ts`, and the `config.services` in
+  `manual-provider.ts` is its own `ManualCarrierConfig`, a different type. The first cut offered it
+  as "services offered" with a hint claiming it narrowed live shopping — behaviour the core does not
+  have. It is now in `NOT_EDITED_PATHS`; a store that already has one stored sees it **read-only**
+  on the card, labelled "stored, but has no effect today" with a pointer to issue **#972**, rather
+  than having it vanish from the screen; and the drift guard pins the `rate-shopping.ts` line that
+  builds the real list, so if the core ever starts reading the setting the suite fails and the card
+  can offer it again.
+- **The drift guard now reads the owning modules too.** Every `defaultLabel` is a claim about
+  another module, so `store-settings-drift.test.ts` also pins `shipping/config.ts` (the three label
+  formats, `parcelOf`'s all-four line, `DEFAULT_PARCEL`'s numbers, the `?? 'manual'` and `?? 'pdf'`
+  fallbacks), `easypost-provider.ts` (that `services` narrows and an empty account list is not
+  sent) and `fulfillment/registry.ts` (`DEFAULT_FULFILLMENT_PROVIDER`). If window 8 adds a label
+  format or makes the parcel per-field, this fails instead of the card quietly lying.
+- **`fulfillment.routing.default` is a typed warehouse CODE, not a picker.** Listing warehouses
+  needs `operations` on the organization, which a store admin does not have, so a picker would be a
+  certain 403 — the hint says where the codes come from instead. The card also says what these two
+  fields really do: they override only the front of the core's order (country, then this default,
+  then destination country, then region, then lowest priority), so clearing them hands the decision
+  back to the last three rules rather than switching routing off.
+- **Five paths are now confirmed against a diff on these cards**:
+  `shipping.carrier_account_ids` (it changes who is billed), and — from the #971 review —
+  `shipping.provider`, `fulfillment.provider`, `fulfillment.routing.default` and
+  `fulfillment.routing.countries`. Each silently reroutes money or goods: a provider name nothing is
+  registered under **falls back** (`manual` / `memory`) instead of failing, so a typo changes how
+  every order ships or fulfils with no error to notice, and the routing pair decides **which
+  warehouse ships** — stock, staff and shipping cost.
+- **One country, one warehouse.** Two lines for the same country are refused by name in the form,
+  and the action upper-cases the keys and refuses a `nl` / `NL` collision — the core's own
+  `countryCodeMap` accepts either case, so a request carrying both would have stored one and let the
+  other win at random.
+- **The parcel card now says which numbers do what.** A quote is built as
+  `{ ...config.defaultParcel, weightG }` — the cart's real weight **overrides** the stored one — so
+  the three dimensions are what a rate is quoted for and `weight_g` is not; it is used when a label
+  is bought without a parcel of its own. The drift guard pins that line too.
+- The settings tests derive the card list from the catalogue, so adding a card no longer edits them.
+- **Specialist gaps named, not hidden** (added to #870 for wave 2): a country code is checked for
+  shape and not for existence, so `UK = wh-gb` stores happily and never fires because the core keys
+  on `GB`; and a warehouse code is typed, not picked, and unknown codes are refused nowhere — the
+  core just falls through to its own rules. Both need data or a contract this screen does not have
+  today, so the cards say what they are instead of implying more.
+- Tests: `store-settings-action.test.ts` 21 → **33** (the partial-parcel refusal, the field that
+  completes a parcel, clearing all four, a label format the core would ignore, an empty list entry,
+  a country-map key that is not a country, `shipping.services` ignored even when a request carries
+  it, the upper-casing and collision refusal, and the four new confirmed paths);
+  `store-settings-form.test.tsx` 12 → **20** (a list shown one per line and sent as an array, an
+  emptied list clearing the path instead of sending `[]`, the country map read from lines and
+  upper-cased, the wrong line named, a duplicate country named, no Services box at all, the
+  carrier-account confirmation, and the core defaults shown for an unset list and format);
+  `store-settings-drift.test.ts` 7 → **15**; `settings.test.tsx` gained the read-only services line
+  and its absence. Grepped `apps/*/e2e`: no spec touches these cards.
+
 ### Added — #870 wave 1 item 5 (PR C): search merchandising rules (window 3; Opus review)
 
 - **Catalog › Search merchandising** (`/{storeId}/catalog/merchandising`): every pin / boost / bury rule of the store, per category or per whole search query. Reading needs store_staff; creating, editing, bulk changes and publishing need store_admin, checked server-side before the API (bulk: again per row).
@@ -1614,6 +1793,27 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   trail, and the pure wording/size/count helpers. `test/action-permissions.test.ts` gained the
   export action. Grepped `apps/*/e2e`: no spec touches exports or the new table.
 
+### Fixed — #964: the Activity panel asks for staff names only as an owner
+
+- `loadActivity` and `loadOrderPaymentActivity` called `listUsers` (owner on organization:hq) for every
+  reader. Every store admin, store staff and support view of a product, order, customer or promotion page paid
+  one refused request, and put a 403 in the Admin API's log.
+- The lookup is now made only when the principal is an owner. That's decided on the server, from
+  `loadPrincipal` (cached per render, so no extra `/admin/me`), with `mayReadStaffNames`
+  (`src/lib/audit/staff.ts`). It's the same rule the customer page's export trail already used, and that page
+  now uses the shared helper.
+- **Non-owners:** a staff actor reads "Staff (<short id>)". No lookup ran, so "Unknown staff" (kept for an
+  owner whose lookup didn't name the id) would be wrong.
+- **REQUEST #891** (names readable below owner) is still open. When it lands, non-owners can get names too.
+- **Tests:**
+  - `activity-staff-lookup` (18): `listUsers` call counts on the product, order, customer and promotion
+    pages, for an owner and for store admin, store staff and support. The owner makes 1 call, 2 on the order
+    page (its history and its payments); the others make 0.
+  - The non-owner label.
+  - Mutation-checked: an unconditional lookup fails 13 tests.
+  - `customers-export` now pins 0 lookups for a store admin (it pinned the refused one).
+  - `audit-screens` reads as an owner.
+
 ### Added — #870 wave 1 item 4 (follow-up): handing a GDPR bundle over
 
 - **`GET /{storeId}/customers/{customerId}/exports/{exportId}`** downloads one ready export bundle.
@@ -1667,3 +1867,32 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
     action, which the exhaustiveness test now names explicitly rather than being loosened.
   - A `support` reader has no way to reach a bundle from anywhere on the page: asserted by href, not
     only by the panel being absent.
+
+### Fixed — #870 wave 1 item 7 (B2), the re-review of #977: Save wrote nothing
+
+- **Every Save silently did nothing, and the suite stayed green.** When the (de)activate button got
+  its own action, the edit form stopped carrying `is_active` — but `shippingOptionUpdateSchema`
+  still **required** it, so each Save failed validation on a field no input renders: nothing was
+  written and nothing was said. `is_active` is now out of that schema, where it never belonged
+  (`setShippingOptionActiveAction` sends it alone).
+- **Why the tests missed it, which is the part worth keeping.** The action fixture carried
+  `is_active: true` — a field the real form does not send — and the screen tests mock the action, so
+  neither side ever exercised the actual payload. The fixture is now
+  `satisfies OptionFormValues`, so it cannot carry a field the form does not have, and a new test
+  builds the baseline with **`optionFormValues(row)`**, changes one box, and asserts the call that
+  reaches the core. Mutation-checked: putting `is_active` back into the schema reddens 23 tests,
+  including that one. **A fixture that is merely compatible with the real payload hides exactly this
+  class of bug; one that must match it cannot.**
+- `baseline`, `typed` and `confirmed` are **zod-validated at the action boundary** — a server action
+  is a public endpoint, and a crafted payload previously reached the money parser as `undefined` and
+  answered 500 instead of refusing.
+- **The live-pricing hints now say three separate things, each only when true**: which integration
+  is actually asked (and, for `manual`, its real service codes `manual_standard` /
+  `manual_express` / `manual_international` plus the EUR/GBP/USD-only limit); that the provider is
+  **unknown** when the store could not be read, rather than asserting the core's `manual` default;
+  and what happens when no usable rate comes back — no matching service, a carrier outage, an
+  unregistered provider name, no warehouse with an address or no destination yet all charge the flat
+  price, with a free-over threshold still applied on top.
+- The carrier hint no longer contradicts the live hint (it said "manual = this flat price" while the
+  live hint explained that `manual` can quote), and the "lowered threshold" confirmation test now
+  asserts that nothing was written.
