@@ -22,6 +22,13 @@ const bulkCustomers = vi.hoisted(() => ({ bulkAssignCustomerGroupAction: vi.fn()
 vi.mock('@/app/actions/bulk-customers', () => bulkCustomers);
 const bulkPromotions = vi.hoisted(() => ({ bulkSetPromotionStatusAction: vi.fn() }));
 vi.mock('@/app/actions/bulk-promotions', () => bulkPromotions);
+// The customers table gained #946's POST-backed search when main merged, and a client component
+// importing a 'use server' module is a `server-only` throw in vitest (there is no boundary to
+// erase). Fifth instance of this in three PRs: mock the action module, do not import it for real.
+vi.mock('@/app/actions/search-lists', () => ({
+  searchCustomersAction: vi.fn(),
+  searchOrdersAction: vi.fn(),
+}));
 
 const { CustomersTable } = await import('@/app/(store)/[storeId]/customers/customers-table');
 const { PromotionsTable } = await import('@/app/(store)/[storeId]/promotions/promotions-table');

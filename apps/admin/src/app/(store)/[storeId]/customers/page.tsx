@@ -8,7 +8,7 @@ import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { mayAdministerCustomer } from '@/lib/customers/permissions';
 import { loadPrincipal } from '@/lib/principal';
 import { CustomersTable } from './customers-table';
-import { CUSTOMERS_TABLE_DEFAULTS, CUSTOMER_FILTER_KEYS } from './customers-table.config';
+import { CUSTOMERS_TABLE_DEFAULTS, CUSTOMER_URL_FILTER_KEYS } from './customers-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,7 +42,8 @@ export default async function CustomersPage({
     if (typeof value === 'string') search.set(key, value);
   }
 
-  const query = parseTableQuery(search, CUSTOMER_FILTER_KEYS, CUSTOMERS_TABLE_DEFAULTS);
+  // `CUSTOMER_URL_FILTER_KEYS` is #946's: the search term is never one of them (it stays in memory).
+  const query = parseTableQuery(search, CUSTOMER_URL_FILTER_KEYS, CUSTOMERS_TABLE_DEFAULTS);
   /*
    * `listPriceLists` is read for one sentence in the bulk confirmation: a group that a price list
    * is scoped to changes what those customers PAY, and that belongs in the question rather than in

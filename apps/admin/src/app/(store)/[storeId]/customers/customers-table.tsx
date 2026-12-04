@@ -8,6 +8,8 @@ import { BulkAction } from '@/components/table/bulk-action';
 import { DataTable } from '@/components/table/data-table';
 import { bulkAssignCustomerGroupAction } from '@/app/actions/bulk-customers';
 import type { FilterNames } from '@/lib/table/bulk';
+import { useTermSearch } from '@/components/table/use-term-search';
+import { searchCustomersAction } from '@/app/actions/search-lists';
 import type { AdminError } from '@/lib/api/admin-client';
 import type { CustomerRow } from '@/lib/customers/projection';
 import type { TableQuery } from '@/lib/table/query-state';
@@ -31,6 +33,10 @@ function formatDate(value: string): string {
  * — exactly the columns it renders, the consent already summarised, no phone, no identity id, no
  * raw consent (`src/lib/customers/projection.ts`) — renders them as text, and never logs or
  * forwards them anywhere. The full `Customer` does not typecheck as a row.
+ *
+ * #946: the "Email or name" search is POST-backed (`searchCustomersAction`). The typed term never enters
+ * the URL, so a customer's email does not land in browser history; the rows shown while searching are the
+ * action's answer. The group filter, page size and sort stay in the URL as before.
  */
 export function CustomersTable({
   storeId,
@@ -78,6 +84,10 @@ export function CustomersTable({
     q: { label: 'Search' },
     group_id: { label: 'Group', value: (id) => groupNames[id] ?? id },
   };
+  const search = useTermSearch<CustomerRow>({
+    query,
+    run: (term, request) => searchCustomersAction(storeId, term, request),
+  });
   const columns: ColumnDef<CustomerRow, unknown>[] = [
     {
       id: 'email',
@@ -137,17 +147,17 @@ export function CustomersTable({
   return (
     <DataTable<CustomerRow>
       columns={columns}
-      rows={rows}
-      total={total}
-      query={query}
+      rows={search.rows ?? rows}
+      total={search.total ?? total}
+      query={search.query}
       defaults={CUSTOMERS_TABLE_DEFAULTS}
       getRowId={(customer) => customer.id}
       caption="Customers"
       sortableColumns={CUSTOMERS_SORTABLE_COLUMNS}
       searchKey="q"
       searchPlaceholder="Email or name"
+      termSearch={search.control}
       emptyState={emptyState}
-      error={error}
       bulkActions={(selection, { clear }) =>
         canAssignGroup ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -177,7 +187,16 @@ export function CustomersTable({
                 label="Assign group…"
                 noun={{ one: 'customer', many: 'customers' }}
                 selection={selection}
-                filters={query.filters}
+                /*
+                 * `search.query.filters`, NOT the page's own: while a term search is active the
+                 * rows on screen come from `searchCustomersAction`, and `search.query` is the
+                 * URL's filters plus the in-memory `q` — which use-term-search documents as being
+                 * for exactly this ("hands to bulk actions and exports"). Sending the outer
+                 * filters would make "all matching" resolve every customer matching the GROUP
+                 * filter while the reader looks at a searched subset. `q` is already in
+                 * CUSTOMER_FILTER_KEYS, so the server re-runs the same search.
+                 */
+                filters={search.query.filters}
                 filterNames={filterNames}
                 run={(sent) =>
                   bulkAssignCustomerGroupAction(storeId, removing ? null : groupId, sent)
@@ -205,6 +224,7 @@ export function CustomersTable({
           </p>
         )
       }
+      error={search.control.term === null ? error : search.error}
     />
   );
 }
