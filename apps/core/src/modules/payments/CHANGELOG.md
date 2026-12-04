@@ -39,7 +39,9 @@ file is the module's own history (linked from the PRs).
   and return link (validated against the payment's store and the order), so the retry is a plain replay;
   `createRefundIn` adopts an already recorded row when the PSP answers with its `provider_refund_id` (savepoint
   around the insert, no second event, `replayed: true`); migration 0209 makes `refund.provider_refund_id` unique where
-  present. See the README, "One provider refund, one row".
+  present. A metadata key that another row holds is never adopted and never flips that row: the order is flagged
+  (`refund_attention`, reason `reconciled_refund_key_held_by:<refund id>`). See the README, "One provider refund,
+  one row".
 
 ### 2026-11-18 · #914 (window 1, integration/capture-converge-914) — a late capture retry converges to captured
 

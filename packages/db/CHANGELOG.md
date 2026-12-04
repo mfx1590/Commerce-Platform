@@ -1,5 +1,15 @@
 # Changelog — @platform/db
 
+## 0.3.25 — 2026-12-04
+
+- `0209_refund_provider_refund_unique.sql` (#918, review of PR #932): a partial UNIQUE index
+  `refund_provider_refund_id_key` on `refund (provider_refund_id) WHERE provider_refund_id IS NOT NULL` — one row per
+  provider refund, the backstop under the refund use case and the refund reconciliation (both look a row up by that id
+  before writing). Rows without a provider id stay outside it. The migration FAILS, changing nothing, on a database
+  that already holds two rows with one `provider_refund_id`: until this version the built-in `manual` provider returned
+  one refund id per PAYMENT, so two refunds of one manual payment share an id. Such rows are settled by hand first; a
+  migration does not pick which refund row is the real one.
+
 ## 0.3.24 — 2026-11-13
 
 - Seed (#832): brand D — `brand-d` "Brand D", legal entity "Brand D K.K." (JP), JPY (zero-decimal: the minor unit is the

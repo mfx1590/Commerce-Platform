@@ -587,9 +587,15 @@
 - **The `manual` provider returns one refund id per idempotency key** (`manref_<hash>`). It returned one per PAYMENT,
   so two partial refunds of one manual payment shared an id — which the new index refuses.
 - **`refund_attention` joins `INTERNAL_ORDER_METADATA_KEYS`:** the staff flag is stripped from the Store API order
-  read and list, like `fraud`.
-- Tests: `test/refund-reconcile.test.ts` +5 (partial and full sequences with the PSP call count, the key-less orphan
-  adopted, untrusted metadata, the index) and the Store read assertion in the attention test;
+  read and list, like `fraud`. It also joins the checkout's reserved keys: a cart's metadata cannot pre-write it
+  onto the order it places.
+- **A metadata key another row holds is a collision, not an adoption:** the holder (a recorded failed attempt) is
+  never flipped; the orphan keeps `reconciled_<id>` and the order is flagged `refund_attention` with reason
+  `reconciled_refund_key_held_by:<holder refund id>` (audited).
+- `packages/db` 0.3.25 (the 0209 entry in its CHANGELOG). No tags.
+- Tests: `test/refund-reconcile.test.ts` +7 (partial and full sequences with the PSP call count, the key-less orphan
+  adopted, a key over the PSP's 500-character metadata limit, untrusted metadata, the key collision, the index) and
+  the Store read assertion in the attention test; `test/placement-promotions.test.ts` (the reserved key);
   `test/payment-seam.test.ts` (new, no database: manual refund ids, the internal metadata keys).
 
 ## Phase 2 (window 1, contracts-v0.3)

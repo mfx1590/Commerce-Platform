@@ -44,7 +44,7 @@ import type {
 
 /** `email_hash` of the events (common/v1 `sha256`): sha256 hex of the trimmed, lowercased email. Never the raw value. */
 /** Keys of `order.metadata` written by the core itself, never taken from the storefront's cart metadata. */
-const RESERVED_ORDER_METADATA_KEYS = ['fraud', 'promotions'] as const;
+const RESERVED_ORDER_METADATA_KEYS = ['fraud', 'promotions', 'refund_attention'] as const;
 
 export function emailHash(email: string): string {
   return createHash('sha256').update(email.trim().toLowerCase()).digest('hex');

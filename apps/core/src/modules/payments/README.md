@@ -369,7 +369,12 @@ canonical extract)`, so "payload no longer matches payload_hash" is checkable wi
     key and return link, so the retry of K is the ordinary replay: no PSP call, nothing written, and a full-amount
     retry no longer stops at the ceiling. Metadata is PSP-side data (editable in the Dashboard): the key is used only
     when it belongs to this payment's store and no other row holds it, the return only when it is a return of this
-    order; otherwise the row keeps the `reconciled_<provider refund id>` key and no return.
+    order; otherwise the row keeps the `reconciled_<provider refund id>` key and no return. A key that ANOTHER row
+    of ours holds (a recorded failed attempt) is a collision: that row is never flipped, the orphan is recorded
+    under the `reconciled_` key, and the order gets `metadata.refund_attention` with `refund_id` = the reconciled
+    row and `reason` = `reconciled_refund_key_held_by:<the holder's refund id>` (audited, `order.refund_attention`),
+    so finance sees both rows. What is sent to Stripe is ids and the key only — `reason` (the enum), `order_id`,
+    `return_id`, `idempotency_key` — never customer data.
   - `createRefundIn` puts its row behind a savepoint. When the PSP answers with a `provider_refund_id` that already
     has a row (an orphan reconciled without a usable key — a refund made before the key rode along), the insert is
     undone and that row is ADOPTED: it takes the caller's key and return, the outcome is `replayed: true`, and no

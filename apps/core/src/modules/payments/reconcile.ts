@@ -15,7 +15,7 @@
 import type { Queryable, ScopedClient } from '@platform/db';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
 import type { Actor } from '../../lib/audit';
-import { clearRefundAttentionInTx } from './orders-seam';
+import { clearRefundAttentionInTx, setRefundAttentionInTx } from './orders-seam';
 import { REFUND_METADATA_KEY, REFUND_METADATA_RETURN } from './provider';
 import { refundIdempotencyKey, syncOrderPaymentStatus, type RefundReason } from './refunds';
 import type { StripeApi, StripeRefund } from './stripe-client';
@@ -101,6 +101,12 @@ interface PaymentForReconcile {
   status: string;
 }
 
+/**
+ * `refund_attention.reason` prefix when a reconciled refund's metadata key is held by another row of ours; the
+ * holder's refund id follows the colon (`refund_attention.refund_id` is the reconciled row).
+ */
+export const KEY_COLLISION_REASON = 'reconciled_refund_key_held_by';
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
@@ -108,15 +114,27 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * form, `<store_id>:<key>`): the orphan takes that ORIGINAL key, so the caller's retry of it replays this row instead
  * of recording the same money a second time. Metadata is PSP-side data (anyone with Dashboard access can edit it),
  * so it is used only when it is a key of this payment's store and no other row of ours holds it; anything else — a
- * Dashboard refund, a refund made before the key was stored, a key a recorded failed attempt already owns — keeps
- * the `reconciled_<provider refund id>` key.
+ * Dashboard refund, a refund made before the key was stored, a key over the PSP's metadata limit — keeps the
+ * `reconciled_<provider refund id>` key. A key that ANOTHER row of ours already holds (a recorded failed attempt)
+ * is a collision: that row is never flipped, the orphan keeps the `reconciled_` key, and `heldBy` names the holder
+ * so the caller can flag the order for a human.
  */
-async function originalKeyOf(tx: Queryable, storeId: string, r: StripeRefund): Promise<string> {
+async function originalKeyOf(
+  tx: Queryable,
+  storeId: string,
+  r: StripeRefund,
+): Promise<{ key: string; heldBy: string | null }> {
   const fallback = refundIdempotencyKey(storeId, `reconciled_${r.id}`);
   const fromMetadata = r.metadata?.[REFUND_METADATA_KEY];
-  if (!fromMetadata || !fromMetadata.startsWith(`${storeId}:`)) return fallback;
-  const taken = await tx.query(`SELECT 1 FROM refund WHERE idempotency_key = $1`, [fromMetadata]);
-  return taken.rows.length > 0 ? fallback : fromMetadata;
+  if (!fromMetadata || !fromMetadata.startsWith(`${storeId}:`)) {
+    return { key: fallback, heldBy: null };
+  }
+  const holder = await tx.query<{ id: string }>(
+    `SELECT id FROM refund WHERE idempotency_key = $1`,
+    [fromMetadata],
+  );
+  const heldBy = holder.rows[0]?.id ?? null;
+  return heldBy ? { key: fallback, heldBy } : { key: fromMetadata, heldBy: null };
 }
 
 /** The return an orphan settles, from the PSP metadata — only when it is a return of this very order. */
@@ -159,7 +177,7 @@ export async function reconcilePaymentRefunds(
       if (known.rows.length > 0) continue; // ours, whatever its status (a pending row is never duplicated)
       const reason = REASONS.find((x) => x === r.metadata?.reason) ?? 'goodwill';
       const currency = r.currency.toUpperCase();
-      const key = await originalKeyOf(tx, payment.store_id, r);
+      const { key, heldBy } = await originalKeyOf(tx, payment.store_id, r);
       const returnId = await returnOf(tx, payment.order_id, r);
       const row = await tx.query<{ id: string }>(
         `INSERT INTO refund (organization_id, store_id, order_id, payment_id, return_id, amount_minor, currency,
@@ -211,6 +229,16 @@ export async function reconcilePaymentRefunds(
         input.actor,
       );
       await clearRefundAttentionInTx(tx, payment.order_id, { refundId }, input.actor);
+      // The PSP says this refund was made under a key that another row of ours holds: two rows now tell one
+      // story between them, and only a human can say which. Flag the order (audited), naming both rows.
+      if (heldBy) {
+        await setRefundAttentionInTx(
+          tx,
+          payment.order_id,
+          { refundId, reason: `${KEY_COLLISION_REASON}:${heldBy}` },
+          input.actor,
+        );
+      }
       created.push(refundId);
     }
     return created;
