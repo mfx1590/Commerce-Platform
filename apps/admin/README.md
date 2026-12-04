@@ -768,6 +768,32 @@ asks for the comparison to carry a currency.
 
 Below `store_admin` every value is still shown, read-only, with the relation needed to change it.
 
+### Bulk actions: customer groups and promotions (#870 item 2)
+
+Both go through `runStoreBulkAction`, like the catalog and order ones: the selection is resolved on
+the server with the table's own filters, the permission is re-checked per row against a principal
+loaded once, a 5xx is an **unknown outcome that is never retried**, and every row is reported.
+
+**One rule here is the admin's own, not the contract's.** `updateCustomer` is `support`, but bulk
+group assignment is gated at **`store_admin`**, because a customer group selects price lists and
+promotions — moving 500 customers is a pricing decision. Single-customer assignment stays `support`
+on the detail page, and the list says why the bulk control needs more. The rule and its reason live
+in `src/lib/table/bulk-permissions.ts`; it is **not** an `operationId`, so it must never be added to
+the yaml-pinned tables. `test/bulk-group-promotions.test.ts` asserts both halves: that the key is
+absent from `admin-api.yaml`, and that the bulk relation **implies** the relation the operation
+itself requires — stricter is allowed, looser would be a promise the server will not keep.
+
+Two things the screens say because the core cannot:
+
+- a group that a **price list** is scoped to changes what those customers pay, so the confirmation
+  says so (read from `listPriceLists`, which is `viewer`);
+- a promotion can be `active` and still discount nothing, because `Promotion.status` has no
+  `expired`: the per-row result names the date its window ended or begins.
+
+Rows already in the target state are **skipped, not rewritten** — a no-op write is still an audit
+row saying somebody changed the record. An **erased** customer is skipped from `Customer.status` on
+the list row, without opening the record.
+
 ## HQ › Finance (issue #851; Accounting API 0.1.0)
 
 `/finance` reads the accounting service (apps/accounting, `packages/contracts/openapi/accounting.yaml`). It is

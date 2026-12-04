@@ -330,6 +330,68 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## In progress — #870 item 2, the last two bulk actions (2026-12-04)
+
+Branch `integration/admin-bulk-group-promotions` from main `28acebe3`. PR 1 of two (PR 2 is the Roles / Warehouse / Finance table migration;
+Marketing is window 3's until D3, BI and the variants panel later).
+
+Came out of my own wave 1 audit (#870 comment 12-04): items 1, 3, 4, 5, 7, 8 are delivered, item 6
+is in flight, and **item 2 was the half-done one** — bulk/filters/page-size/CSV landed on Orders and
+Catalog, but the two the issue also named, customer-group assignment and promotion enable/disable,
+were never built. Both approved by the manager with two decisions of their own.
+
+### The decision worth remembering: stricter than the contract, said out loud
+
+`updateCustomer` is **`support`** in the yaml. Bulk group assignment is gated at **`store_admin`**
+anyway (the manager's call): a customer group selects price lists and promotions, so moving up to
+500 customers is a pricing decision, not a support edit. One customer's group stays `support` on the
+detail page.
+
+That is only honest if it is **visible and pinned**, so:
+
+- the list says it instead of hiding the control ("Bulk assignment needs store admin, because a
+  group decides which price lists and promotions apply. You can still change one customer's group on
+  their own page.") — hiding it leaves a support reader wondering why the detail page can do more;
+- the rule lives in `src/lib/table/bulk-permissions.ts` with its reason, and is **not** an
+  `operationId` — the test asserts the key is absent from `admin-api.yaml`, so nobody "fixes" the
+  yaml pin by adding it, and asserts the bulk relation **implies** the operation's own relation.
+  **Stricter is allowed; looser would be a promise the server will not keep.**
+
+### What the research changed before any code
+
+- **Promotions have no boolean.** `PromotionPatch.status` is `active | draft | disabled`, so Enable
+  sends `active`, Disable `disabled`, and a draft becoming active is reported as "Draft → active."
+- **`Promotion.status` has no `expired`**, so a promotion whose window has passed reads "active" and
+  discounts nothing. The per-row result names the date it ended (or starts).
+- **An erased customer is marked in the schema** (`Customer.status` includes `erased`), so the skip
+  is read from the list row — nothing opens a record belonging to someone who asked to be forgotten.
+- **A price list points at a group, not the other way round** (`PriceList.customer_group_id`), so
+  "this group has a price list" means asking `listPriceLists` — which is `viewer`, so any reader of
+  the page may.
+
+### Three things that bit, all of them recorded lessons
+
+1. The table is a **client component**, so importing the new server action broke two existing test
+   files ("This module cannot be imported from a Client Component module") until they mocked
+   `@/app/actions/bulk-customers` — the same boundary as #968's `cardValues` and #977's
+   `carrierCanMatch`, third time in three PRs.
+
+   And then a FOURTH shape of the same rule, caught only by `next build`: **every export of a
+   `'use server'` module must be an async function.** My synchronous `windowNote` helper sat in
+   `app/actions/bulk-promotions.ts`, type-checked, passed all 1932 unit tests, and failed the build
+   with "Server Actions must be async functions". Moved to `src/lib/promotions/window.ts`.
+   **The rule to carry: a pure helper never lives in a file with a boundary directive — not
+   `'use client'`, not `'use server'` — and `pnpm --filter @platform/admin build` is the only gate
+   that sees either mistake.**
+2. The customers page now reads `listPriceLists`, which **every test file mocking that page's api
+   needs** — my own recorded lesson, and it still cost a red run.
+3. My hand-written row fixtures did not typecheck against `CustomerRow` / `PromotionRow` (they are
+   branded `ClientSafe` types). Rebuilt with the **real projections** — which is the #977 lesson
+   about fixtures that cannot drift, arriving from the other direction.
+
+Mutation-checked (each reddens): the already-in-group skip, the erased skip, loosening the bulk rule
+to `support`, the already-in-status skip, the window note, and "Draft → active." flattened.
+
 ## In progress — #758 · a dependency path for the 19 starter-synced packages (2026-11-10)
 
 **APPROVED as written, BUILT, BLOCKED on one item, FIXED.** **PR #789**, branch

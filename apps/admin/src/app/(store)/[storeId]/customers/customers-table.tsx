@@ -2,9 +2,12 @@
 
 import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Badge } from '@/components/ui/badge';
+import { BulkAction } from '@/components/table/bulk-action';
 import { DataTable } from '@/components/table/data-table';
+import { bulkAssignCustomerGroupAction } from '@/app/actions/bulk-customers';
+import type { FilterNames } from '@/lib/table/bulk';
 import type { AdminError } from '@/lib/api/admin-client';
 import type { CustomerRow } from '@/lib/customers/projection';
 import type { TableQuery } from '@/lib/table/query-state';
@@ -32,6 +35,8 @@ export function CustomersTable({
   total,
   query,
   groupNames = {},
+  canAssignGroup = false,
+  groupsWithPriceList = [],
   emptyState,
   error,
 }: {
@@ -41,9 +46,27 @@ export function CustomersTable({
   query: TableQuery;
   /** Group id → name, resolved on the server. Names are not personal data; ids alone are useless. */
   groupNames?: Readonly<Record<string, string>>;
+  /**
+   * Whether this reader may assign a group IN BULK — `store_admin`, deliberately stricter than the
+   * `support` that `updateCustomer` needs for one customer (the manager's decision, 12-04: a group
+   * selects price lists and promotions, so 500 customers at once is a pricing decision). When this
+   * is false the bulk bar says so instead of hiding, because "why can I do it on the detail page
+   * but not here" is a worse experience than being told.
+   */
+  canAssignGroup?: boolean;
+  /** Groups a price list is scoped to, so the confirmation can say prices will change. */
+  groupsWithPriceList?: readonly string[];
   emptyState?: ReactNode;
   error?: { status: number; error: AdminError } | undefined;
 }) {
+  const [groupId, setGroupId] = useState('');
+  const groupOptions = Object.entries(groupNames).sort(([, a], [, b]) => a.localeCompare(b));
+  const chosenName = groupId === '' ? 'no group' : (groupNames[groupId] ?? 'that group');
+  const pricesChange = groupId !== '' && groupsWithPriceList.includes(groupId);
+  const filterNames: FilterNames = {
+    q: { label: 'Search' },
+    group_id: { label: 'Group', value: (id) => groupNames[id] ?? id },
+  };
   const columns: ColumnDef<CustomerRow, unknown>[] = [
     {
       id: 'email',
@@ -114,6 +137,56 @@ export function CustomersTable({
       searchPlaceholder="Email or name"
       emptyState={emptyState}
       error={error}
+      bulkActions={(selection, { clear }) =>
+        canAssignGroup ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="flex items-center gap-2 text-sm">
+              Group
+              <select
+                aria-label="Group to assign"
+                className="border-line bg-surface rounded-md border px-2 py-1 text-sm"
+                value={groupId}
+                onChange={(event) => setGroupId(event.currentTarget.value)}
+              >
+                <option value="">no group (remove)</option>
+                {groupOptions.map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <BulkAction
+              label="Assign group…"
+              noun={{ one: 'customer', many: 'customers' }}
+              selection={selection}
+              filters={query.filters}
+              filterNames={filterNames}
+              run={(sent) =>
+                bulkAssignCustomerGroupAction(storeId, groupId === '' ? null : groupId, sent)
+              }
+              onClose={clear}
+              // The count has to be typed: this rewrites customer records, and a group decides
+              // which price lists and promotions apply to them.
+              destructive
+              question={(_, words) =>
+                `Assign ${words} to ${chosenName}?${
+                  pricesChange
+                    ? ' That group has a price list, so what these customers pay changes.'
+                    : ''
+                }${
+                  groupId === '' ? ' They keep any price list that is not scoped to a group.' : ''
+                } Customers already in that group are skipped, and an erased customer has no group.`
+              }
+            />
+          </div>
+        ) : (
+          <p className="text-muted text-sm">
+            Bulk assignment needs store admin, because a group decides which price lists and
+            promotions apply. You can still change one customer’s group on their own page.
+          </p>
+        )
+      }
     />
   );
 }

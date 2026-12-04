@@ -20,6 +20,11 @@ vi.mock('@/components/shell/section-guard', () => ({
   StoreSectionGuard: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock('@/lib/roles', () => ({ isServiceAccount: () => false }));
+vi.mock('@/app/actions/bulk-customers', () => ({
+  // The table imports the server action; in vitest there is no server/client boundary to erase, so
+  // the real module would pull in `server-only` and throw (#870 item 2).
+  bulkAssignCustomerGroupAction: vi.fn(),
+}));
 
 const principalOf = vi.hoisted(() => ({ current: 'support' as string }));
 vi.mock('@/lib/principal', () => ({
@@ -33,6 +38,7 @@ vi.mock('@/lib/principal', () => ({
 const api = vi.hoisted(() => ({
   listCustomers: vi.fn(),
   listCustomerGroups: vi.fn(),
+  listPriceLists: vi.fn(),
   getCustomer: vi.fn(),
   listOrders: vi.fn(),
   getStore: vi.fn(),
@@ -92,6 +98,8 @@ beforeEach(() => {
   api.listCustomerGroups.mockResolvedValue(
     ok({ items: [{ id: WHOLESALE, code: 'wholesale', name: 'Wholesale' }] }),
   );
+  // The list reads price lists for one sentence in the bulk-assign confirmation (#870 item 2).
+  api.listPriceLists.mockResolvedValue(ok({ items: [] }));
   api.getCustomer.mockResolvedValue(ok(customer()));
   api.listOrders.mockResolvedValue(pageOf([]));
   api.getStore.mockResolvedValue(ok({ id: STORE, default_locale: 'en-GB', settings: {} }));
