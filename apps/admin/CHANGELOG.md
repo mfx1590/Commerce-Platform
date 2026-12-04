@@ -1894,6 +1894,88 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - A `support` reader has no way to reach a bundle from anywhere on the page: asserted by href, not
     only by the panel being absent.
 
+### Added — #870 wave 1 item 2: bulk customer-group assignment and bulk promotion enable / disable
+
+- **Assign a customer group to a selection** on Store › Customers, and **enable or disable
+  promotions** on Store › Promotions. Both run through the shared `runStoreBulkAction`, so the cap
+  (500), the concurrency (4), the per-row permission re-check, the never-retried unknown outcome,
+  the "all matching" refusal when the total moved and the per-row report with its CSV are the ones
+  the other bulk actions already use. `components/table/bulk-action.tsx` is untouched.
+- **Bulk group assignment is `store_admin`, deliberately stricter than the `support` that
+  `updateCustomer` carries** (the manager's decision, 12-04): a customer group selects price lists
+  and promotions, so moving up to 500 customers is a pricing decision rather than a support edit.
+  Changing **one** customer's group stays `support` on the detail page.
+  - The screen says so instead of hiding the control — "Bulk assignment needs store admin, because
+    a group decides which price lists and promotions apply. You can still change one customer's
+    group on their own page." Hiding it would leave a support reader wondering why the detail page
+    can do what the list cannot.
+  - The rule lives in `src/lib/table/bulk-permissions.ts` with the reason written down, and it is
+    **pinned as stricter-never-looser**: the test asserts the key is NOT an `operationId` (so the
+    yaml pin is not loosened to fit it) and that whoever passes the admin's bulk gate also passes
+    the API's own gate. If the contract itself ever becomes `store_admin`, the test says so.
+- **The confirmation names what will happen**, with the count typed before anything is written:
+  the group ("Assign 12 customers to Wholesale?"), or "no group" for a removal, and — read from
+  `listPriceLists` — **"That group has a price list, so what these customers pay changes."** when it
+  does.
+- **Rows that are reported rather than written:** a customer already in that group ("Already in that
+  group.") and an **erased** customer ("Erased — it has no group."). The erased case is read from
+  `Customer.status` on the list row, so nothing opens a record to find out — which matters when the
+  record belongs to someone who asked to be forgotten. A no-op write would still be an audit row
+  claiming somebody changed that customer.
+- **Promotions have no boolean**: `PromotionPatch.status` is `active | draft | disabled`, so Enable
+  sends `active`, Disable sends `disabled`, and a **draft becoming active is reported as "Draft →
+  active."** — publishing a draft is what a merchant means by enabling it, but they should see that
+  it happened. The confirmation says how many of the ticked rows are drafts (and, for "all
+  matching", that any drafts are published too).
+- **A promotion that is active and still discounts nothing is named as such.** There is no `expired`
+  in the contract, so a promotion whose window has passed reads "active": the per-row result adds
+  "It ended on 2026-01-31, so it discounts nothing until that date is changed", or "It starts on …"
+  for one not yet in its window. Disabling warns that a shopper holding the discount loses it at the
+  next price calculation.
+- **Fixed in review (#999):** four things, each of which would have been found by a merchant rather
+  than by a test:
+  - **The draft count missed ticks on other pages.** Selection is a set of ids and survives paging,
+    so a draft ticked on page 1 went live from page 2 with nothing said about it. The confirmation
+    now counts the drafts it can see and adds "N more are ticked on other pages — any drafts among
+    them go live too". The logic moved to `src/lib/promotions/draft-note.ts` so it is a pure
+    function with its own test.
+  - **The group picker defaulted to "no group (remove)"**, so one mis-click could take 500
+    customers out of their group — and their price list with it. There is no default now: the
+    action does not appear until a group, or the removal, has been chosen explicitly, and the bar
+    says so.
+  - **A wrong group id was up to 500 refused calls to the core.** The action reads this store's
+    groups **once, before any row**, refuses an id that is not one of them, and uses that same read
+    to name the group in the report ("Assigned to Wholesale." rather than a uuid).
+  - **An erased customer was only skipped on the "all matching" path.** The ticked path reads the
+    record (there is no list row to read from), and the skip now happens there too — with a test,
+    and with the comment corrected: it claimed no record is ever opened, which was true of one path
+    and not the other.
+  - **The bulk bar sends the SEARCH's filters, not the page's.** Found when main merged #946's
+    POST-backed search (#970) into the same table: while a term is active the rows come from
+    `searchCustomersAction`, and `use-term-search` puts the in-memory `q` into
+    `search.query.filters` precisely so bulk actions and exports can use it. Passing the page's
+    filters would make "all matching" resolve every customer matching the **group** filter while
+    the reader looks at a searched subset — more customers than they can see. `q` is already in
+    `CUSTOMER_FILTER_KEYS`, so the server re-runs the same search. Two UI tests drive the real
+    table (term active → `q` is sent; no term → no `q`), and reverting the one line reddens them.
+  - Smaller: a promotion without a `code` is named by its name alone rather than "Summer sale
+    (null)"; an **already-active** promotion whose window has passed gets the same "it ended on …"
+    sentence as one this run enabled, because it is just as inert; the window day says **(UTC)**;
+    and the test helper now **fails** when an action did not succeed instead of skipping its
+    assertions inside `if (result.status === 'success')`.
+- Tests: `test/bulk-group-promotions.test.ts` (28) — the stricter-rule pin, support refused before
+  any read, the per-id read versus the list row, already-in-state skipped with its words, the erased
+  skip without a record read, `null` removing a group, the moved-list refusal, a 5xx reported unknown
+  and called once, a 409 in the API's words, the draft wording and both window notes;
+  `test/bulk-group-promotions-ui.test.tsx` (10) — the store-admin explanation, the group options with
+  "no group (remove)", the price-list sentence appearing only for a group that has one, the draft
+  count, and the disable warning.
+  **Mutation-checked** (each reddens the suite): removing the already-in-group skip, removing the
+  erased skip, loosening the bulk rule to `support`, removing the already-in-status skip, dropping
+  the window note, flattening "Draft → active." to "Enabled.", dropping the off-page tick sentence,
+  accepting a group that is not this store's, and skipping an erased customer on only one of the two
+  paths.
+
 ### Added — #870 wave 1 item 6 (D1): campaigns and feeds — edit, delete, bulk; attribution any range (window 3; Opus review)
 
 - **Campaign edit** on the campaign page (store_admin): every field at its current value — name, type, start / end (typed in local time, sent as instants made in the browser; untouched ones byte for byte, #963), budget (major units typed, minor units sent, in one of the store's currencies), utm fields, landing path, external ref, promotion and segment chosen by name. The whole campaign is sent (`updateCampaign` replaces every column; metadata kept). An ended campaign is not edited.
