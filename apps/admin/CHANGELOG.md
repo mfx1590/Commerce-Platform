@@ -1909,6 +1909,87 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - CSV: `buries` is now `hidden`; `unpublished_change` is now `never_published`.
 - Tests: `merchandising-drift` (7, new) pins every claim to the core's source; the actions, screen and time-zone suites
   updated. `catalog-attributes`: the one import left inside a test is at module top (#947).
+### Added — #870 wave 1 item 2: bulk customer-group assignment and bulk promotion enable / disable
+
+- **Assign a customer group to a selection** on Store › Customers, and **enable or disable
+  promotions** on Store › Promotions. Both run through the shared `runStoreBulkAction`, so the cap
+  (500), the concurrency (4), the per-row permission re-check, the never-retried unknown outcome,
+  the "all matching" refusal when the total moved and the per-row report with its CSV are the ones
+  the other bulk actions already use. `components/table/bulk-action.tsx` is untouched.
+- **Bulk group assignment is `store_admin`, deliberately stricter than the `support` that
+  `updateCustomer` carries** (the manager's decision, 12-04): a customer group selects price lists
+  and promotions, so moving up to 500 customers is a pricing decision rather than a support edit.
+  Changing **one** customer's group stays `support` on the detail page.
+  - The screen says so instead of hiding the control — "Bulk assignment needs store admin, because
+    a group decides which price lists and promotions apply. You can still change one customer's
+    group on their own page." Hiding it would leave a support reader wondering why the detail page
+    can do what the list cannot.
+  - The rule lives in `src/lib/table/bulk-permissions.ts` with the reason written down, and it is
+    **pinned as stricter-never-looser**: the test asserts the key is NOT an `operationId` (so the
+    yaml pin is not loosened to fit it) and that whoever passes the admin's bulk gate also passes
+    the API's own gate. If the contract itself ever becomes `store_admin`, the test says so.
+- **The confirmation names what will happen**, with the count typed before anything is written:
+  the group ("Assign 12 customers to Wholesale?"), or "no group" for a removal, and — read from
+  `listPriceLists` — **"That group has a price list, so what these customers pay changes."** when it
+  does.
+- **Rows that are reported rather than written:** a customer already in that group ("Already in that
+  group.") and an **erased** customer ("Erased — it has no group."). The erased case is read from
+  `Customer.status` on the list row, so nothing opens a record to find out — which matters when the
+  record belongs to someone who asked to be forgotten. A no-op write would still be an audit row
+  claiming somebody changed that customer.
+- **Promotions have no boolean**: `PromotionPatch.status` is `active | draft | disabled`, so Enable
+  sends `active`, Disable sends `disabled`, and a **draft becoming active is reported as "Draft →
+  active."** — publishing a draft is what a merchant means by enabling it, but they should see that
+  it happened. The confirmation says how many of the ticked rows are drafts (and, for "all
+  matching", that any drafts are published too).
+- **A promotion that is active and still discounts nothing is named as such.** There is no `expired`
+  in the contract, so a promotion whose window has passed reads "active": the per-row result adds
+  "It ended on 2026-01-31, so it discounts nothing until that date is changed", or "It starts on …"
+  for one not yet in its window. Disabling warns that a shopper holding the discount loses it at the
+  next price calculation.
+- **Fixed in review (#999):** four things, each of which would have been found by a merchant rather
+  than by a test:
+  - **The draft count missed ticks on other pages.** Selection is a set of ids and survives paging,
+    so a draft ticked on page 1 went live from page 2 with nothing said about it. The confirmation
+    now counts the drafts it can see and adds "N more are ticked on other pages — any drafts among
+    them go live too". The logic moved to `src/lib/promotions/draft-note.ts` so it is a pure
+    function with its own test.
+  - **The group picker defaulted to "no group (remove)"**, so one mis-click could take 500
+    customers out of their group — and their price list with it. There is no default now: the
+    action does not appear until a group, or the removal, has been chosen explicitly, and the bar
+    says so.
+  - **A wrong group id was up to 500 refused calls to the core.** The action reads this store's
+    groups **once, before any row**, refuses an id that is not one of them, and uses that same read
+    to name the group in the report ("Assigned to Wholesale." rather than a uuid).
+  - **An erased customer was only skipped on the "all matching" path.** The ticked path reads the
+    record (there is no list row to read from), and the skip now happens there too — with a test,
+    and with the comment corrected: it claimed no record is ever opened, which was true of one path
+    and not the other.
+  - **The bulk bar sends the SEARCH's filters, not the page's.** Found when main merged #946's
+    POST-backed search (#970) into the same table: while a term is active the rows come from
+    `searchCustomersAction`, and `use-term-search` puts the in-memory `q` into
+    `search.query.filters` precisely so bulk actions and exports can use it. Passing the page's
+    filters would make "all matching" resolve every customer matching the **group** filter while
+    the reader looks at a searched subset — more customers than they can see. `q` is already in
+    `CUSTOMER_FILTER_KEYS`, so the server re-runs the same search. Two UI tests drive the real
+    table (term active → `q` is sent; no term → no `q`), and reverting the one line reddens them.
+  - Smaller: a promotion without a `code` is named by its name alone rather than "Summer sale
+    (null)"; an **already-active** promotion whose window has passed gets the same "it ended on …"
+    sentence as one this run enabled, because it is just as inert; the window day says **(UTC)**;
+    and the test helper now **fails** when an action did not succeed instead of skipping its
+    assertions inside `if (result.status === 'success')`.
+- Tests: `test/bulk-group-promotions.test.ts` (28) — the stricter-rule pin, support refused before
+  any read, the per-id read versus the list row, already-in-state skipped with its words, the erased
+  skip without a record read, `null` removing a group, the moved-list refusal, a 5xx reported unknown
+  and called once, a 409 in the API's words, the draft wording and both window notes;
+  `test/bulk-group-promotions-ui.test.tsx` (10) — the store-admin explanation, the group options with
+  "no group (remove)", the price-list sentence appearing only for a group that has one, the draft
+  count, and the disable warning.
+  **Mutation-checked** (each reddens the suite): removing the already-in-group skip, removing the
+  erased skip, loosening the bulk rule to `support`, removing the already-in-status skip, dropping
+  the window note, flattening "Draft → active." to "Enabled.", dropping the off-page tick sentence,
+  accepting a group that is not this store's, and skipping an erased customer on only one of the two
+  paths.
 
 ### Added — #870 wave 1 item 6 (D1): campaigns and feeds — edit, delete, bulk; attribution any range (window 3; Opus review)
 
@@ -1962,3 +2043,21 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - `test/use-server-exports.test.ts` reads every `'use server'` file in the admin with the TypeScript parser and
   fails on any export that is not an async function or a type. Vitest, tsc and eslint do not enforce this rule.
 - `term-search`: the selection-reset assertion waits for the effect that does it (it failed about one run in four).
+
+### Added — #870 wave 1 item 6 (D2): segments — create, edit, refresh, delete, bulk (window 3; Fable review)
+
+- **Only counts leave the server:** the rules, the live count and the stored count; never who the members are (no members operation). No action returns a customer (tested on the bulk report).
+- **Edit** (store_admin): name, description and rules saved together from their current values. `updateSegmentAction` re-reads the segment and refuses — "changed since you opened it, so nothing was saved; reload" — when its `updated_at` differs from the one the page was rendered with; `template_id` is kept as it is. The rule builder now shows the server's own refusal message instead of a generic one. Fixed on the way: the page passed an inline async arrow as `save` (not a server action; it cannot cross to a client component); it binds the action now.
+- **Refresh members:** the count before → after ("120 → 134 members (+14)"), and that who joined or left is not reported.
+- **Delete** with the name typed (client and server). A 409 — a campaign that has not ended uses the segment — names those campaigns ("possibly others" when not every campaign could be read).
+- **New segment** (`segments/new`): name, description, rules; the count is offered on the segment's page after creating (`previewSegment` needs an existing segment), and said.
+- **Segments list:** bulk **Refresh members** (each row before → after) and **Delete…** (the count typed; a segment a live campaign uses is **skipped** with the campaign named, never failed). The API sorts segments but has no filters; said on the list.
+- Permissions: `deleteSegment` added to `MARKETING_PERMISSIONS`, pinned to the yaml; refused before any call, the read-back included.
+- Tests: `test/marketing/segments-edit.test.ts`, `test/marketing/segment-editor.test.tsx`. Mutation-checked: removing the stale check, dropping the template link, reporting "before" as "after", ignoring the typed name, naming ended campaigns, counting an in-use segment as failed, hiding the server's refusal — each fails a test.
+- The conditional-write gap (a change between the re-read and the PATCH) is #975.
+- **#976 review (Fable):**
+  - **A save keeps what it leaves out.** `updateSegmentAction` falls back to the stored rules and description (an explicit null description clears it). The core replaces the whole segment and reads absent, null or `{}` rules as "every customer", so a name-only save would have put the whole store in the segment. Null and `{}` rules are refused; an explicit empty set is still "every customer".
+  - **"Total spent" is typed in the store's default currency** and sent in minor units (EUR 100 → 10 000, JPY 100 → 100), shown back the same way, with the currency on the field. Before, 100 was sent as 100 minor units: everyone who spent 1.00. When the store's currency cannot be read, the amount is neither shown nor saved. **A segment saved with the old builder keeps its stored amount and now shows what it really means** (100 typed then reads 1.00).
+  - **A saved "Last order" date** is shown in the date input (as its UTC day) and an untouched one goes back exactly.
+  - **"Refresh members" runs the saved rules**: it says so, and waits while the form has unsaved changes.
+  - The editor remounts on a new `updated_at`, so old values never travel with a new one past the stale check (as #974); the stale message says a refresh counts as a change; bulk delete checks the typed count on the server; a null body is a refusal; the page uses `holds()`.
