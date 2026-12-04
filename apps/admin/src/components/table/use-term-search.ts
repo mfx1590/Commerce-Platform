@@ -67,10 +67,14 @@ export function useTermSearch<T>({
   const [answer, setAnswer] = useState<Awaited<ReturnType<TermSearchRun<T>>> | null>(null);
   const [pending, startTransition] = useTransition();
   const latest = useRef(0);
+  // The search last asked for, known at once. `term` is not: the search box is a form action, so React commits
+  // the term only together with that search's answer.
+  const asked = useRef<{ term: string; next: TableQuery } | null>(null);
 
   const execute = useCallback(
     (nextTerm: string, next: TableQuery) => {
       const ticket = ++latest.current;
+      asked.current = { term: nextTerm, next };
       startTransition(async () => {
         const result = await run(nextTerm, {
           page: next.page,
@@ -85,17 +89,20 @@ export function useTermSearch<T>({
     [run],
   );
 
-  // The URL's filters changed while searching (a status, a date, a group): search again from page 1.
+  // The URL's filters changed while searching (a status, a date, a group): search again from page 1. "While
+  // searching" includes the first search still being in flight: judged by `term`, that change was marked as seen,
+  // never searched for, and the old filters' rows stayed under the new filter.
   const urlFilters = JSON.stringify(query.filters);
   const seen = useRef(urlFilters);
   useEffect(() => {
     if (seen.current === urlFilters) return;
     seen.current = urlFilters;
-    if (term === null) return;
-    const next = { ...local, page: 1, filters: query.filters };
+    if (asked.current === null) return;
+    const { term: current, next: before } = asked.current;
+    const next = { ...before, page: 1, filters: query.filters };
     setLocal(next);
-    execute(term, next);
-  }, [urlFilters, term, local, query.filters, execute]);
+    execute(current, next);
+  }, [urlFilters, query.filters, execute]);
 
   const failedMessage =
     term !== null && answer !== null && answer.status === 'error' && answer.refusal === undefined
@@ -112,6 +119,7 @@ export function useTermSearch<T>({
       const trimmed = value?.trim() ?? '';
       if (trimmed === '') {
         latest.current += 1; // an answer still in flight must not reappear
+        asked.current = null;
         setTerm(null);
         setAnswer(null);
         return;

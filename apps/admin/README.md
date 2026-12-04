@@ -1257,17 +1257,43 @@ product is refused there, so the lookup is allowed to fail and the row reads "Un
 **HQ › Audit** (`/audit`, owner-only) is the same renderer over the org-wide call: no `store_id`
 means the core answers from the caller's own scope — organization scope sees every row, a
 store-scoped caller only their stores — so the store filter narrows a decision the server already
-made and can never widen it. The date inputs are UTC calendar days and become the whole day
-(`from` → `00:00:00.000Z`, `to` → `23:59:59.999Z`): sending the bare date for `to` would silently
-drop everything that happened on the day the reader asked for. `/audit/export` parses the same
-query with the same helpers, so "export what I am looking at" is true rather than nearly true.
+made and can never widen it. `/audit/export` parses the same query with the
+same helpers, so "export what I am looking at" is true rather than nearly true.
 
-**The export route gates itself** (#896 review). A route handler is not a screen: the section guard
-does nothing for a typed URL, and `listAuditLog` is only `viewer` on a store, so the handler
-resolves the principal and applies the same `visibleHqSections` predicate the page uses before any
-API call — 401 without a session, the status of a failed `/admin/me` forwarded as it is, 403
-without the relation. Whenever a screen's data is also reachable as a route handler, the handler
-needs the screen's gate written out again; the guard component cannot reach it.
+- **Checked first, read after.** The page applies the section's rule (`src/lib/audit/gate.ts`, shared with the
+  export) before any Admin API call. The guard component alone hid the result of a read that had already run.
+- **A filter that can't be used stops the read** and is named. Leaving it out would show more than was asked for.
+- **Days are days of the chosen zone** (`tz` in the address; the browser's own zone is put there on a first
+  visit). A day runs to the **first instant of the next one**: the log keeps microseconds and the API compares
+  with `<=`, so `23:59:59.999` would lose entries. The price, accepted: an entry at exactly midnight
+  shows in both days. An audit view may repeat an entry and may not skip one. The zone name is resolved and must be in the runtime's own list
+  (`zone.ts`). Every row also shows the exact UTC instant.
+- **Action and actor kind are a bounded search** (`search.ts`): the API has no parameter for either (#1001). It
+  reads the newest 1,000 entries that match the other filters, says how far it looked, and continues from the
+  oldest instant it read. Pages are read one after the other: a new entry can make a page repeat one, never skip
+  one. `test/audit-drift.test.ts` fails when the contract gains the parameters; then `search.ts` goes.
+- **Links to the record** (`links.ts`) are built on the server and only from ids that pass the uuid check. A
+  `product_media` entry carries the **product's** id.
+
+**The export** (`/audit/export`, `src/lib/audit/export.ts`) is the most sensitive file this app makes, so it is
+stricter than the screen.
+
+- **One line per changed field**, in 17 fixed columns (`EXPORT_COLUMNS`). `value_state` is `shown` or `withheld`; an
+  empty before / after beside `shown` means the entry did not record it, and the word "none" is a recorded null.
+- **Its own list of values** (`EXPORT_VALUE_FIELDS`), pinned exactly by `test/audit-export.test.ts`. Showing one more
+  field on the screen never adds it to the file. Left out although the screen shows them: promotion codes, and text
+  staff typed (names of campaigns, segments, price lists and feeds; a product's subtitle). Staff names are in it; a
+  customer who acted is neither named nor identified.
+- **Whole or refused.** It reads every entry the filters cover, at most 5,000. Over that, or when the
+  end was not reached, or when a page fails, there is no file. **Only a short page is the end.** A count is not: `created_at`
+  can be the start of a slow transaction, so new entries can land in the middle of the read and make up the number. For action and actor kind the 5,000 counts entries read.
+- **The route checks for itself, in this order,** before any Admin API call: started here, allowed, understood. A
+  route handler is not a screen: the section guard does nothing for a typed address (#896 review), so a handler that
+  serves a screen's data needs the screen's gate written out again.
+- **"Started here"** (`src/lib/security/same-origin.ts`): `Sec-Fetch-Site` must be `same-origin` or `none`.
+  `same-site` is refused, because a shop on the same domain is not the admin. When the header is absent, `Referer` must
+  name this app's own origin. The session cookie is `SameSite=Lax`, so without this any site could start the download.
+- **Nothing records the download yet** (#1003), and the control says so.
 
 **The order has two panels** (#921). #920 writes nine `order` actions, so the order page shows its
 own Activity next to Payment activity rather than one merged list: `listAuditLog` takes a single
@@ -1293,9 +1319,8 @@ entity types since #920 added `order`) and `packages/auth-sdk/src/audit/write.ts
 is where `role_assignment` and `staff_user` come from — the role grants and revokes. **26** entity
 types in total; the first version of this screen offered 22, having found only the first writer.
 
-The filter list is checked against the writers rather than remembered: grep
-`entityType: '…'` across `apps/core/src` and `packages/auth-sdk/src` (excluding tests) and the two
-sets are equal, 26 each way.
+`test/audit-drift.test.ts` reads both writers and fails when the entity types or the actions
+(`src/lib/audit/actions.ts`) the filters offer differ from what they record.
 
 ## Security headers (Phase 6 D4, #731)
 
@@ -1521,6 +1546,10 @@ It is **never written to the URL**, so it doesn't land in browser history or in 
 - **Everything else stays in the URL:** group, statuses, dates, page size and sort, as before. Changing one of
   them while a term is active re-runs the search from page 1.
 - **Within a search:** paging, page size and sorting re-run the action (`useTermSearch`), never `router.push`.
+- **A filter that changes while a search is in flight** is searched for, and only its rows stay. The search box is a
+  form action, so React commits the term together with the first answer: `useTermSearch` goes by the search last
+  **asked for** (a ref), not by `term`. While a search runs the rows are dimmed and can't be ticked.
+  `test/use-term-search.test.tsx` holds every answer and releases it by hand; don't test this with timing.
 - **Bulk Cancel and CSV export get the term** in their POST bodies, so "all matching" and the file mean the
   searched set, not the whole list.
 - **A reload drops the term.** The page says so: "Search terms aren't kept in the address, so they don't land

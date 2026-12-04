@@ -58,7 +58,11 @@ const entry = {
   created_at: '2026-11-13T12:00:00.000Z',
 };
 
-const get = (search = '') => GET(new Request(`http://admin.test/audit/export${search}`));
+const get = (search = '', headers: Record<string, string> = { 'sec-fetch-site': 'same-origin' }) =>
+  GET(new Request(`http://admin.test/audit/export${search}`, { headers }));
+const noApiCall = () => {
+  for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
+};
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -72,11 +76,31 @@ beforeEach(() => {
 });
 
 describe('the gate', () => {
+  // The rule itself is in test/same-origin.test.ts; `http://localhost:3000` is the app's default origin.
+  it.each([
+    [{ 'sec-fetch-site': 'cross-site' }, 403],
+    [{ 'sec-fetch-site': 'same-site' }, 403],
+    [{ 'sec-fetch-site': 'none' }, 200],
+    [{ 'sec-fetch-site': 'same-origin' }, 200],
+    [{}, 403],
+    [{ referer: 'http://evil.test/' }, 403],
+    [{ referer: 'http://localhost:3000/audit' }, 200],
+  ])('started with %j → %i, for the owner', async (headers, status) => {
+    const response = await get('', headers as Record<string, string>);
+    expect(response.status).toBe(status);
+    if (status === 403) noApiCall();
+  });
+
+  it('refuses another site before it asks who is there', async () => {
+    principalOf.failure = { status: 401 };
+    expect((await get('', { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+  });
+
   it('401 without a session, and the Admin API is never called', async () => {
     principalOf.failure = { status: 401 };
     const response = await get();
     expect(response.status).toBe(401);
-    expect(api.listAuditLog).not.toHaveBeenCalled();
+    noApiCall();
   });
 
   it('forwards a failed /admin/me rather than deciding for itself (503 stays 503)', async () => {
@@ -85,7 +109,7 @@ describe('the gate', () => {
     principalOf.failure = { status: 503 };
     const response = await get();
     expect(response.status).toBe(503);
-    expect(api.listAuditLog).not.toHaveBeenCalled();
+    noApiCall();
   });
 
   it('403 for a store-scoped user, who is exactly who the API alone would have served', async () => {
@@ -95,7 +119,7 @@ describe('the gate', () => {
     const body = (await response.json()) as { code: string; details?: { relation?: string } };
     expect(body.code).toBe('forbidden');
     expect(body.details?.relation).toBe('owner');
-    expect(api.listAuditLog).not.toHaveBeenCalled();
+    noApiCall();
   });
 
   it.each(['finance', 'operations', 'analyst', 'support', 'storeStaff', 'unassigned'] as const)(
@@ -103,7 +127,7 @@ describe('the gate', () => {
     async (key) => {
       principalOf.current = key;
       expect((await get()).status).toBe(403);
-      expect(api.listAuditLog).not.toHaveBeenCalled();
+      noApiCall();
     },
   );
 });
@@ -114,21 +138,24 @@ describe('past the gate', () => {
     expect(response.status).toBe(200);
     expect(response.headers.get('content-type')).toBe('text/csv; charset=utf-8');
     expect(response.headers.get('content-disposition')).toMatch(
-      /^attachment; filename="audit-all-page1-/,
+      /^attachment; filename="audit-all-\d{4}-\d\d-\d\dT\d\d-\d\d\.csv"$/,
     );
-    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(response.headers.get('cache-control')).toContain('no-store');
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff');
 
-    const csv = await response.text();
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const csv = new TextDecoder().decode(bytes);
     expect(csv.split('\r\n')[0]).toBe(
-      'time,store,actor,actor_type,action,entity_type,entity_id,summary,changed_fields,request_id',
+      'time_utc,time_local,time_zone,store,store_id,actor,actor_kind,actor_id,action,entity_type,entity_id,field,before,after,value_state,request_id,entry_id',
     );
-    expect(csv).toContain('updated · title');
+    expect(csv).toContain(',title,Classic T,Classic Tee,shown,req_abc,');
     expect(csv).toContain('Brand A (brand-a)');
   });
 
   it('names the file after the filters and sends the filters on', async () => {
     const response = await get('?entity_type=product&from=2026-11-01');
-    expect(response.headers.get('content-disposition')).toMatch(/audit-filtered-page1-/);
+    expect(response.headers.get('content-disposition')).toMatch(/audit-filtered-\d/);
     expect(api.listAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({
         entity_type: 'product',
@@ -136,6 +163,33 @@ describe('past the gate', () => {
       }),
     );
   });
+
+  it('applies the two filters the API does not have', async () => {
+    api.listAuditLog.mockResolvedValue(
+      page([entry, { ...entry, id: 'other', action: 'product.create', request_id: 'req_other' }]),
+    );
+    const csv = await (await get('?action=product.create')).text();
+    expect(csv).toContain('req_other');
+    expect(csv).not.toContain('req_abc');
+    expect(await (await get('?actor_kind=system')).text()).not.toContain('req_');
+  });
+
+  it('over the cap: 422 with a sentence, and no file', async () => {
+    api.listAuditLog.mockResolvedValue(ok({ page: 1, limit: 100, total: 14310, items: [entry] }));
+    const response = await get();
+    expect(response.status).toBe(422);
+    expect(response.headers.get('content-disposition')).toBeNull();
+    expect(((await response.json()) as { message: string }).message).toContain('14,310');
+  });
+
+  it.each(['?entity_id=x', '?tz=Mars/Base', '?action=x', '?action=order.ship&entity_type=product'])(
+    'exports nothing for %s: without the filter the file would hold more than was asked for',
+    async (search) => {
+      const response = await get(search);
+      expect(response.status).toBe(400);
+      noApiCall();
+    },
+  );
 
   it("forwards the API's refusal with its status, not an empty file", async () => {
     api.listAuditLog.mockResolvedValue({

@@ -2053,6 +2053,40 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   fails on any export that is not an async function or a type. Vitest, tsc and eslint do not enforce this rule.
 - `term-search`: the selection-reset assertion waits for the effect that does it (it failed about one run in four).
 
+### Added — #870 wave 1 item 3, follow-ups to #896: HQ › Audit as a working tool (part 1, the screen)
+
+- **Record column:** each entry's entity type and id, a link to the record where it has a page, and "All changes" to it.
+- **Filters:** entity id, action and actor kind, next to store, type, actor and dates. Action and actor kind search the
+  newest 1,000 matching entries and say how far they looked (#1001); "Continue from there" goes on from that instant.
+- **Rows per page** 20 / 50 / 100. **Time zone:** times and days in the reader's own zone or UTC, with the exact UTC
+  instant on every row.
+- **Fixed:** a refused person no longer causes an audit read (the page read before its guard decided). A filter that
+  can't be used is named and nothing is listed; it used to be dropped, which showed more. An entry written in the last
+  millisecond of a day is in that day.
+- The export of a page refuses the two new filters until part 2, so it never holds more than was asked for.
+- Tests: `audit-query` and `audit-drift` (new), `audit-screens`, `audit-export-route`; e2e `audit.spec.ts`.
+
+### Changed — #870 wave 1 item 3, follow-ups to #896: the audit export (part 2)
+
+- **The whole filtered range**, not one page: at most 5,000 entries, and nothing at all when there are more or when not
+  every entry could be read. It also filters by action and actor kind.
+- **New format:** one line per changed field with its values before and after, the time in UTC and in the chosen zone,
+  and the ids of the store, the actor and the entry. The old columns `time`, `actor_type`, `summary` and
+  `changed_fields` are gone.
+- **Fewer values than the screen,** from a list of its own: no promotion codes and no names staff typed for campaigns,
+  segments, price lists and feeds.
+- **Another site can't start it** (`Sec-Fetch-Site`; `Referer` in a browser without it).
+- The button says why an export was refused, and that the download is not itself recorded yet (#1003).
+- Tests: `audit-export` and `same-origin` (new), `audit-export-route`, `audit-screens`.
+
+### Fixed — #946 follow-up: a filter changed during the first search could be ignored
+
+- On Customers and Orders, a URL filter that changed before the first search had answered could be marked as seen and
+  never searched for: the old filter's rows stayed, with nothing pending. It is searched for now.
+- Rows are dimmed while a search runs.
+- Tests: `use-term-search` (new, 5) fixes the order of the answers by hand. This was the random failure of "a URL filter
+  that changes while searching" in `term-search`.
+
 ### Added — #870 wave 1 item 6 (D2): segments — create, edit, refresh, delete, bulk (window 3; Fable review)
 
 - **Only counts leave the server:** the rules, the live count and the stored count; never who the members are (no members operation). No action returns a customer (tested on the bulk report).
