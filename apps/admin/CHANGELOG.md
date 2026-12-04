@@ -2036,6 +2036,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - Rows are dimmed while a search runs.
 - Tests: `use-term-search` (new, 5) fixes the order of the answers by hand. This was the random failure of "a URL filter
   that changes while searching" in `term-search`.
+
 ### Added — #870 wave 1 item 6 (D2): segments — create, edit, refresh, delete, bulk (window 3; Fable review)
 
 - **Only counts leave the server:** the rules, the live count and the stored count; never who the members are (no members operation). No action returns a customer (tested on the bulk report).
