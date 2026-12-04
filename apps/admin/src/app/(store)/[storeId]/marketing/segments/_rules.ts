@@ -15,6 +15,7 @@
  */
 
 import type { AdminComponents } from '@/lib/api/admin-client';
+import { formatMoneyInput, moneyErrorMessage, parseMoney } from '@/lib/forms/money';
 
 export type SegmentRules = AdminComponents['SegmentRules'];
 export type SegmentPredicate = SegmentRules['all'][number]['any'][number];
@@ -55,7 +56,8 @@ export const SEGMENT_FIELDS: readonly FieldSpec[] = [
       { op: 'eq', label: 'exactly' },
     ],
     value: 'money',
-    hint: 'In the store currency. Cancelled orders are not counted.',
+    // The currency is named beside the field (`fieldHint`): an amount without one is a guess.
+    hint: 'Cancelled orders are not counted.',
   },
   {
     field: 'last_order_at',
@@ -65,7 +67,7 @@ export const SEGMENT_FIELDS: readonly FieldSpec[] = [
       { op: 'before', label: 'before' },
     ],
     value: 'timestamp',
-    hint: 'A customer who never ordered matches neither direction.',
+    hint: 'Days start at 00:00 UTC, so “after” a day includes that day. A customer who never ordered matches neither direction.',
   },
   {
     field: 'tags',
@@ -116,11 +118,29 @@ export function specFor(field: string): FieldSpec | undefined {
   return SEGMENT_FIELDS.find((f) => f.field === field);
 }
 
+/**
+ * The store's default currency, or null when the store could not be read. `total_spent_minor` is
+ * compared in MINOR units, and how many minor units a typed amount is depends on the currency
+ * (EUR 100 = 10000, JPY 100 = 100): without it an amount is neither shown nor sent (#976 review).
+ */
+export type StoreCurrency = string | null;
+
+/** The line beside a field; an amount names its currency and what the core adds up. */
+export function fieldHint(spec: FieldSpec, currency: StoreCurrency): string {
+  if (spec.value !== 'money' || currency === null) return spec.hint;
+  return `In ${currency}: type 100 for 100 ${currency}. Orders in other currencies are added by their number, not converted. ${spec.hint}`;
+}
+
 /** One editable row. `value` is always a string in the UI; `toRules` is what types it. */
 export interface DraftPredicate {
   field: string;
   op: string;
   value: string;
+  /**
+   * A saved date: the day the input shows and the instant it stands for. An untouched date goes back
+   * as that exact instant — the input holds a day only, so converting it back would move it.
+   */
+  original?: { shown: string; value: string };
 }
 
 /** A group of rows combined with OR. Groups are combined with AND. */
@@ -149,19 +169,25 @@ function parseList(value: string): string[] {
 }
 
 /** Why a row cannot be converted, for the inline message. `null` means it is fine. */
-export function predicateProblem(row: DraftPredicate): string | null {
+export function predicateProblem(row: DraftPredicate, currency: StoreCurrency): string | null {
   const spec = specFor(row.field);
   if (spec === undefined) return 'Unknown field.';
   if (!spec.ops.some((o) => o.op === row.op))
     return `${spec.label} does not support that comparison.`;
 
   switch (spec.value) {
-    case 'integer':
-    case 'money': {
+    case 'integer': {
       const n = Number(row.value);
       if (row.value.trim() === '' || !Number.isInteger(n)) return 'A whole number is needed.';
       if (n < 0) return 'Must not be negative.';
       return null;
+    }
+    case 'money': {
+      if (currency === null) {
+        return 'The store’s currency could not be read, so this amount can be neither shown nor saved. Reload to try again.';
+      }
+      const parsed = parseMoney(row.value, currency);
+      return parsed.ok ? null : moneyErrorMessage(parsed.reason, currency, row.value);
     }
     case 'timestamp':
       return row.value.trim() === '' || Number.isNaN(Date.parse(row.value))
@@ -192,13 +218,21 @@ export function predicateProblem(row: DraftPredicate): string | null {
   }
 }
 
-function toPredicate(row: DraftPredicate): SegmentPredicate {
+function toPredicate(row: DraftPredicate, currency: StoreCurrency): SegmentPredicate {
   const spec = specFor(row.field)!;
   switch (spec.value) {
     case 'integer':
-    case 'money':
       return { field: row.field, op: row.op, value: Number(row.value) } as SegmentPredicate;
+    case 'money': {
+      const parsed = currency === null ? null : parseMoney(row.value, currency);
+      // `toRules` converts only rows `predicateProblem` passed.
+      if (parsed === null || !parsed.ok) throw new Error('an amount was converted unchecked');
+      return { field: row.field, op: row.op, value: parsed.amountMinor } as SegmentPredicate;
+    }
     case 'timestamp':
+      if (row.original !== undefined && row.value === row.original.shown) {
+        return { field: row.field, op: row.op, value: row.original.value } as SegmentPredicate;
+      }
       return {
         field: row.field,
         op: row.op,
@@ -226,19 +260,48 @@ function toPredicate(row: DraftPredicate): SegmentPredicate {
  * an empty group would match nobody, which is never what someone meant to save. `all: []` (no groups at all)
  * is legal and means every customer of the store.
  */
-export function toRules(groups: readonly DraftGroup[]): SegmentRules | null {
+export function toRules(
+  groups: readonly DraftGroup[],
+  currency: StoreCurrency,
+): SegmentRules | null {
   const all: SegmentRules['all'] = [];
   for (const group of groups) {
     const rows = group.any.filter((row) => row.field !== '' || row.value !== '');
     if (rows.length === 0) continue;
-    if (rows.some((row) => predicateProblem(row) !== null)) return null;
-    all.push({ any: rows.map(toPredicate) });
+    if (rows.some((row) => predicateProblem(row, currency) !== null)) return null;
+    all.push({ any: rows.map((row) => toPredicate(row, currency)) });
   }
   return { v: 1, all };
 }
 
+/** A saved instant as the UTC day a date input can show (it shows nothing for a full ISO string). */
+function dayOf(value: string): string | null {
+  const t = Date.parse(value);
+  return Number.isNaN(t) ? null : new Date(t).toISOString().slice(0, 10);
+}
+
+function toDraftRow(
+  row: { field?: unknown; op?: unknown; value?: unknown },
+  currency: StoreCurrency,
+): DraftPredicate {
+  const field = String(row.field ?? '');
+  const op = String(row.op ?? '');
+  const value = Array.isArray(row.value) ? row.value.join(', ') : String(row.value ?? '');
+  const kind = specFor(field)?.value;
+  if (kind === 'money') {
+    // Minor units are never shown as if they were the amount: no currency, no figure.
+    const known = currency !== null && typeof row.value === 'number';
+    return { field, op, value: known ? formatMoneyInput(row.value as number, currency) : '' };
+  }
+  if (kind === 'timestamp') {
+    const shown = dayOf(value);
+    if (shown !== null) return { field, op, value: shown, original: { shown, value } };
+  }
+  return { field, op, value };
+}
+
 /** The saved rules as editable rows. Unknown shapes yield an empty draft rather than throwing. */
-export function toDraft(rules: unknown): DraftGroup[] {
+export function toDraft(rules: unknown, currency: StoreCurrency): DraftGroup[] {
   if (rules === null || typeof rules !== 'object') return [];
   const all = (rules as { all?: unknown }).all;
   if (!Array.isArray(all)) return [];
@@ -247,11 +310,9 @@ export function toDraft(rules: unknown): DraftGroup[] {
     if (!Array.isArray(any)) return [];
     return [
       {
-        any: any.map((p): DraftPredicate => {
-          const row = p as { field?: unknown; op?: unknown; value?: unknown };
-          const value = Array.isArray(row.value) ? row.value.join(', ') : String(row.value ?? '');
-          return { field: String(row.field ?? ''), op: String(row.op ?? ''), value };
-        }),
+        any: any.map((p) =>
+          toDraftRow(p as { field?: unknown; op?: unknown; value?: unknown }, currency),
+        ),
       },
     ];
   });
