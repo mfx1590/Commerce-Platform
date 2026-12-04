@@ -1487,6 +1487,32 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   of `Consent history`; no spec reads the group field by label, and none touches addresses or
   identity. Nothing to update.
 
+### Security — #946: customer and order search terms never enter the URL
+
+- **POST-backed search:** the customers ("Email or name") and orders ("Order number or email") search boxes
+  run a server action (`searchCustomersAction` / `searchOrdersAction`).
+  - The action refuses first (support / viewer, pinned to the yaml).
+  - It whitelists the filters, clamps page and limit, and returns row projections.
+  - The rows shown during a search are its answer.
+- **The term stays out of the address:**
+  - The term never reaches the URL, a router push or a rendered link.
+  - Paging, page size and sorting within a search re-run the action.
+  - Other filters stay in the URL and re-run the search when they change.
+  - A reload drops the term, and the page says so.
+- **Bulk and export:** bulk Cancel ("all matching") and the CSV export get the term in their POST bodies, so
+  they act on the searched set.
+- **`PermissionRule.relation`:** it accepts `viewer` (any relation on the store), as `x-permission` writes it.
+- **Tests:** `term-search` (16): the actions, the tables, bulk and export, and the address check.
+- **Mutation-checked:** six ways to put the term back in the URL, or to drop it from bulk or export, each fail.
+- **Logging:** nothing in the admin or in `infra/` logs request paths with query strings today. The README has
+  the evidence.
+
+- **#970 review:**
+  - The search box has `autoComplete="off"`, so the browser keeps no form history of typed emails.
+  - Rows can't be ticked while a search is pending; the answer drops a selection made on the listed rows.
+  - Closing a bulk action's results inside a search runs the search again.
+  - The test comment is corrected.
+
 ### Added — #870 wave 1 item 7 (PR A): the store settings `updateStore` always accepted
 
 - **Four new cards on Settings** — Tax, Fraud, Refunds and Brand voice — each showing every field
@@ -1681,6 +1707,89 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - **Test fix (#948 follow-up):** the variant editor's "sends every attribute" test and the two product-form tests ("saves them merged…", "a long SEO title…") paste each value instead of typing it key by key; they ran past 5 s under loaded full runs. Their imports were already at module top.
 - **Schedule times (#963 review):** the browser turns the typed local time into a UTC instant before the action is called; an untouched start or end is sent back byte for byte (the input has minutes only); the server checks instants and refuses a time without its zone (it would be read in the server's zone); end-after-start compares instants. Times are said in UTC (table, skip reasons) and the CSV has ISO UTC. Tested with the zone pinned to New York; mutation-checked.
 
+### Added — #870 wave 1 item 7 (B2): the shipping-option fields, and the rules behind them
+
+- **Carrier, carrier service and sales channel** are editable per option on Store › Settings, next
+  to the name, price and countries they already had. The channel is a **picker** over the store's
+  own channels, not a uuid box — the page already loads them.
+- **The four `rules` keys the core actually reads**, each as its own input: offered from a subtotal
+  (`min_subtotal_minor`), up to a parcel weight (`max_weight_g`), free over a subtotal
+  (`free_over_subtotal_minor`), and price from the carrier (`live`).
+- **`live` without a carrier service is refused by the ACTION**, not only greyed out in the form.
+  The core requires both — `wantsLive` is `live && row.service`, and `priceOf` the same — so live
+  pricing with no service calls no carrier at all and the option quietly charges its flat price.
+  That is never what anyone meant, and the message says so.
+- **The thresholds are money in the option's OWN currency**, parsed with that currency's digits
+  (¥1,980 is `1980`, €19.90 is `1990`) and re-parsed server-side from the **stored** currency, so a
+  page held open while the option changed cannot send yen as euro-cents. This is unambiguous here,
+  unlike the refund limit in #969: `loadOptions` filters `AND currency = $2`, so a cart only ever
+  sees options in its own currency.
+- **Empty means "no rule", and `0` does not.** A `min_subtotal_minor` of 0 is a threshold every
+  cart meets, and a `free_over_subtotal_minor` of 0 makes **every** cart ship free; each hint says
+  so. A key with no rule is **absent**, never `0` or `false`.
+- **A value the core would silently ignore is refused here instead.** `parseRules` reads each
+  number through `nonNegativeInt`, which drops a negative or fractional value and keeps no rule at
+  all — so a merchant could set "up to 1.5 g" and see it accepted while it did nothing.
+- **`rules` is read-modify-write, because the column is replaced wholesale.** The core's
+  `updateShippingOption` does `rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END`, and
+  the column is `additionalProperties: true` — so a patch sets these four keys over whatever the
+  option already has and keeps every other key. The comparison is on the **merged** object with a
+  stable key order, so re-submitting the same rules is not a write, and a caller that does not edit
+  rules (the readiness quick create) passes none at all and leaves the jsonb untouched. Second
+  surface of PR A's wholesale-replace problem in this one item.
+- **Nothing is written that the reader did not type — and (de)activating writes nothing else at
+  all** (review of #977). This went wrong twice before it was right, and both are worth naming:
+  the first deactivate payload left the rules out, so switching an option off **wiped** its
+  free-shipping threshold; the fix then carried the rules, read when the page was rendered, so
+  switching an option off wrote a **stale snapshot** back over whatever another admin had changed
+  since — a lost update instead of a wipe. Now:
+  - `is_active` has its own action, which sends `is_active` and nothing else. It cannot overwrite a
+    field it never read, and it works on a legacy row whose stored values would not pass the form's
+    schema today — such a row could otherwise never be switched off, which is the one thing you
+    always want to be able to do.
+  - the edit form submits **the baseline it was rendered with** next to what was typed; the action
+    re-reads the option, refuses with "this option changed since you opened it" when its copy no
+    longer matches, and patches only the fields where typed ≠ baseline. #968's `updated_at` check,
+    done field-wise because `ShippingOption` carries **no version token in the contract at all**
+    (raised on #870 as a CONTRACT CHANGE worth making).
+- **Two changes are confirmed against a diff**: a free-shipping threshold **set** or **lowered**
+  (always when it is 0 — every cart in the store ships free), and `live` toggled either way. The
+  confirmation is the `{ path, to }` list the dialog showed and the action recomputes it from the
+  baseline it just validated, so a dialog that said "free over ¥0" cannot authorise anything else.
+  A raised or cleared threshold, a minimum subtotal and a weight limit need none: each can only make
+  the option apply less often or cost more.
+- **Live pricing names the integration it will actually ask.** Rates are shopped from the **store's**
+  `settings.shipping.provider`, not from the option's `carrier`, and each rate is matched to an
+  option on service **and** carrier — so an option whose carrier cannot match silently keeps its
+  flat price. The hint says which provider will be asked and warns when the two cannot match. It is
+  deliberately a warning and not a refusal: the built-in `manual` provider really does quote (its
+  own table, a base plus a charge per started kilogram) and its rates carry `carrier: 'manual'`, so
+  `live` with carrier `manual` is weight-based pricing rather than a mistake. The drift guard pins
+  all three of those facts.
+- The weight limit is parsed **strictly** (digits only): `Number()` would have taken `1e3`, `0x10`
+  and `Infinity`, and the core's `nonNegativeInt` would then have dropped the rule entirely.
+- The create forms stay narrow on purpose — a flat price on the contract's default carrier, no
+  service, every channel, no rules — and a create payload now omits what would only repeat a
+  default (`service: null`, `sales_channel_id: null`, `rules: {}`), because every property sent is
+  one the audit trail records as set. On an **update** an explicit `null` is kept: that is how a
+  service or a channel is cleared.
+- Tests: `test/shipping-option-rules-drift.test.ts` (7, new) pins the reader of every claim — the
+  four keys and that **no fifth** exists, `live: r.live === true`, `nonNegativeInt`, that
+  `wantsLive` needs the service, that a free-over threshold is applied **after** a live rate, that a
+  cart only sees its own currency, and the `rules = CASE WHEN …` replace.
+  `test/shipping-options-actions.test.ts` 35 → **46**: an unowned rules key surviving a patch, no
+  `rules` at all when the caller does not edit them, the same rules in another key order not being a
+  write, a cleared key deleted rather than zeroed, the thresholds in JPY and EUR, the refusals, and
+  the live-without-service refusal with `updateShippingOption` never called.
+  Grepped `apps/*/e2e`: the shipping assertions are the options table's code/name/price columns and
+  the readiness panel, neither of which these fields touch.
+
+  **Why a drift guard and not a comment:** the #971 review caught a card claiming that
+  `store.settings.shipping.services` narrowed live shopping when the narrowing really came from the
+  option rows — and the guard that should have caught it pinned the consumer rather than the path
+  from the setting to it. Every assertion in the new file pins the reader of a value **this app
+  writes**.
+
 ### Added — #870 wave 1 item 4 (PR C): the GDPR export trail, beside erase
 
 - **Request an export** (`exportCustomer`, 202) and **the trail of every request**
@@ -1808,3 +1917,55 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - `publishRulesAction` takes that list, reads the rules again and publishes nothing when a rule was added, deleted or
   changed, or started or ended, since. It compares fields and states, never `updated_at` (#986).
 - After a refusal the list is read again, so the next confirmation is about what is there.
+### Added — #870 wave 1 item 6 (D1): campaigns and feeds — edit, delete, bulk; attribution any range (window 3; Opus review)
+
+- **Campaign edit** on the campaign page (store_admin): every field at its current value — name, type, start / end (typed in local time, sent as instants made in the browser; untouched ones byte for byte, #963), budget (major units typed, minor units sent, in one of the store's currencies), utm fields, landing path, external ref, promotion and segment chosen by name. The whole campaign is sent (`updateCampaign` replaces every column; metadata kept). An ended campaign is not edited.
+- **Lost-update guard:** `updateCampaignAction` / `updateFeedAction` read the record again and refuse — "changed since you opened it, so nothing was saved; reload" — when its `updated_at` differs from the one the form was rendered with (compared as instants). The API has no conditional write; a change between that read and the PATCH is not caught (said in the README).
+- **Delete with the name typed:** a draft campaign (a launched one is refused with "end it instead"), a feed (its file stops being served). The server checks the typed name too.
+- **Campaign list:** status and type filters in the URL; bulk **Launch**, **End**, **Delete drafts…** through `runStoreBulkAction` — per row the permission, the current status, one call; a campaign whose status does not allow it is **skipped with the reason** (a launched one on delete), never a failure.
+- **Feed edit** on the feed page (store_admin): name, channel, status, locale and currency (the store's), categories by name, tags, in stock only; the mapping overrides and unknown filter keys are kept exactly. **Feed list:** channel and status filters in the URL.
+- **Attribution** on the Overview: first or last touch and any range (`from` / `to` as whole UTC days, inclusive) in the URL; a bad or inverted range is said and the last 30 days shown. **Export CSV**: aggregates only (source, medium, campaign, campaign name, orders, `revenue_minor_<CUR>`, the total) — no customer or order ids, even if the API sent some (tested).
+- **Said on screen:** spend actuals are not reported (the budget is the planned one); attribution revenue is in the store's default currency only.
+- Permissions: `updateCampaign`, `deleteCampaign`, `updateFeed`, `deleteFeed` added to `MARKETING_PERMISSIONS`, pinned to the yaml by `test/marketing/action-permissions.test.ts` (refused before any call, the read-back included).
+- Tests: `test/marketing/campaigns-feeds-edit.test.ts`, `test/marketing/campaign-feed-editors.test.tsx`. Mutation-checked: removing either stale check, deleting launched campaigns in bulk, ignoring the typed name on the server, copying every report field into the CSV, dropping metadata or mapping on edit — each fails a test.
+- **#974 review:** a NEWLY chosen budget currency must be one of the store's — `updateCampaignAction` reads the store (only when the currency changed) and refuses on the budget field otherwise, or when the store cannot be read; an UNCHANGED legacy currency is kept (the manager's decision) and labelled "kept as it is: no longer a store currency". The editor invents no default (the EUR fallback is gone) and offers no budget input when the store's currencies could not be read — saving sends the budget back exactly. A feed in `error` shows that status (not "draft"). Bulk refuses an unknown kind with `Object.hasOwn` (not `in`). Tests both ways; mutation-checked.
+- **#974 re-review:** an errored feed cannot be saved until a status is chosen. The core refuses `error` in a save and writes `draft` when the status is left out, so no save keeps it; the status field says so, and the option reads "error — the last publish failed; choose a status to save" (the core side is on #870).
+- **The stale check now covers a page refresh:** the campaign and feed forms remount on a new `updated_at` (as the product form does, #675). Before, a launch, publish or save refreshed the page under an open form, and its old values were sent with the new `updated_at`, past the check. Tests for both; mutation-checked.
+
+### Fixed — #870 wave 1 item 7 (B2), the re-review of #977: Save wrote nothing
+
+- **Every Save silently did nothing, and the suite stayed green.** When the (de)activate button got
+  its own action, the edit form stopped carrying `is_active` — but `shippingOptionUpdateSchema`
+  still **required** it, so each Save failed validation on a field no input renders: nothing was
+  written and nothing was said. `is_active` is now out of that schema, where it never belonged
+  (`setShippingOptionActiveAction` sends it alone).
+- **Why the tests missed it, which is the part worth keeping.** The action fixture carried
+  `is_active: true` — a field the real form does not send — and the screen tests mock the action, so
+  neither side ever exercised the actual payload. The fixture is now
+  `satisfies OptionFormValues`, so it cannot carry a field the form does not have, and a new test
+  builds the baseline with **`optionFormValues(row)`**, changes one box, and asserts the call that
+  reaches the core. Mutation-checked: putting `is_active` back into the schema reddens 23 tests,
+  including that one. **A fixture that is merely compatible with the real payload hides exactly this
+  class of bug; one that must match it cannot.**
+- `baseline`, `typed` and `confirmed` are **zod-validated at the action boundary** — a server action
+  is a public endpoint, and a crafted payload previously reached the money parser as `undefined` and
+  answered 500 instead of refusing.
+- **The live-pricing hints now say three separate things, each only when true**: which integration
+  is actually asked (and, for `manual`, its real service codes `manual_standard` /
+  `manual_express` / `manual_international` plus the EUR/GBP/USD-only limit); that the provider is
+  **unknown** when the store could not be read, rather than asserting the core's `manual` default;
+  and what happens when no usable rate comes back — no matching service, a carrier outage, an
+  unregistered provider name, no warehouse with an address or no destination yet all charge the flat
+  price, with a free-over threshold still applied on top.
+- The carrier hint no longer contradicts the live hint (it said "manual = this flat price" while the
+  live hint explained that `manual` can quote), and the "lowered threshold" confirmation test now
+  asserts that nothing was written.
+
+### Fixed — #946 / #970: the production build, and a check that would have caught it
+
+- `search-lists.ts` is a `'use server'` file and exported a constant (`MAX_SEARCH_TERM`). Next refuses any
+  non-async export there, so `next build` failed and the e2e web server never started. The constant now lives in
+  `src/lib/table/search-term.ts`.
+- `test/use-server-exports.test.ts` reads every `'use server'` file in the admin with the TypeScript parser and
+  fails on any export that is not an async function or a type. Vitest, tsc and eslint do not enforce this rule.
+- `term-search`: the selection-reset assertion waits for the effect that does it (it failed about one run in four).
