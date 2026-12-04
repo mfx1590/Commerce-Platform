@@ -1922,6 +1922,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - The carrier hint no longer contradicts the live hint (it said "manual = this flat price" while the
   live hint explained that `manual` can quote), and the "lowered threshold" confirmation test now
   asserts that nothing was written.
+
 ### Fixed — #946 / #970: the production build, and a check that would have caught it
 
 - `search-lists.ts` is a `'use server'` file and exported a constant (`MAX_SEARCH_TERM`). Next refuses any
