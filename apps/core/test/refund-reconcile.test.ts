@@ -13,10 +13,11 @@ import { DevTokenVerifier, moduleAdminRouters } from '../src/http';
 import { closePool, initDb } from '../src/lib/db';
 import { addLineItem, createCart, updateCart } from '../src/modules/cart';
 import { completeCart, createPaymentSession, setPaymentProvider } from '../src/modules/checkout';
-import { setCancelRefunder } from '../src/modules/orders';
+import { getStoreOrder, setCancelRefunder } from '../src/modules/orders';
 import {
   capturePayment,
   createRefund,
+  createRefundIn,
   createStripePaymentProvider,
   FakeStripe,
   handleStripeWebhook,
@@ -311,6 +312,14 @@ describe('a refund that fails at the PSP on a cancelled order (#918)', () => {
       ).rows.map((r) => r.action);
     expect(await audit()).toEqual(['order.refund_attention']);
 
+    // the flag is ours: the customer's own order read never carries it (#932 review)
+    const placed = await owner.query<{ email: string }>(`SELECT email FROM "order" WHERE id = $1`, [
+      o.orderId,
+    ]);
+    const storeRead = await getStoreOrder(a, o.orderId, { email: placed.rows[0]!.email });
+    expect(storeRead.id).toBe(o.orderId);
+    expect(storeRead.metadata).not.toHaveProperty('refund_attention');
+
     // a human re-issues the refund (Admin createRefund, a fresh key): it succeeds → the flag goes
     await createRefund(a, {
       orderId: o.orderId,
@@ -324,6 +333,202 @@ describe('a refund that fails at the PSP on a cancelled order (#918)', () => {
     expect(cleared.metadata.refund_attention).toBeUndefined();
     expect(cleared.payment_status).toBe('refunded');
     expect(await audit()).toEqual(['order.refund_attention', 'order.refund_attention_cleared']);
+  });
+});
+
+describe('a reconciled orphan and the retry of its key are ONE refund (#932 review)', () => {
+  type RefundInput = Parameters<typeof createRefundIn>[1];
+
+  /** The request reaches Stripe and is refunded there; our transaction never commits. */
+  async function lostAnswer(input: RefundInput) {
+    await expect(
+      a.transaction(async (tx) => {
+        await createRefundIn(tx, input);
+        throw new Error('the commit never happened');
+      }),
+    ).rejects.toThrow('the commit never happened');
+  }
+
+  async function rowsOf(orderId: string) {
+    const r = await owner.query<{
+      id: string;
+      amount_minor: string;
+      status: string;
+      return_id: string | null;
+      provider_refund_id: string | null;
+      idempotency_key: string;
+    }>(
+      `SELECT id, amount_minor::text, status, return_id, provider_refund_id, idempotency_key FROM refund
+       WHERE order_id = $1 ORDER BY created_at`,
+      [orderId],
+    );
+    return r.rows.map((x) => ({ ...x, amount_minor: Number(x.amount_minor) }));
+  }
+
+  async function issuedPayloads(orderId: string) {
+    const r = await owner.query<{ payload: { refund_id: string; return_id: string | null } }>(
+      `SELECT payload FROM outbox WHERE topic = 'refund.issued' AND payload->>'order_id' = $1`,
+      [orderId],
+    );
+    return r.rows.map((x) => x.payload);
+  }
+
+  const askedStripe = () => fake.calls.filter((c) => c.method === 'createRefund').length;
+
+  it('PARTIAL refund: lost answer → reconciled under its own key → the same-key retry replays it: one row, one refund.issued, Stripe asked once', async () => {
+    const o = await capturedOrder();
+    const input: RefundInput = {
+      orderId: o.orderId,
+      amountMinor: 150,
+      reason: 'goodwill',
+      idempotencyKey: `partial-${randomUUID()}`,
+      actor: staff,
+      requestedBy: SEED_IDS.users.storeAdmin,
+    };
+    await lostAnswer(input);
+    expect(await rowsOf(o.orderId)).toEqual([]); // nothing of ours…
+    expect(fake.refunds.size).toBe(1); // …and the money has moved at Stripe
+
+    const created = await reconcilePaymentRefunds(a, {
+      paymentId: o.paymentId,
+      api: fake,
+      actor: system,
+    });
+    expect(created).toHaveLength(1);
+
+    const retried = await createRefund(a, input);
+    expect(retried.replayed).toBe(true);
+    expect(retried.refund.id).toBe(created[0]);
+    expect(await rowsOf(o.orderId)).toEqual([
+      expect.objectContaining({
+        id: created[0],
+        amount_minor: 150,
+        status: 'succeeded',
+        idempotency_key: `${A}:${input.idempotencyKey}`,
+      }),
+    ]);
+    expect(await issuedCount(o.orderId)).toBe(1);
+    expect(askedStripe()).toBe(1); // the retry never reached the PSP
+    expect((await orderOf(o.orderId)).payment_status).toBe('partially_refunded');
+  });
+
+  it('FULL refund of a return: the orphan keeps its return link, the retry is a replay (no 409), the order is refunded once', async () => {
+    const o = await capturedOrder();
+    const ret = await owner.query<{ id: string }>(
+      `INSERT INTO "return" (organization_id, store_id, order_id, status, reason)
+       VALUES ($1, $2, $3, 'received', 'does not fit') RETURNING id`,
+      [ORG, A, o.orderId],
+    );
+    const returnId = ret.rows[0]!.id;
+    const input: RefundInput = {
+      orderId: o.orderId,
+      amountMinor: o.captured,
+      reason: 'return',
+      returnId,
+      idempotencyKey: `return:${returnId}`,
+      actor: system,
+    };
+    await lostAnswer(input);
+    const created = await reconcilePaymentRefunds(a, {
+      paymentId: o.paymentId,
+      api: fake,
+      actor: system,
+    });
+    expect(created).toHaveLength(1);
+    expect(await issuedPayloads(o.orderId)).toEqual([
+      expect.objectContaining({ refund_id: created[0], return_id: returnId }),
+    ]);
+
+    const retried = await createRefund(a, input);
+    expect(retried).toMatchObject({
+      replayed: true,
+      refund: { id: created[0], return_id: returnId },
+    });
+    expect(await rowsOf(o.orderId)).toEqual([
+      expect.objectContaining({
+        amount_minor: o.captured,
+        status: 'succeeded',
+        return_id: returnId,
+      }),
+    ]);
+    expect(await issuedCount(o.orderId)).toBe(1);
+    expect(askedStripe()).toBe(1);
+    expect((await orderOf(o.orderId)).payment_status).toBe('refunded');
+  });
+
+  it('an orphan recorded WITHOUT its key (made before the key rode in the metadata): the retry adopts that row — still one row, one refund.issued', async () => {
+    const o = await capturedOrder();
+    const input: RefundInput = {
+      orderId: o.orderId,
+      amountMinor: 200,
+      reason: 'goodwill',
+      idempotencyKey: `legacy-${randomUUID()}`,
+      actor: staff,
+      requestedBy: SEED_IDS.users.storeAdmin,
+    };
+    await lostAnswer(input);
+    const atStripe = [...fake.refunds.values()][0]!;
+    delete atStripe.metadata!.idempotency_key;
+    const created = await reconcilePaymentRefunds(a, {
+      paymentId: o.paymentId,
+      api: fake,
+      actor: system,
+    });
+    expect(await rowsOf(o.orderId)).toEqual([
+      expect.objectContaining({ idempotency_key: `${A}:reconciled_${atStripe.id}` }),
+    ]);
+
+    // the retry finds no row under its key, asks Stripe, and Stripe replays the refund we already recorded
+    const retried = await createRefund(a, input);
+    expect(retried).toMatchObject({ replayed: true, refund: { id: created[0] } });
+    expect(askedStripe()).toBe(2);
+    expect(await rowsOf(o.orderId)).toEqual([
+      expect.objectContaining({
+        id: created[0],
+        amount_minor: 200,
+        status: 'succeeded',
+        provider_refund_id: atStripe.id,
+        idempotency_key: `${A}:${input.idempotencyKey}`, // adopted: the next retry is a plain replay
+      }),
+    ]);
+    expect(await issuedCount(o.orderId)).toBe(1);
+    const again = await createRefund(a, input);
+    expect(again).toMatchObject({ replayed: true, refund: { id: created[0] } });
+    expect(askedStripe()).toBe(2);
+  });
+
+  it('metadata is the PSP’s, not ours: a key of another store or a return of another order is never adopted', async () => {
+    const o = await capturedOrder();
+    const outside = fake.refundOutsideUs(o.intentId, 50, {
+      idempotency_key: `${SEED_IDS.stores.brandB}:someone-elses-key`,
+      return_id: randomUUID(),
+    });
+    await reconcilePaymentRefunds(a, { paymentId: o.paymentId, api: fake, actor: system });
+    expect(await rowsOf(o.orderId)).toEqual([
+      expect.objectContaining({
+        idempotency_key: `${A}:reconciled_${outside.id}`,
+        return_id: null,
+      }),
+    ]);
+  });
+
+  it('the database refuses a second row for one provider refund (0209)', async () => {
+    const o = await capturedOrder();
+    fake.refundOutsideUs(o.intentId, 60);
+    const [id] = await reconcilePaymentRefunds(a, {
+      paymentId: o.paymentId,
+      api: fake,
+      actor: system,
+    });
+    await expect(
+      owner.query(
+        `INSERT INTO refund (organization_id, store_id, order_id, payment_id, amount_minor, currency, reason,
+           status, provider_refund_id, idempotency_key)
+         SELECT organization_id, store_id, order_id, payment_id, amount_minor, currency, reason, status,
+           provider_refund_id, idempotency_key || ':twin' FROM refund WHERE id = $1`,
+        [id],
+      ),
+    ).rejects.toMatchObject({ code: '23505' });
   });
 });
 

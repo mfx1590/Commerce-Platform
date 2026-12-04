@@ -361,6 +361,23 @@ canonical extract)`, so "payload no longer matches payload_hash" is checkable wi
   `provider_refund_id` whatever its status: a `pending` row is never duplicated. Idempotent. Missed webhooks:
   `pnpm --filter @platform/core refunds:reconcile -- --store <code> [--since <ISO>]` (a WRITE: on a shared database the
   owner runs it).
+- **One provider refund, one row (#918 review).** The dangerous sequence is: a refund under key K reaches Stripe, our
+  transaction does not commit, `charge.refunded` reconciles the orphan, and the caller retries K. Three things keep
+  that at ONE row and ONE `refund.issued`:
+  - Our Stripe refunds also carry `metadata.idempotency_key` (the stored key, `<store_id>:<key>`; left out above
+    Stripe's 500-character value limit) and `metadata.return_id`. The reconcile records an orphan under its ORIGINAL
+    key and return link, so the retry of K is the ordinary replay: no PSP call, nothing written, and a full-amount
+    retry no longer stops at the ceiling. Metadata is PSP-side data (editable in the Dashboard): the key is used only
+    when it belongs to this payment's store and no other row holds it, the return only when it is a return of this
+    order; otherwise the row keeps the `reconciled_<provider refund id>` key and no return.
+  - `createRefundIn` puts its row behind a savepoint. When the PSP answers with a `provider_refund_id` that already
+    has a row (an orphan reconciled without a usable key — a refund made before the key rode along), the insert is
+    undone and that row is ADOPTED: it takes the caller's key and return, the outcome is `replayed: true`, and no
+    second `refund.issued` is written. A recorded refund on another payment or of another amount is a 409.
+    Not covered: a FULL-amount retry of such a key-less orphan still stops at the ceiling (409) before the PSP is
+    asked, because nothing ties it to the recorded refund.
+  - `refund.provider_refund_id` is UNIQUE where present (migration 0209), the backstop under both writers. The
+    built-in `manual` provider therefore returns one refund id per idempotency key (it returned one per payment).
 - **A refund that fails at the PSP on a cancelled order (#918).** The `refund.updated` / `refund.failed` webhook sets
   `order.metadata.refund_attention { refund_id, reason, at }` (orders `setRefundAttentionInTx`: one `order.updated`,
   one audit row `order.refund_attention`); `payment_status` stays `captured`. A later refund of that order that

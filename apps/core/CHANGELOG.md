@@ -571,6 +571,27 @@
   recorded and attempt 2 a new key; two concurrent cancels → one refund), `webhooks.test.ts` (charge.refunded no
   longer informational). Mutation-checked: dedupe, clearing, attempt numbering.
 
+### 2026-12-04 · one provider refund, one row; `refund_attention` is internal (#918, review of PR #932)
+
+- **A reconciled orphan and the retry of its key are one refund.** Before: a refund under key K reached Stripe, our
+  transaction did not commit, `charge.refunded` reconciled it under `reconciled_<id>`, and the retry of K inserted a
+  second row with the same `provider_refund_id` and a second `refund.issued` (a full-amount retry answered 409 and
+  the return was never linked). Now the Stripe refund carries `metadata.idempotency_key` and `metadata.return_id`
+  (`RefundInput.returnId` in `src/lib/payment-seam.ts`), the reconcile records the orphan under its ORIGINAL key and
+  return link (only a key of the payment's own store that no other row holds, only a return of the same order), and
+  the retry is a replay. For an orphan recorded without its key, `createRefundIn` adopts the recorded row when the
+  PSP answers with its `provider_refund_id` (no second event). Details: payments README.
+- **Migration `0209_refund_provider_refund_unique.sql` (packages/db, on this integration branch):** a partial UNIQUE
+  index on `refund (provider_refund_id)` where it is present. It fails, changing nothing, on a database that already
+  holds two rows for one provider refund.
+- **The `manual` provider returns one refund id per idempotency key** (`manref_<hash>`). It returned one per PAYMENT,
+  so two partial refunds of one manual payment shared an id — which the new index refuses.
+- **`refund_attention` joins `INTERNAL_ORDER_METADATA_KEYS`:** the staff flag is stripped from the Store API order
+  read and list, like `fraud`.
+- Tests: `test/refund-reconcile.test.ts` +5 (partial and full sequences with the PSP call count, the key-less orphan
+  adopted, untrusted metadata, the index) and the Store read assertion in the attention test;
+  `test/payment-seam.test.ts` (new, no database: manual refund ids, the internal metadata keys).
+
 ## Phase 2 (window 1, contracts-v0.3)
 
 ### 2026-10-03 · the customer on carts and orders — review fixes (#325)

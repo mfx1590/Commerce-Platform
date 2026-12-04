@@ -9,13 +9,16 @@
 //    `refund.issued` + the order's `payment_status`. Amount and currency from STRIPE, never from the order; the reason
 //    from the refund's metadata (ours carry it), else `goodwill`. A row of ours is found by `provider_refund_id`
 //    whatever its status — a `pending` row is never duplicated. Idempotent: a second run finds the row it made.
+//    An orphan of OURS is recorded under its original idempotency key and return link (both ride in the refund's
+//    metadata): the caller's retry of that key then replays this row — one row, one `refund.issued`.
 //    Called by the `charge.refunded` webhook (after its commit) and by `pnpm --filter @platform/core refunds:reconcile`.
-import type { ScopedClient } from '@platform/db';
+import type { Queryable, ScopedClient } from '@platform/db';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
 import type { Actor } from '../../lib/audit';
 import { clearRefundAttentionInTx } from './orders-seam';
+import { REFUND_METADATA_KEY, REFUND_METADATA_RETURN } from './provider';
 import { refundIdempotencyKey, syncOrderPaymentStatus, type RefundReason } from './refunds';
-import type { StripeApi } from './stripe-client';
+import type { StripeApi, StripeRefund } from './stripe-client';
 
 const REASONS: readonly RefundReason[] = ['return', 'cancellation', 'goodwill', 'chargeback'];
 
@@ -98,6 +101,35 @@ interface PaymentForReconcile {
   status: string;
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The key an orphan is recorded under. Our own refunds carry their idempotency key in the PSP metadata (stored
+ * form, `<store_id>:<key>`): the orphan takes that ORIGINAL key, so the caller's retry of it replays this row instead
+ * of recording the same money a second time. Metadata is PSP-side data (anyone with Dashboard access can edit it),
+ * so it is used only when it is a key of this payment's store and no other row of ours holds it; anything else — a
+ * Dashboard refund, a refund made before the key was stored, a key a recorded failed attempt already owns — keeps
+ * the `reconciled_<provider refund id>` key.
+ */
+async function originalKeyOf(tx: Queryable, storeId: string, r: StripeRefund): Promise<string> {
+  const fallback = refundIdempotencyKey(storeId, `reconciled_${r.id}`);
+  const fromMetadata = r.metadata?.[REFUND_METADATA_KEY];
+  if (!fromMetadata || !fromMetadata.startsWith(`${storeId}:`)) return fallback;
+  const taken = await tx.query(`SELECT 1 FROM refund WHERE idempotency_key = $1`, [fromMetadata]);
+  return taken.rows.length > 0 ? fallback : fromMetadata;
+}
+
+/** The return an orphan settles, from the PSP metadata — only when it is a return of this very order. */
+async function returnOf(tx: Queryable, orderId: string, r: StripeRefund): Promise<string | null> {
+  const fromMetadata = r.metadata?.[REFUND_METADATA_RETURN];
+  if (!fromMetadata || !UUID.test(fromMetadata)) return null;
+  const found = await tx.query<{ id: string }>(
+    `SELECT id FROM "return" WHERE id = $1 AND order_id = $2`,
+    [fromMetadata, orderId],
+  );
+  return found.rows[0]?.id ?? null;
+}
+
 /** Records the PSP's succeeded refunds of one payment that have no row of ours (see above). Returns the new row ids. */
 export async function reconcilePaymentRefunds(
   client: ScopedClient,
@@ -127,20 +159,23 @@ export async function reconcilePaymentRefunds(
       if (known.rows.length > 0) continue; // ours, whatever its status (a pending row is never duplicated)
       const reason = REASONS.find((x) => x === r.metadata?.reason) ?? 'goodwill';
       const currency = r.currency.toUpperCase();
+      const key = await originalKeyOf(tx, payment.store_id, r);
+      const returnId = await returnOf(tx, payment.order_id, r);
       const row = await tx.query<{ id: string }>(
-        `INSERT INTO refund (organization_id, store_id, order_id, payment_id, amount_minor, currency, reason, status,
-           provider_refund_id, idempotency_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 'succeeded', $8, $9) RETURNING id`,
+        `INSERT INTO refund (organization_id, store_id, order_id, payment_id, return_id, amount_minor, currency,
+           reason, status, provider_refund_id, idempotency_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'succeeded', $9, $10) RETURNING id`,
         [
           payment.organization_id,
           payment.store_id,
           payment.order_id,
           payment.id,
+          returnId,
           r.amount,
           currency,
           reason,
           r.id,
-          refundIdempotencyKey(payment.store_id, `reconciled_${r.id}`),
+          key,
         ],
       );
       const refundId = row.rows[0]!.id;
@@ -158,7 +193,7 @@ export async function reconcilePaymentRefunds(
             refund_id: refundId,
             payment_id: payment.id,
             order_id: payment.order_id,
-            return_id: null,
+            return_id: returnId,
             legal_entity_id: store.rows[0]!.legal_entity_id,
             amount_minor: r.amount,
             currency,

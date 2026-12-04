@@ -43,7 +43,7 @@ export function assertNotHeldByFraud(metadata: Record<string, unknown>, to: stri
 }
 
 /** Keys of `order.metadata` that are ours, not the storefront's: never rendered on the Store API (#100 exposes the rest). */
-export const INTERNAL_ORDER_METADATA_KEYS = ['fraud'] as const;
+export const INTERNAL_ORDER_METADATA_KEYS = ['fraud', 'refund_attention'] as const;
 
 export function stripInternalMetadata(metadata: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = { ...metadata };

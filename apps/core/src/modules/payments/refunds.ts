@@ -6,7 +6,8 @@
 // `pending` row with no event: `refund.issued` is emitted when the webhook settles it, never before. A provider
 // failure keeps its row (`failed`) so the same key
 // replays the failure instead of charging the PSP again; a new key may try again (failed rows do not count
-// against the ceiling). Outages rethrow with nothing written.
+// against the ceiling). Outages rethrow with nothing written. A provider refund is recorded ONCE (#918): when the
+// PSP answers with a refund that already has a row (reconciled meanwhile), that row is adopted, not duplicated.
 import type { Queryable, ScopedClient } from '@platform/db';
 import type { AdminComponents } from '@platform/contracts';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
@@ -150,6 +151,49 @@ export async function syncOrderPaymentStatus(
   await transition(tx, orderId, { payment_status: target, actor });
 }
 
+const REFUND_ROW_SAVEPOINT = 'refund_row';
+
+/**
+ * The row that already records `providerRefundId`, when it is not the one just inserted (#918): the insert is rolled
+ * back to its savepoint and that row is returned, now under the caller's key and return. Null when the provider
+ * refund is new to us. A recorded refund on another payment or of another amount is not this request's: 409.
+ */
+async function adoptRecordedRefund(
+  tx: Queryable,
+  args: {
+    providerRefundId: string;
+    insertedId: string;
+    paymentId: string;
+    key: string;
+    input: CreateRefundInput;
+  },
+): Promise<RefundRow | null> {
+  const found = await tx.query<RefundRow>(
+    `SELECT ${REFUND_COLS} FROM refund WHERE provider_refund_id = $1 AND id <> $2 FOR UPDATE`,
+    [args.providerRefundId, args.insertedId],
+  );
+  const recorded = found.rows[0];
+  if (!recorded) return null;
+  if (
+    recorded.payment_id !== args.paymentId ||
+    Number(recorded.amount_minor) !== args.input.amountMinor
+  ) {
+    throw conflict('the provider returned a refund that is already recorded with other terms', {
+      refund_id: recorded.id,
+      provider_refund_id: args.providerRefundId,
+    });
+  }
+  await tx.query(`ROLLBACK TO SAVEPOINT ${REFUND_ROW_SAVEPOINT}`);
+  await tx.query(`RELEASE SAVEPOINT ${REFUND_ROW_SAVEPOINT}`);
+  const adopted = await tx.query<RefundRow>(
+    `UPDATE refund SET idempotency_key = $2, return_id = coalesce(return_id, $3),
+       requested_by = coalesce(requested_by, $4), updated_at = now()
+     WHERE id = $1 RETURNING ${REFUND_COLS}`,
+    [recorded.id, args.key, args.input.returnId ?? null, args.input.requestedBy ?? null],
+  );
+  return adopted.rows[0]!;
+}
+
 /**
  * The refund use case on the caller's transaction (the returns module calls it inside its own; the Admin API
  * through `createRefund`). Throws the contract's 404 (order / payment), 409 (ceiling, non-captured payment,
@@ -262,6 +306,9 @@ export async function createRefundIn(
   }
 
   // ---- row first (pending), then the provider: the UNIQUE key makes a retry after a crash replay, not repeat ----
+  // The row sits behind a savepoint: when the PSP answers with a refund we have ALREADY recorded (see below), the
+  // insert is undone and the recorded row is adopted.
+  await tx.query(`SAVEPOINT ${REFUND_ROW_SAVEPOINT}`);
   const inserted = await tx.query<RefundRow>(
     `INSERT INTO refund (organization_id, store_id, order_id, payment_id, return_id, amount_minor, currency,
        reason, status, requested_by, idempotency_key)
@@ -290,8 +337,26 @@ export async function createRefundIn(
     currency: payment.currency,
     idempotencyKey: key,
     reason: input.reason,
+    returnId: input.returnId ?? null,
   });
   const now = new Date();
+
+  // ---- the PSP answered with a refund that already has a row (#918) ----
+  // This key's first request reached the PSP, our transaction did not commit, and the refund was recorded meanwhile
+  // by the reconcile under another key (an orphan whose metadata carried no usable key). The PSP replays that same
+  // refund: recording it again would show twice the money that moved. Undo the insert and adopt the recorded row —
+  // it takes this key (the next retry is a plain replay) and the return link; no second `refund.issued`.
+  if (result.providerRefundId && result.status !== 'failed') {
+    const adopted = await adoptRecordedRefund(tx, {
+      providerRefundId: result.providerRefundId,
+      insertedId: row.id,
+      paymentId: payment.id,
+      key,
+      input,
+    });
+    if (adopted) return { refund: adopted, replayed: true, failureReason: null };
+  }
+  await tx.query(`RELEASE SAVEPOINT ${REFUND_ROW_SAVEPOINT}`);
 
   // Accepted but not settled (Stripe `pending` / `requires_action`): the row stays `pending` with the provider
   // id, NO `refund.issued`, NO order transition — accounting must never see a refund that can still fail. The

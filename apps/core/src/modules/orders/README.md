@@ -242,6 +242,7 @@ resolved_at?, resolution? }` and emit ONE `order.updated` through `transition()`
   window. `transition()` refuses `→ confirmed` with 409 while the status is `review` or `confirmed_fraud`;
   `cleared` lifts the hold. **The key never crosses the Store API**: order metadata is rendered there since #100,
   so `renderStoreOrder` strips `INTERNAL_ORDER_METADATA_KEYS` (`fraud`); the Admin read keeps it (HTTP leak test).
+  `refund_attention` (#918) is in the same list: the flag for staff never reaches the customer's own order read or list.
 
 - **2026-09-19 · Order edits re-price in the mode frozen at placement (#221).** `decreaseLineQuantity` /
   `cancelLine` pass the mode read from the order lines' `metadata.tax` to the TaxCalculator and apply the same

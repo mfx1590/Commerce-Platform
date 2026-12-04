@@ -32,6 +32,14 @@ file is the module's own history (linked from the PRs).
 - **Stripe client timeout (#918).** `StripeClient` aborts a request after `timeoutMs` (default `STRIPE_TIMEOUT_MS`,
   else 10 s) with a plain `TimeoutError` — never a `StripeError` — so every caller treats it as an UNKNOWN outcome
   (nothing written, the key reused), never as a definitive failure.
+- **One provider refund, one row (#918, review of PR #932).** A refund under key K that reached Stripe, was
+  reconciled as an orphan, and was then retried under K was recorded twice (two rows, two `refund.issued`); a
+  full-amount retry answered 409 and lost its return link. Now: `provider.ts` sends `metadata.idempotency_key` and
+  `metadata.return_id` (`RefundInput.returnId`); `reconcilePaymentRefunds` records an orphan under its original key
+  and return link (validated against the payment's store and the order), so the retry is a plain replay;
+  `createRefundIn` adopts an already recorded row when the PSP answers with its `provider_refund_id` (savepoint
+  around the insert, no second event, `replayed: true`); migration 0209 makes `refund.provider_refund_id` unique where
+  present. See the README, "One provider refund, one row".
 
 ### 2026-11-18 · #914 (window 1, integration/capture-converge-914) — a late capture retry converges to captured
 
