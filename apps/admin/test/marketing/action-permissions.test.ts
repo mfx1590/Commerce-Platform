@@ -97,7 +97,7 @@ const CASES: Case[] = [
   },
   {
     operation: 'createSegment',
-    call: (s = STORE) => actions.createSegmentAction(s, { name: 'VIP' } as never),
+    call: (s = STORE) => actions.createSegmentAction(s, { name: 'VIP', rules: { v: 1, all: [] } }),
     allowed: 'storeAdmin',
     refused: 'storeStaff',
   },

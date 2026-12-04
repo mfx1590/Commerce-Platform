@@ -38,7 +38,8 @@ import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
 import { CAMPAIGN_FILTER_KEYS } from './campaigns/campaigns-table.config';
 import type { AdminComponents } from '@/lib/api/admin-client';
-import { getStore } from '@/lib/api/admin';
+import { getStore, listCustomerGroups } from '@/lib/api/admin';
+import { getSegmentTemplate } from '@/app/(hq)/marketing/_api';
 import { refuseUnlessPermitted } from '@/lib/permissions/guard';
 import {
   createCampaign,
@@ -61,6 +62,12 @@ import {
   updateFeed,
   updateSegment,
 } from './_api';
+import {
+  hasGroupRow,
+  MATCHES_EVERYBODY,
+  rowsMatchingEverybody,
+  summariseTemplate,
+} from './segments/_template';
 
 type Campaign = AdminComponents['Campaign'];
 type Segment = AdminComponents['Segment'];
@@ -139,7 +146,83 @@ export async function createSegmentAction(
 ): Promise<ActionResult<Segment>> {
   const refused = await refuseUnlessPermitted('createSegment', storeId);
   if (refused) return refused;
-  const result = await createSegment(storeId, body);
+  if (body === null || typeof body !== 'object') return refuse('There is nothing to create.');
+  if (typeof body.name !== 'string' || body.name.trim() === '') {
+    return refuse('A name is needed.', 'name');
+  }
+  // From a template only through `createSegmentFromTemplateAction`, which checks what it means here.
+  if (body.template_id !== undefined && body.template_id !== null) {
+    return refuse('A segment is created from a template on its own page. Nothing was created.');
+  }
+  if (!rulesAreExplicit(body.rules)) {
+    return refuse('Those rules are not valid, so nothing was created.', 'rules');
+  }
+  if (hasGroupRow(body.rules)) {
+    const groups = await listCustomerGroups(storeId);
+    if (!groups.ok) return readFailure(groups);
+    if (rowsMatchingEverybody(body.rules, groups.data.items).length > 0) {
+      return refuse(`${MATCHES_EVERYBODY} Nothing was created.`);
+    }
+  }
+  const result = await createSegment(storeId, {
+    name: body.name.trim(),
+    description: body.description ?? null,
+    rules: body.rules,
+  });
+  if (result.ok) revalidateSegments(storeId);
+  return toActionResult(result, SEGMENT_FIELDS);
+}
+
+/**
+ * Creates a segment from an HQ template (#870 item 6, D3): the core copies the template's rules, so
+ * only `template_id` is sent. What they mean HERE is worked out again on the server: nothing is
+ * created when the template changed since the page showed it, when a group row would match
+ * everybody in this store, or when the person did not confirm exactly the amounts this store's
+ * currency gives it. The core reads the template once more, so a change after this check is not
+ * caught (#975).
+ */
+export async function createSegmentFromTemplateAction(
+  storeId: string,
+  templateId: string,
+  renderedUpdatedAt: string,
+  input: { name: string; description: string | null } | null,
+  confirmed: string | null,
+): Promise<ActionResult<Segment>> {
+  const refused = await refuseUnlessPermitted('createSegment', storeId);
+  if (refused) return refused;
+  if (!UUID.test(templateId)) return refuse('That template is not valid.');
+  if (input === null || typeof input !== 'object') return refuse('There is nothing to create.');
+  if (typeof input.name !== 'string' || input.name.trim() === '') {
+    return refuse('A name is needed.', 'name');
+  }
+  const template = await getSegmentTemplate(templateId);
+  if (!template.ok) return readFailure(template);
+  if (isStale(renderedUpdatedAt, template.data.updated_at)) {
+    return refuse(
+      'This template was changed since you opened it, so nothing was created. Reload to see what it means now.',
+    );
+  }
+  const [store, groups] = await Promise.all([
+    getStore(storeId),
+    hasGroupRow(template.data.rules) ? listCustomerGroups(storeId) : null,
+  ]);
+  const summary = summariseTemplate(
+    template.data.rules,
+    store.ok ? store.data.default_currency : null,
+    groups === null || !groups.ok ? null : groups.data.items,
+  );
+  if (summary.blocked.length > 0) return refuse(`${summary.blocked.join(' ')} Nothing was created.`);
+  if (summary.confirmation !== null && confirmed !== summary.confirmation) {
+    return refuse(
+      `Confirm what the template means in this store first: ${summary.confirmation}. Nothing was created.`,
+      'confirm',
+    );
+  }
+  const result = await createSegment(storeId, {
+    name: input.name.trim(),
+    description: input.description ?? null,
+    template_id: templateId,
+  });
   if (result.ok) revalidateSegments(storeId);
   return toActionResult(result, SEGMENT_FIELDS);
 }

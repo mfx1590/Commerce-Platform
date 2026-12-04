@@ -64,7 +64,11 @@ const template = (over: Record<string, unknown> = {}) => ({
   updated_at: RENDERED,
   ...over,
 });
-const conflict = { ok: false as const, status: 409, error: { code: 'conflict', message: 'exists' } };
+const conflict = {
+  ok: false as const,
+  status: 409,
+  error: { code: 'conflict', message: 'exists' },
+};
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -186,17 +190,17 @@ describe('update', () => {
       { name: 'VIP', rules: { v: 1, all: [{ any: [{ ...GROUP, op: 'not_in' }] }] } },
     ],
   ])('refuses %s', async (_, body) => {
-    expect(
-      await actions.updateSegmentTemplateAction(ID, RENDERED, body as never),
-    ).toMatchObject({ status: 'error' });
+    expect(await actions.updateSegmentTemplateAction(ID, RENDERED, body as never)).toMatchObject({
+      status: 'error',
+    });
     expect(api.updateSegmentTemplate).not.toHaveBeenCalled();
   });
 
   it('stored rules that cannot be read are never replaced by a name-only save', async () => {
     api.getSegmentTemplate.mockResolvedValue(ok(template({ rules: {} })));
-    expect(
-      await actions.updateSegmentTemplateAction(ID, RENDERED, { name: 'VIP' }),
-    ).toMatchObject({ status: 'error' });
+    expect(await actions.updateSegmentTemplateAction(ID, RENDERED, { name: 'VIP' })).toMatchObject({
+      status: 'error',
+    });
     expect(api.updateSegmentTemplate).not.toHaveBeenCalled();
   });
 

@@ -68,11 +68,11 @@ describe('the template form', () => {
     const user = userEvent.setup();
     const update = vi.fn().mockResolvedValue({ status: 'success', data: TEMPLATE });
     render(workspace({ update }));
-    expect(
-      screen.getByText('Total spent at least 500.00 EUR / 50,000 JPY'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('Total spent at least 500.00 EUR / 50,000 JPY')).toBeInTheDocument();
     expect(screen.getByText('Customer group is not one of 1 stored group')).toBeInTheDocument();
-    expect(screen.getByText(/in every other store this row matches everybody/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/in every other store this row matches everybody/i),
+    ).toBeInTheDocument();
     await user.clear(screen.getByLabelText('Name'));
     await user.type(screen.getByLabelText('Name'), 'Best');
     await user.click(screen.getByRole('button', { name: 'Save template' }));
@@ -97,13 +97,7 @@ describe('the template form', () => {
     const offered = within(field)
       .getAllByRole('option')
       .map((o) => o.textContent);
-    expect(offered).toEqual([
-      'Orders placed',
-      'Last order',
-      'Tag',
-      'Marketing consent',
-      'Country',
-    ]);
+    expect(offered).toEqual(['Orders placed', 'Last order', 'Tag', 'Marketing consent', 'Country']);
     expect(screen.queryByRole('button', { name: 'Count customers' })).not.toBeInTheDocument();
     expect(screen.getByText(/a template has no count/)).toBeInTheDocument();
     await user.click(screen.getAllByRole('button', { name: 'Remove' })[0]!);

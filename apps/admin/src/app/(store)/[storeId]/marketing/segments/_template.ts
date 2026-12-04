@@ -124,7 +124,7 @@ export function rowsMatchingEverybody(
 }
 
 export const MATCHES_EVERYBODY =
-  'A “Customer group is not one of” row names only groups that are not this store’s, so it matches everybody here. Remove that row or name this store’s groups; nothing was created.';
+  'A “Customer group is not one of” row names only groups that are not this store’s, so it matches everybody here. Remove that row or name this store’s groups.';
 
 function summariseGroupRow(
   predicate: Extract<SegmentPredicate, { field: 'customer_group_ids' }>,
