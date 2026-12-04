@@ -417,12 +417,15 @@ describe('HQ · Audit', () => {
     for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
   });
 
-  it('a principal that could not be read is refused too, with no Admin API call', async () => {
-    principalOf.failure = 503;
-    const { container } = render(await AuditPage({ searchParams: searchParams() }));
-    expect(container.textContent).toBe('refused');
-    for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
-  });
+  it.each([401, 503, 0])(
+    'no session (401) or an unreadable principal (%i): refused, with no Admin API call',
+    async (status) => {
+      principalOf.failure = status;
+      const { container } = render(await AuditPage({ searchParams: searchParams() }));
+      expect(container.textContent).toBe('refused');
+      for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
+    },
+  );
 
   it('links each entry to its record and to every change of that record, keeping the zone', async () => {
     api.listAuditLog.mockResolvedValue(
@@ -464,6 +467,30 @@ describe('HQ · Audit', () => {
       '/audit?page=3&limit=20',
     );
     expect(screen.getByRole('combobox', { name: 'Rows per page' })).toBeTruthy();
+  });
+
+  it('each control is named by its own label alone, never by its options (a screen reader reads the name)', async () => {
+    api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
+    render(await AuditPage({ searchParams: searchParams({ tz: 'UTC' }) }));
+    const form = screen.getByRole('form', { name: 'Audit filters' });
+    const labels = [...form.querySelectorAll('label')];
+    expect(labels.map((label) => label.textContent)).toEqual([
+      'Store',
+      'Entity type',
+      'Entity id',
+      'Actor',
+      'From (day in UTC)',
+      'To (day in UTC)',
+      'Time zone',
+      'Order',
+      'Rows per page',
+      'Action',
+      'Actor kind',
+    ]);
+    for (const label of labels) {
+      expect(label.control).not.toBeNull();
+      expect(within(form).getByLabelText(label.textContent!)).toBe(label.control);
+    }
   });
 
   it('names people past the first hundred', async () => {
@@ -568,7 +595,7 @@ describe('HQ · Audit', () => {
 
     it('puts the reader’s own zone in the address on a first visit, keeping the rest', () => {
       nav.search = 'entity_type=product';
-      render(<ZoneField zone={null} className="" />);
+      render(<ZoneField id="tz" zone={null} className="" />);
       expect(nav.replace).toHaveBeenCalledWith(
         `/audit?${new URLSearchParams({ entity_type: 'product', tz: local })}`,
         { scroll: false },
@@ -578,7 +605,7 @@ describe('HQ · Audit', () => {
     it('leaves a zone that is there alone, also one the server refused, so it cannot loop', () => {
       for (const search of ['tz=UTC', 'tz=Mars%2FBase']) {
         nav.search = search;
-        render(<ZoneField zone={null} className="" />);
+        render(<ZoneField id="tz" zone={null} className="" />);
       }
       expect(nav.replace).not.toHaveBeenCalled();
     });

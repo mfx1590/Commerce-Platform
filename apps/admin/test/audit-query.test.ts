@@ -123,6 +123,14 @@ describe('the filters', () => {
     expect(query.zone).toBeNull();
   });
 
+  it('takes the page sizes it offers, and no other', () => {
+    for (const size of [20, 50, 100])
+      expect(parse(`limit=${size}`)).toMatchObject({ limit: size, invalid: [] });
+    for (const bad of ['1', '37', '101', '050', '1e2', '-20', 'x']) {
+      expect(parse(`limit=${bad}`)).toMatchObject({ limit: 50, invalid: ['rows per page'] });
+    }
+  });
+
   it('reads an empty form field as no filter, and trims a pasted id', () => {
     expect(parse('store_id=&entity_id=&action=&tz=').invalid).toEqual([]);
     expect(parse(`entity_id=%20${PRODUCT}%20`).entityId).toBe(PRODUCT);
@@ -339,7 +347,7 @@ describe('the bounded search', () => {
   });
 
   it('offers nothing to continue when it has looked at all of them', async () => {
-    for (const size of [0, 30, 100, 1000]) {
+    for (const size of [0, 30, 100, 999]) {
       const result = await searchAuditLog(
         parse('action=order.ship'),
         serving(Array.from({ length: size }, (_, index) => entry(index))),
@@ -348,6 +356,23 @@ describe('the bounded search', () => {
       if (!result.ok) throw new Error('refused');
       expect(result.data).toMatchObject({ looked: size, total: size, continueFrom: null });
     }
+  });
+
+  it('only a short page is the end: a count that is behind its own rows does not end the search', async () => {
+    const good = serving(Array.from({ length: 250 }, (_, index) => entry(index)));
+    const read = vi.fn(async (query: Record<string, string | number>) => {
+      const page = await good(query);
+      return { ...page, data: { ...page.data, total: 200 } };
+    });
+    const result = await searchAuditLog(parse('action=order.ship'), read, isService);
+    expect(result.ok && result.data.looked).toBe(250);
+    // Exactly 1,000 read and no short page seen: it can't know there is no more, so it says where to go on.
+    const full = await searchAuditLog(
+      parse('action=order.ship'),
+      serving(Array.from({ length: 1000 }, (_, index) => entry(index))),
+      isService,
+    );
+    expect(full.ok && full.data.continueFrom).not.toBeNull();
   });
 
   it('an entry written meanwhile repeats one, which is counted once', async () => {

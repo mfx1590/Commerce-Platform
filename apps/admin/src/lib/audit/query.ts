@@ -8,12 +8,13 @@
  */
 
 import { ACTOR_KINDS, AUDITED_ACTIONS, isAuditedAction, type FilterActorKind } from './actions';
+import { PAGE_SIZES } from '../table/page-size';
 import { dayEnd, dayStart, isDay, canonicalZone } from './zone';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-/** `components/parameters/Limit` caps at 100, and `listAuditLog` enforces it server-side too. */
+/** The most one read may ask for: `components/parameters/Limit`, enforced by the core too. */
 export const MAX_LIMIT = 100;
 export const DEFAULT_LIMIT = 50;
 
@@ -88,11 +89,11 @@ export interface ReadableParams {
   get: (name: string) => string | null;
 }
 
-function positiveInt(raw: string | null, fallback: number, max?: number): number {
+function positiveInt(raw: string | null, fallback: number): number {
   if (raw === null) return fallback;
   const value = Number.parseInt(raw, 10);
   if (!Number.isFinite(value) || value < 1) return fallback;
-  return max !== undefined && value > max ? max : value;
+  return value;
 }
 
 const isInstant = (value: string) => INSTANT.test(value) && !Number.isNaN(Date.parse(value));
@@ -113,7 +114,10 @@ export function parseAuditQuery(params: ReadableParams): AuditQuery {
 
   return {
     page: positiveInt(params.get('page'), 1),
-    limit: positiveInt(params.get('limit'), DEFAULT_LIMIT, MAX_LIMIT),
+    limit: Number(
+      read('limit', 'rows per page', (value) => PAGE_SIZES.map(String).includes(value)) ??
+        DEFAULT_LIMIT,
+    ),
     order: params.get('order') === 'asc' ? 'asc' : 'desc',
     storeId: read('store_id', 'store', uuid),
     entityType: read('entity_type', 'entity type', (value) =>

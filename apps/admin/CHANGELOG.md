@@ -2057,6 +2057,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   millisecond of a day is in that day.
 - The export of a page refuses the two new filters until part 2, so it never holds more than was asked for.
 - Tests: `audit-query` and `audit-drift` (new), `audit-screens`, `audit-export-route`; e2e `audit.spec.ts`.
+
 ### Added — #870 wave 1 item 6 (D2): segments — create, edit, refresh, delete, bulk (window 3; Fable review)
 
 - **Only counts leave the server:** the rules, the live count and the stored count; never who the members are (no members operation). No action returns a customer (tested on the bulk report).

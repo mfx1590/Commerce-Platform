@@ -10,7 +10,15 @@ import { useEffect, useState } from 'react';
  * after that the address decides, and a shared link shows everyone the same times. The server checks the
  * name against its own list.
  */
-export function ZoneField({ zone, className }: { zone: string | null; className: string }) {
+export function ZoneField({
+  id,
+  zone,
+  className,
+}: {
+  id: string;
+  zone: string | null;
+  className: string;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
@@ -27,7 +35,7 @@ export function ZoneField({ zone, className }: { zone: string | null; className:
 
   const options = [...new Set([zone, local, 'UTC'].filter((name) => name !== null))];
   return (
-    <select key={zone ?? ''} name="tz" defaultValue={zone ?? 'UTC'} className={className}>
+    <select id={id} key={zone ?? ''} name="tz" defaultValue={zone ?? 'UTC'} className={className}>
       {options.map((name) => (
         <option key={name} value={name}>
           {name === local && name !== 'UTC' ? `${name} (yours)` : name}

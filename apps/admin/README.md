@@ -1265,7 +1265,8 @@ same helpers, so "export what I am looking at" is true rather than nearly true.
 - **A filter that can't be used stops the read** and is named. Leaving it out would show more than was asked for.
 - **Days are days of the chosen zone** (`tz` in the address; the browser's own zone is put there on a first
   visit). A day runs to the **first instant of the next one**: the log keeps microseconds and the API compares
-  with `<=`, so `23:59:59.999` would lose entries. The zone name is resolved and must be in the runtime's own list
+  with `<=`, so `23:59:59.999` would lose entries. The price, accepted: an entry at exactly midnight
+  shows in both days. An audit view may repeat an entry and may not skip one. The zone name is resolved and must be in the runtime's own list
   (`zone.ts`). Every row also shows the exact UTC instant.
 - **Action and actor kind are a bounded search** (`search.ts`): the API has no parameter for either (#1001). It
   reads the newest 1,000 entries that match the other filters, says how far it looked, and continues from the
