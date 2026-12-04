@@ -557,6 +557,12 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     the `redirect_uri` matched the registered one — the only simulated hop is the browser itself.
 
 ## In progress
+- **HQ › Audit usability (#896 follow-ups, #870), plan sent 2026-12-04, NO CODE until the manager's OK.** Branch
+  `admin/phase6-audit-usability`. Two PRs: screen, then export. Facts read: the API filters store, entity type,
+  entity id, actor id and dates, NOT action or actor_type; no index serves the organization-wide list; media rows
+  carry the PRODUCT's id as `entity_id`; audit/page.tsx reads the API before its guard decides. Plan: bounded scan
+  for action / actor kind (says how far it looked) + a CONTRACT CHANGE; export = one line per changed field, its own
+  allow-list (a subset of the screen's), refuse over the cap, all pages or no file.
 - **#839 admin half: ONE commit on `integration/readiness-payment-admin`, cut from 4ecc9354** (contracts
   f4b538cf + window 1's core). Built in a temp worktree (scratchpad/wt-839, removed after) so the demo core's
   tsx watch never saw the integration core. Generated StoreReadiness + getStoreReadiness; parse pinned with
