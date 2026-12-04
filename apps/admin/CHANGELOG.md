@@ -2065,6 +2065,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   millisecond of a day is in that day.
 - The export of a page refuses the two new filters until part 2, so it never holds more than was asked for.
 - Tests: `audit-query` and `audit-drift` (new), `audit-screens`, `audit-export-route`; e2e `audit.spec.ts`.
+
 ### Fixed — #946 follow-up: a filter changed during the first search could be ignored
 
 - On Customers and Orders, a URL filter that changed before the first search had answered could be marked as seen and
