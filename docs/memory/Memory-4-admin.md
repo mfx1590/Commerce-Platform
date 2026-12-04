@@ -1119,6 +1119,21 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
   AuditLookups.namesWithheld. #891 still OPEN, so the approach stood. Manager reads the diff.
   - Gotcha: a vi.mock factory returning a catch-all Proxy must not answer `then`, or `await import()` hangs forever.
   - Gotcha: backticks inside a bash double-quoted `node -e` are command substitution: write such edits as script files.
+- **PLAN, waiting for the manager's OK, 2026-12-04: merchandising rules (#870 item 5).** Branch
+  `admin/phase6-catalog-merchandising` from main 28acebe3; no code yet. **PR C already merged as #963** (43cc1f3f), so this
+  is a follow-up, not a build. Read from source (nothing run against a live core):
+  - **No shopper sees a published rule.** `listProductsRoute` → `listStoreProducts` (ILIKE, newest first; "relevance stub
+    until window 9", read-model.ts:168). `searchRelevance` has no caller outside its module and tests.
+  - **"Bury" hides.** algolia-rules.ts maps buries to `consequence.hide`; rule-editor.tsx says "Shown last."
+  - **"Changed since" is true for every rule just published.** `markPublished` stamps `published_at` with a time taken before
+    the push; its UPDATE fires `app.set_updated_at`, so `updated_at` is later.
+  - **A scheduled rule never starts by itself.** Publish drops rules whose start is ahead; no job publishes.
+  - Edit has no re-read / stale refusal; bulk on ticked rows gets `row: null`, so "already enabled" is not skipped and labels
+    are ids when a call fails; the publish confirmation is not bound to what was shown; `q` is in the URL.
+  - The form refuses pin + boost and boost + bury of one product; the core refuses only pin + bury and duplicates in a list.
+  - No audit rows for rules or publishes; no drift test; no ranked preview operation.
+  - #947 test imports: the editor test's are already at module top (#963 said so); one is left inside a test
+    (catalog-attributes.test.ts:225).
 ## Brand D pre-flight (admin side; input for window 10's wave-3 D8 task — brand D = Japan)
 
 Written 2026-11-10 and extended 2026-11-11 for **brand D = Japan** (JPY, ja-JP, ships to JP). Read-only, on
