@@ -2078,6 +2078,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - **Another site can't start it** (`Sec-Fetch-Site`; `Referer` in a browser without it).
 - The button says why an export was refused, and that the download is not itself recorded yet (#1003).
 - Tests: `audit-export` and `same-origin` (new), `audit-export-route`, `audit-screens`.
+
 ### Fixed — #946 follow-up: a filter changed during the first search could be ignored
 
 - On Customers and Orders, a URL filter that changed before the first search had answered could be marked as seen and
