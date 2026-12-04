@@ -331,7 +331,9 @@ export function DataTable<T>({
                 </tr>
               ))}
             </thead>
-            <tbody className={cn('divide-line divide-y', isPending && 'opacity-60')}>
+            <tbody
+              className={cn('divide-line divide-y', (isPending || selectionLocked) && 'opacity-60')}
+            >
               {table.getRowModel().rows.map((row) => (
                 <tr key={row.id} className="hover:bg-canvas">
                   {bulkActions !== undefined && (
