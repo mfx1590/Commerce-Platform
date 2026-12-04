@@ -1884,6 +1884,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   the window note, flattening "Draft → active." to "Enabled.", dropping the off-page tick sentence,
   accepting a group that is not this store's, and skipping an erased customer on only one of the two
   paths.
+
 ### Fixed — #946 / #970: the production build, and a check that would have caught it
 
 - `search-lists.ts` is a `'use server'` file and exported a constant (`MAX_SEARCH_TERM`). Next refuses any
