@@ -330,6 +330,59 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## STOPPED on the owner's order (2026-12-04, 12:54Z) — PR 2 is NOT started
+
+Tree clean, everything pushed, nothing in flight. **#999 is MERGED** (10:57Z), so #870 item 2's two
+bulk actions are on main.
+
+### What the next session picks up first: PR 2, planned and approved, not begun
+
+`#870 item 2, PR 2` — the three hand-rolled HQ lists onto the shared table. Branch to use:
+**`integration/admin-hq-tables` from main**. The plan was approved as written by the manager on
+12-04, with these decisions:
+
+- **HQ › Roles.** The staff-user list onto the shared table with `q`, sort and page size (`listUsers`
+  carries all three; today the list has no paging at all). **No CSV** — the columns include staff
+  **emails**, and a CSV of those is a bulk PII extraction, the same reason the customers list
+  refuses one; pin it with a test like the customers one. **No bulk role changes** — filed as
+  **#1000** instead, with the refusals it would need and an open question about whether a filter
+  ("everyone with `support` on brand-c") is the valuable half.
+- **HQ › Warehouse.** The stock-item list with its three real filters (`sku`, `store_id`, `shared`),
+  page size, sort, and CSV (no PII). The list is **master-detail** and the shared table is flat, so
+  the manager's decision is a **"Variants" count column linking to the item detail** — and **no
+  change to the shared `DataTable`**. Split Warehouse out into its own PR if it grows.
+- **HQ › Finance.** **Journal lines and Payouts only** (their filters are real: `account_code`,
+  `reference_type`, `reference_id`, `source_event_id`, `erp`; `status`, `provider`). Legal entities,
+  Accounts and Payout lines stay as fixed panels. **Money per currency, never summed.**
+  **No bulk anywhere in Finance: `accounting.yaml` has ZERO write operations** — verified by
+  counting `post`/`patch`/`put`/`delete` in the file. Payout lines carry no PII.
+- Tests per list: the shared table renders with the server total; a filter in the URL reaches the
+  API as that parameter and **nothing else does** (the `filterKeys` allow-list); page size and sort
+  only on what the operation accepts; the empty and failure states survive. Mutation checks:
+  dropping a `filterKeys` entry, adding a CSV control to Roles, and summing payout amounts across
+  currencies must each redden.
+
+### Open with other people
+
+- **#994** — CONTRACT CHANGE: customer address CRUD + an append-only `recordCustomerConsent`, with
+  the exact yaml diff. My comment on it asks whether the core should distinguish a **group change**
+  from other customer edits (three options; I prefer splitting `customer_group_id` into its own
+  `store_admin` operation, which also makes the audit legible).
+- **#995** — the cross-cutting tracker (palette, saved views, CSV everywhere, notifications,
+  shortcuts, i18n, axe in e2e), each marked admin-only / core / contract. Suggested first step: axe
+  in the e2e journeys, since `axe-core` is installed and used in two unit tests and **zero** e2e
+  specs.
+- **#1000** — bulk role changes, as above.
+- Still with the core: #975 (`expected_updated_at`, `updated_at` on `ShippingOption`), #967, #969,
+  #972, #922. The storefront still does not read merchandising rules, so item 5's pin/boost/bury has
+  no visible effect in a shop.
+
+### The one audit worth re-reading before planning anything
+
+My wave 1 audit comment on #870 (12-04) has the per-item state, the gaps grouped by section with
+admin-only / core / contract marks, and the next three admin PRs in order. Item 2 is now done; items
+1, 3, 4, 5, 7, 8 were already delivered; item 6 is in flight on #974 / #976.
+
 ## In progress — #870 item 2, the last two bulk actions (2026-12-04)
 
 Branch `integration/admin-bulk-group-promotions` from main `28acebe3`. PR 1 of two (PR 2 is the Roles / Warehouse / Finance table migration;
