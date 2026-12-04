@@ -13,11 +13,23 @@ import {
   specFor,
   toRules,
   type DraftGroup,
+  type DraftPredicate,
   type FieldSpec,
   type SegmentPredicate,
   type SegmentRules,
   type StoreCurrency,
 } from './_rules';
+import { instantInWords } from './_template';
+
+/** The date input shows a day; a saved instant inside that day is said, or it would be hidden. */
+function savedInstantNote(row: DraftPredicate): string | null {
+  const { original } = row;
+  if (original === undefined || row.value !== original.shown) return null;
+  const said = instantInWords(original.value);
+  return said === original.shown
+    ? null
+    : `Saved as ${said}, and kept exactly unless you change the date. `;
+}
 
 /**
  * The segment rule builder.
@@ -244,6 +256,7 @@ export function RuleBuilder({
 
                   {problem === null ? (
                     <span className="text-muted py-1 text-xs">
+                      {savedInstantNote(row)}
                       {spec === undefined ? null : fieldHint(spec, currency)}
                     </span>
                   ) : (

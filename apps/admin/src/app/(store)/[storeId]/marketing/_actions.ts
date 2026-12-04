@@ -211,7 +211,8 @@ export async function createSegmentFromTemplateAction(
     store.ok ? store.data.default_currency : null,
     groups === null || !groups.ok ? null : groups.data.items,
   );
-  if (summary.blocked.length > 0) return refuse(`${summary.blocked.join(' ')} Nothing was created.`);
+  if (summary.blocked.length > 0)
+    return refuse(`${summary.blocked.join(' ')} Nothing was created.`);
   if (summary.confirmation !== null && confirmed !== summary.confirmation) {
     return refuse(
       `Confirm what the template means in this store first: ${summary.confirmation}. Nothing was created.`,

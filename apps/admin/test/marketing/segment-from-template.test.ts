@@ -146,7 +146,9 @@ describe('an amount is confirmed in THIS store’s currency', () => {
 describe('customer groups of another store', () => {
   it('"is not one of" only foreign groups = everybody: refused', async () => {
     templateIs(rulesOf([ORDERS, group('not_in', FOREIGN)]));
-    expect(await create()).toMatchObject({ formError: `${MATCHES_EVERYBODY} Nothing was created.` });
+    expect(await create()).toMatchObject({
+      formError: `${MATCHES_EVERYBODY} Nothing was created.`,
+    });
     expect(api.createSegment).not.toHaveBeenCalled();
   });
 

@@ -103,6 +103,25 @@ describe('every screen reaches the path the contract documents', () => {
 
     expect((await hqApi.listSegmentTemplates({ limit: 20 })).ok).toBe(true);
   });
+
+  it('HQ segment templates: read, create, update, delete; and a segment from one', async () => {
+    const rules = toRules([{ any: [{ field: 'orders_count', op: 'gte', value: '3' }] }], null)!;
+    const body = { name: 'Loyal', description: null, rules };
+    for (const result of [
+      await hqApi.getSegmentTemplate(ID),
+      await hqApi.createSegmentTemplate(body),
+      await hqApi.updateSegmentTemplate(ID, body),
+      await hqApi.deleteSegmentTemplate(ID),
+      // Exactly what `createSegmentFromTemplateAction` sends: the id, no rules.
+      await storeApi.createSegment(SEED_STORE_ID, {
+        name: 'Loyal',
+        description: null,
+        template_id: ID,
+      }),
+    ]) {
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+    }
+  });
 });
 
 describe('a refused principal gets data, not an exception', () => {
