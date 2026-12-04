@@ -1257,10 +1257,22 @@ product is refused there, so the lookup is allowed to fail and the row reads "Un
 **HQ › Audit** (`/audit`, owner-only) is the same renderer over the org-wide call: no `store_id`
 means the core answers from the caller's own scope — organization scope sees every row, a
 store-scoped caller only their stores — so the store filter narrows a decision the server already
-made and can never widen it. The date inputs are UTC calendar days and become the whole day
-(`from` → `00:00:00.000Z`, `to` → `23:59:59.999Z`): sending the bare date for `to` would silently
-drop everything that happened on the day the reader asked for. `/audit/export` parses the same
-query with the same helpers, so "export what I am looking at" is true rather than nearly true.
+made and can never widen it. `/audit/export` parses the same query with the
+same helpers, so "export what I am looking at" is true rather than nearly true.
+
+- **Checked first, read after.** The page applies the section's rule (`src/lib/audit/gate.ts`, shared with the
+  export) before any Admin API call. The guard component alone hid the result of a read that had already run.
+- **A filter that can't be used stops the read** and is named. Leaving it out would show more than was asked for.
+- **Days are days of the chosen zone** (`tz` in the address; the browser's own zone is put there on a first
+  visit). A day runs to the **first instant of the next one**: the log keeps microseconds and the API compares
+  with `<=`, so `23:59:59.999` would lose entries. The zone name is resolved and must be in the runtime's own list
+  (`zone.ts`). Every row also shows the exact UTC instant.
+- **Action and actor kind are a bounded search** (`search.ts`): the API has no parameter for either (#1001). It
+  reads the newest 1,000 entries that match the other filters, says how far it looked, and continues from the
+  oldest instant it read. Pages are read one after the other: a new entry can make a page repeat one, never skip
+  one. `test/audit-drift.test.ts` fails when the contract gains the parameters; then `search.ts` goes.
+- **Links to the record** (`links.ts`) are built on the server and only from ids that pass the uuid check. A
+  `product_media` entry carries the **product's** id.
 
 **The export route gates itself** (#896 review). A route handler is not a screen: the section guard
 does nothing for a typed URL, and `listAuditLog` is only `viewer` on a store, so the handler
@@ -1293,9 +1305,8 @@ entity types since #920 added `order`) and `packages/auth-sdk/src/audit/write.ts
 is where `role_assignment` and `staff_user` come from — the role grants and revokes. **26** entity
 types in total; the first version of this screen offered 22, having found only the first writer.
 
-The filter list is checked against the writers rather than remembered: grep
-`entityType: '…'` across `apps/core/src` and `packages/auth-sdk/src` (excluding tests) and the two
-sets are equal, 26 each way.
+`test/audit-drift.test.ts` reads both writers and fails when the entity types or the actions
+(`src/lib/audit/actions.ts`) the filters offer differ from what they record.
 
 ## Security headers (Phase 6 D4, #731)
 

@@ -137,6 +137,15 @@ describe('past the gate', () => {
     );
   });
 
+  it.each(['?entity_id=x', '?tz=Mars/Base', '?action=product.update', '?actor_kind=system'])(
+    'exports nothing for %s: without the filter the file would hold more than was asked for',
+    async (search) => {
+      const response = await get(search);
+      expect(response.status).toBe(400);
+      expect(api.listAuditLog).not.toHaveBeenCalled();
+    },
+  );
+
   it("forwards the API's refusal with its status, not an empty file", async () => {
     api.listAuditLog.mockResolvedValue({
       ok: false as const,
