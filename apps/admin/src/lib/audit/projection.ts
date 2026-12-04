@@ -10,6 +10,7 @@
  */
 
 import type { AdminComponents, AdminError } from '../api/admin-client';
+import { recordHref } from './links';
 import { fieldChanges, entityLabel, summarise, type FieldChange } from './redaction';
 
 type AuditEntry = AdminComponents['AuditEntry'];
@@ -50,6 +51,8 @@ export interface AuditRow {
   entity_type: string;
   entity_label: string;
   entity_id: string;
+  /** The record's page, built from checked ids (`links.ts`); null when there is none. */
+  record_href: string | null;
   summary: string;
   changes: readonly FieldChange[];
   request_id: string | null;
@@ -106,6 +109,7 @@ export function toAuditRow(entry: AuditEntry, lookups: AuditLookups = {}): Audit
     entity_type: entry.entity_type,
     entity_label: entityLabel(entry.entity_type),
     entity_id: entry.entity_id,
+    record_href: recordHref(entry),
     summary: summarise(entry),
     changes: fieldChanges(entry),
     request_id: entry.request_id,

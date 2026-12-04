@@ -1,8 +1,8 @@
 import { listAuditLog, listStores, listUsers } from '@/lib/api/admin';
 import type { AdminComponents, AdminError } from '@/lib/api/admin-client';
+import { mayReadAudit } from '@/lib/audit/gate';
 import { auditCsv, toAuditRows } from '@/lib/audit/projection';
-import { parseAuditQuery, toListQuery, toSearch } from '@/lib/audit/query';
-import { visibleHqSections } from '@/lib/nav/navigation';
+import { isSearch, parseAuditQuery, toListQuery, toSearch } from '@/lib/audit/query';
 import { HQ_SECTIONS } from '@/lib/nav/sections';
 import { loadPrincipal } from '@/lib/principal';
 import { isServiceAccount } from '@/lib/roles';
@@ -43,7 +43,7 @@ export async function GET(request: Request): Promise<Response> {
   if (!principal.ok) {
     return json(principal.status === 0 ? 502 : principal.status, principal.error);
   }
-  if (!visibleHqSections(principal.data).some((section) => section.id === 'audit')) {
+  if (!mayReadAudit(principal.data)) {
     return json(403, {
       code: 'forbidden',
       message: `You need the ${REQUIRED} relation on organization:hq to export the audit log.`,
@@ -53,6 +53,16 @@ export async function GET(request: Request): Promise<Response> {
 
   const url = new URL(request.url);
   const query = parseAuditQuery(url.searchParams);
+  // Leaving a filter out would put MORE in the file than was asked for.
+  if (query.invalid.length > 0 || isSearch(query)) {
+    return json(400, {
+      code: 'validation_error',
+      message:
+        query.invalid.length > 0
+          ? `The ${query.invalid.join(', ')} can't be used, so nothing was exported.`
+          : "The export can't filter by action or actor kind yet, so nothing was exported.",
+    });
+  }
 
   const [entries, stores, users] = await Promise.all([
     listAuditLog(toListQuery(query)),
