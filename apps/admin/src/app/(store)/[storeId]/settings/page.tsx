@@ -36,7 +36,11 @@ import {
   type SettingsPermissions,
 } from '@/lib/settings';
 import { mayManageTaxRates } from '@/lib/tax-rates';
-import { mayManageShippingOptions } from '@/lib/shipping-options';
+import {
+  mayManageShippingOptions,
+  storeShippingProvider,
+  type StoreProviderInfo,
+} from '@/lib/shipping-options';
 import {
   CreateShippingOptionForm,
   ShippingOptionsTable,
@@ -131,6 +135,7 @@ export default async function SettingsPage({
 
   const canManageTax = principal.ok && mayManageTaxRates(principal.data, storeId);
   const canManageShipping = principal.ok && mayManageShippingOptions(principal.data, storeId);
+
   const [store, domains, channels, keys, taxRates, categories, shippingOptions] = await Promise.all(
     [
       getStore(storeId),
@@ -143,6 +148,14 @@ export default async function SettingsPage({
       listShippingOptions(storeId),
     ],
   );
+  /*
+   * Which integration live shipping rates would actually come from, for the option hints. Three
+   * states, not two (#977 review): a provider the settings name, the core's own default when they
+   * name none, and "the store could not be read" — which must be SAID rather than guessed at.
+   */
+  const storeProvider: StoreProviderInfo = store.ok
+    ? { read: true, name: storeShippingProvider(store.data.settings) ?? 'manual' }
+    : { read: false };
   // The store's own audit rows (#896 panel, `entity_type: 'store'`): `store.update` carries the
   // changed field names, so a settings change is answerable with "who turned this on".
   const activity = await loadActivity({
@@ -350,6 +363,8 @@ export default async function SettingsPage({
               <ShippingOptionsTable
                 storeId={storeId}
                 options={shippingOptions.data.items}
+                channels={channels.ok ? channels.data.items : []}
+                provider={storeProvider}
                 canManage={canManageShipping}
                 locale={store.ok ? store.data.default_locale : 'en-GB'}
               />

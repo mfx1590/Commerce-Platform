@@ -4,10 +4,16 @@ import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { DataTable } from '@/components/table/data-table';
+import { SelectFilter } from '@/components/table/url-filters';
 import { Badge } from '@/components/ui/badge';
 import type { AdminComponents, AdminError } from '@/lib/api/admin-client';
 import type { TableQuery } from '@/lib/table/query-state';
-import { CHANNEL_LABEL, FEEDS_TABLE_DEFAULTS, FEED_STATUS_TONE } from './feeds-table.config';
+import {
+  CHANNEL_LABEL,
+  FEEDS_TABLE_DEFAULTS,
+  FEED_CHANNELS,
+  FEED_STATUS_TONE,
+} from './feeds-table.config';
 
 type ProductFeed = AdminComponents['ProductFeed'];
 
@@ -95,16 +101,36 @@ export function FeedsTable({
   ];
 
   return (
-    <DataTable<ProductFeed>
-      columns={columns}
-      rows={rows}
-      total={total}
-      query={query}
-      defaults={FEEDS_TABLE_DEFAULTS}
-      getRowId={(row) => row.id}
-      caption="Product feeds"
-      {...(emptyAction === undefined ? {} : { emptyAction })}
-      {...(error === undefined ? {} : { error })}
-    />
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-3">
+        <SelectFilter
+          query={query}
+          defaults={FEEDS_TABLE_DEFAULTS}
+          filterKey="channel"
+          label="Channel"
+          anyLabel="Any channel"
+          options={FEED_CHANNELS.map((c) => ({ value: c, label: CHANNEL_LABEL[c] ?? c }))}
+        />
+        <SelectFilter
+          query={query}
+          defaults={FEEDS_TABLE_DEFAULTS}
+          filterKey="status"
+          label="Status"
+          anyLabel="Any status"
+          options={['draft', 'active', 'paused', 'error'].map((s) => ({ value: s, label: s }))}
+        />
+      </div>
+      <DataTable<ProductFeed>
+        columns={columns}
+        rows={rows}
+        total={total}
+        query={query}
+        defaults={FEEDS_TABLE_DEFAULTS}
+        getRowId={(row) => row.id}
+        caption="Product feeds"
+        {...(emptyAction === undefined ? {} : { emptyAction })}
+        {...(error === undefined ? {} : { error })}
+      />
+    </div>
   );
 }

@@ -2,7 +2,12 @@ import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { ApiStatePanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
-import { publishFeedAction } from '../../_actions';
+import { getStore, listCategories } from '@/lib/api/admin';
+import { MARKETING_PERMISSIONS } from '@/lib/marketing/permissions';
+import { holds } from '@/lib/permissions/rules';
+import { loadPrincipal } from '@/lib/principal';
+import { deleteFeedAction, publishFeedAction, updateFeedAction } from '../../_actions';
+import { DeleteFeed, FeedEditor } from './feed-editor';
 import { getFeed, listFeedItems } from '../../_api';
 import { MarketingNav } from '../../section-nav';
 import { CHANNEL_LABEL, FEED_STATUS_TONE, RENDERABLE_CHANNELS } from '../feeds-table.config';
@@ -23,9 +28,12 @@ export default async function FeedDetailPage({
   params: Promise<{ storeId: string; feedId: string }>;
 }) {
   const { storeId, feedId } = await params;
-  const [result, items] = await Promise.all([
+  const [result, items, store, categories, principal] = await Promise.all([
     getFeed(storeId, feedId),
     listFeedItems(storeId, feedId, { limit: 10 }),
+    getStore(storeId),
+    listCategories(storeId),
+    loadPrincipal(),
   ]);
 
   if (!result.ok) {
@@ -48,6 +56,10 @@ export default async function FeedDetailPage({
 
   const feed = result.data;
   const publish = publishFeedAction.bind(null, storeId, feedId);
+  const save = updateFeedAction.bind(null, storeId, feedId);
+  const remove = deleteFeedAction.bind(null, storeId, feedId);
+  // A convenience: the server checks store_admin on every save and delete.
+  const canAdmin = principal.ok && holds(principal.data, MARKETING_PERMISSIONS.updateFeed, storeId);
 
   return (
     <StoreSectionGuard storeId={storeId} id="marketing">
@@ -159,6 +171,39 @@ export default async function FeedDetailPage({
             )}
           </CardBody>
         </Card>
+
+        {canAdmin && (
+          <Card>
+            <CardHeader
+              title="Edit"
+              description="Every field starts at its current value. Saving checks nobody changed the feed since this page was opened."
+              action={<DeleteFeed name={feed.name} storeId={storeId} remove={remove} />}
+            />
+            <CardBody>
+              {(!store.ok || !categories.ok) && (
+                <p role="alert" className="text-warning mb-2 text-sm">
+                  {!store.ok
+                    ? "The store's currencies and locales could not be read: only the feed's own are offered. "
+                    : ''}
+                  {!categories.ok
+                    ? 'The categories could not be read: none can be chosen by name.'
+                    : ''}
+                </p>
+              )}
+              <FeedEditor
+                feed={feed}
+                currencies={store.ok ? store.data.currencies : []}
+                locales={store.ok ? store.data.locales : []}
+                categories={
+                  categories.ok
+                    ? categories.data.items.map((c) => ({ id: c.id, name: c.name }))
+                    : []
+                }
+                save={save}
+              />
+            </CardBody>
+          </Card>
+        )}
       </div>
     </StoreSectionGuard>
   );
