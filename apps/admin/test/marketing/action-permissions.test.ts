@@ -244,18 +244,25 @@ describe('MARKETING_PERMISSIONS', () => {
   ).replace(/\r\n/g, '\n');
 
   it('are the x-permission admin-api.yaml carries', () => {
-    for (const [operation, { relation }] of Object.entries(MARKETING_PERMISSIONS)) {
+    for (const [operation, { relation, object }] of Object.entries(MARKETING_PERMISSIONS)) {
       const at = spec.indexOf(`operationId: ${operation}\n`);
       expect(at, operation).toBeGreaterThan(-1);
       const permission = /x-permission: \{ relation: (\w+), object: '([^']+)' \}/.exec(
         spec.slice(at, at + 2000),
       );
       expect(permission?.[1], operation).toBe(relation);
-      expect(permission?.[2], operation).toBe('store:{storeId}');
+      expect(permission?.[2], operation).toBe(
+        object === 'organization' ? 'organization:hq' : 'store:{storeId}',
+      );
     }
   });
 
-  it('cover exactly the guarded actions (#925 nine + #870 item 6: D1 four, D2 one)', () => {
-    expect(Object.keys(MARKETING_PERMISSIONS).sort()).toEqual(CASES.map((c) => c.operation).sort());
+  // The three template operations are HQ actions: refused before any call in segment-templates.test.ts.
+  const TEMPLATES = ['createSegmentTemplate', 'updateSegmentTemplate', 'deleteSegmentTemplate'];
+
+  it('cover exactly the guarded actions (#925 nine + #870 item 6: D1 four, D2 one, D3 three)', () => {
+    expect(Object.keys(MARKETING_PERMISSIONS).sort()).toEqual(
+      [...CASES.map((c) => c.operation), ...TEMPLATES].sort(),
+    );
   });
 });

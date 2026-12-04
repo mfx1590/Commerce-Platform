@@ -112,6 +112,17 @@ export const SEGMENT_FIELDS: readonly FieldSpec[] = [
   },
 ] as const;
 
+/**
+ * Not offered in an HQ template (#870 item 6, D3): what these two mean depends on the store it is
+ * copied into. `total_spent_minor` is a bare number of minor units (50000 = EUR 500 or JPY 50 000)
+ * and a customer group belongs to ONE store.
+ */
+const STORE_BOUND_FIELDS: readonly string[] = ['total_spent_minor', 'customer_group_ids'];
+
+export const TEMPLATE_FIELDS: readonly FieldSpec[] = SEGMENT_FIELDS.filter(
+  (spec) => !STORE_BOUND_FIELDS.includes(spec.field),
+);
+
 export const CONSENT_CHANNELS = ['email', 'sms'] as const;
 
 export function specFor(field: string): FieldSpec | undefined {
@@ -141,6 +152,8 @@ export interface DraftPredicate {
    * as that exact instant — the input holds a day only, so converting it back would move it.
    */
   original?: { shown: string; value: string };
+  /** A saved row this form does not edit: shown in words, removable, and sent back exactly. */
+  locked?: SegmentPredicate;
 }
 
 /** A group of rows combined with OR. Groups are combined with AND. */
@@ -170,6 +183,7 @@ function parseList(value: string): string[] {
 
 /** Why a row cannot be converted, for the inline message. `null` means it is fine. */
 export function predicateProblem(row: DraftPredicate, currency: StoreCurrency): string | null {
+  if (row.locked !== undefined) return null;
   const spec = specFor(row.field);
   if (spec === undefined) return 'Unknown field.';
   if (!spec.ops.some((o) => o.op === row.op))
@@ -219,6 +233,7 @@ export function predicateProblem(row: DraftPredicate, currency: StoreCurrency): 
 }
 
 function toPredicate(row: DraftPredicate, currency: StoreCurrency): SegmentPredicate {
+  if (row.locked !== undefined) return row.locked;
   const spec = specFor(row.field)!;
   switch (spec.value) {
     case 'integer':
@@ -316,4 +331,30 @@ export function toDraft(rules: unknown, currency: StoreCurrency): DraftGroup[] {
       },
     ];
   });
+}
+
+/** A template's saved rules as rows: the store-bound ones are locked, the rest are editable. */
+export function toTemplateDraft(rules: SegmentRules): DraftGroup[] {
+  return rules.all.map((group) => ({
+    any: group.any.map((predicate) =>
+      STORE_BOUND_FIELDS.includes(predicate.field)
+        ? { field: predicate.field, op: predicate.op, value: '', locked: predicate }
+        : toDraftRow(predicate, null),
+    ),
+  }));
+}
+
+/**
+ * Whether `next` adds a store-bound row the template does not already have. The form offers none;
+ * this is the same rule for the server action, which anything can call.
+ */
+export function addsStoreBoundRow(next: SegmentRules, stored: SegmentRules): boolean {
+  const key = (p: SegmentPredicate) => JSON.stringify([p.field, p.op, p.value]);
+  const rows = (rules: SegmentRules) =>
+    rules.all
+      .flatMap((group) => group.any)
+      .filter((p) => STORE_BOUND_FIELDS.includes(p.field))
+      .map(key);
+  const had = new Set(rows(stored));
+  return rows(next).some((row) => !had.has(row));
 }

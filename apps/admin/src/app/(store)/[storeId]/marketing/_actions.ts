@@ -15,8 +15,8 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { actionError, toActionResult, type ActionResult } from '@/lib/forms/action-result';
-import { mapServerError } from '@/lib/forms/server-errors';
+import { toActionResult, type ActionResult } from '@/lib/forms/action-result';
+import { readFailure, refuse, UUID } from '@/lib/marketing/action-helpers';
 import {
   budgetCurrencyProblem,
   campaignBulkSkip,
@@ -31,14 +31,13 @@ import {
   selectedCount,
   SEGMENT_STALE_MESSAGE,
   segmentInUseMessage,
-  segmentIsStale,
   segmentNameMatches,
   type RefreshResult,
 } from '@/lib/marketing/segment-edit';
 import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk';
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
 import { CAMPAIGN_FILTER_KEYS } from './campaigns/campaigns-table.config';
-import type { AdminComponents, AdminError } from '@/lib/api/admin-client';
+import type { AdminComponents } from '@/lib/api/admin-client';
 import { getStore } from '@/lib/api/admin';
 import { refuseUnlessPermitted } from '@/lib/permissions/guard';
 import {
@@ -172,8 +171,7 @@ export async function updateSegmentAction(
   }
   const current = await getSegment(storeId, segmentId);
   if (!current.ok) return readFailure(current);
-  if (segmentIsStale(renderedUpdatedAt, current.data.updated_at))
-    return refuse(SEGMENT_STALE_MESSAGE);
+  if (isStale(renderedUpdatedAt, current.data.updated_at)) return refuse(SEGMENT_STALE_MESSAGE);
   const rules = body.rules ?? current.data.rules;
   if (!rulesAreExplicit(rules)) {
     return refuse('The segment’s stored rules could not be read, so nothing was saved.');
@@ -380,28 +378,6 @@ export async function publishFeedAction(
 }
 
 // ------------------------------------------------------------- edit / delete / bulk (#870 item 6, D1)
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function refuse(message: string, field?: string): ActionResult<never> {
-  return actionError(
-    field === undefined
-      ? { fieldErrors: {}, formError: message }
-      : { fieldErrors: { [field]: message }, formError: null },
-  );
-}
-
-function readFailure(result: {
-  ok: false;
-  status: number;
-  error: AdminError;
-}): ActionResult<never> {
-  const failure = { status: result.status, error: result.error };
-  return actionError(
-    mapServerError(failure),
-    failure.status === 401 || failure.status === 403 ? failure : undefined,
-  );
-}
 
 /**
  * Saves the WHOLE campaign (`updateCampaign` replaces every column). The form sends what it was

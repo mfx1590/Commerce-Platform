@@ -23,4 +23,8 @@ export const MARKETING_PERMISSIONS = {
   deleteCampaign: { relation: 'store_admin', object: 'store' },
   updateFeed: { relation: 'store_admin', object: 'store' },
   deleteFeed: { relation: 'store_admin', object: 'store' },
+  // HQ segment templates (#870 item 6, D3): owner on organization:hq.
+  createSegmentTemplate: { relation: 'owner', object: 'organization' },
+  updateSegmentTemplate: { relation: 'owner', object: 'organization' },
+  deleteSegmentTemplate: { relation: 'owner', object: 'organization' },
 } as const satisfies Record<string, PermissionRule>;

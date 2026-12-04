@@ -13,6 +13,8 @@ import {
   specFor,
   toRules,
   type DraftGroup,
+  type FieldSpec,
+  type SegmentPredicate,
   type SegmentRules,
   type StoreCurrency,
 } from './_rules';
@@ -36,9 +38,15 @@ export function RuleBuilder({
   saveLabel = 'Save rules',
   currency,
   onEdit,
+  fields = SEGMENT_FIELDS,
+  describeLocked,
 }: {
   /** The store's default currency; null = not read, and an amount is neither shown nor saved. */
   currency: StoreCurrency;
+  /** The fields offered; a template leaves out the ones that depend on the store. */
+  fields?: readonly FieldSpec[];
+  /** A locked row in words, and what to know about it. */
+  describeLocked?: (predicate: SegmentPredicate) => { text: string; note: string };
   /** Every change of the rows, so the page knows whether the form is dirty. */
   onEdit?: (groups: readonly DraftGroup[]) => void;
   /** The save button ("Create segment" on the new-segment page). */
@@ -122,6 +130,31 @@ export function RuleBuilder({
             {group.any.map((row, rowIndex) => {
               const spec = specFor(row.field);
               const problem = predicateProblem(row, currency);
+              const removeRow = (
+                <button
+                  type="button"
+                  className="text-muted hover:text-ink px-1 py-1 text-xs"
+                  onClick={() => {
+                    const next = structuredClone(groups);
+                    next[groupIndex]!.any.splice(rowIndex, 1);
+                    if (next[groupIndex]!.any.length === 0) next.splice(groupIndex, 1);
+                    update(next);
+                  }}
+                >
+                  Remove
+                </button>
+              );
+              if (row.locked !== undefined) {
+                const said = describeLocked?.(row.locked) ?? { text: spec?.label ?? '', note: '' };
+                return (
+                  <div key={rowIndex} className="flex flex-wrap items-start gap-2">
+                    {rowIndex > 0 ? <span className="text-muted py-2 text-xs">or</span> : null}
+                    <span className="py-1 text-sm">{said.text}</span>
+                    {canEdit ? removeRow : null}
+                    <span className="text-muted py-1 text-xs">{said.note}</span>
+                  </div>
+                );
+              }
               return (
                 <div key={rowIndex} className="flex flex-wrap items-start gap-2">
                   {rowIndex > 0 ? <span className="text-muted py-2 text-xs">or</span> : null}
@@ -137,7 +170,7 @@ export function RuleBuilder({
                       update(next);
                     }}
                   >
-                    {SEGMENT_FIELDS.map((f) => (
+                    {fields.map((f) => (
                       <option key={f.field} value={f.field}>
                         {f.label}
                       </option>
@@ -207,20 +240,7 @@ export function RuleBuilder({
                     />
                   )}
 
-                  {canEdit ? (
-                    <button
-                      type="button"
-                      className="text-muted hover:text-ink px-1 py-1 text-xs"
-                      onClick={() => {
-                        const next = structuredClone(groups);
-                        next[groupIndex]!.any.splice(rowIndex, 1);
-                        if (next[groupIndex]!.any.length === 0) next.splice(groupIndex, 1);
-                        update(next);
-                      }}
-                    >
-                      Remove
-                    </button>
-                  ) : null}
+                  {canEdit ? removeRow : null}
 
                   {problem === null ? (
                     <span className="text-muted py-1 text-xs">
