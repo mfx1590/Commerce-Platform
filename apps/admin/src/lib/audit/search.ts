@@ -44,7 +44,8 @@ export function matchesSearch(
 /**
  * Newest first whatever the order chosen: "the newest 1,000" is the promise. One page after the other,
  * never in parallel. Entries written meanwhile push the rest back, so a page can repeat an entry (dropped by
- * id) but can't skip one; pages read at the same time could. A failed page fails the search.
+ * id) but can't skip one; pages read at the same time could. Only a short page is the end:
+ * the API counts and reads in two steps, so `total` can be behind the rows beside it. A failed page fails the search.
  */
 export async function searchAuditLog(
   query: AuditQuery,
@@ -60,7 +61,7 @@ export async function searchAuditLog(
     if (!result.ok) return result;
     total = result.data.total;
     for (const entry of result.data.items) seen.set(entry.id, entry);
-    more = result.data.items.length === MAX_LIMIT && page * MAX_LIMIT < total;
+    more = result.data.items.length === MAX_LIMIT;
     if (!more) break;
   }
 

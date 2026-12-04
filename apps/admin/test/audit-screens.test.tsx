@@ -418,12 +418,15 @@ describe('HQ · Audit', () => {
     for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
   });
 
-  it('a principal that could not be read is refused too, with no Admin API call', async () => {
-    principalOf.failure = 503;
-    const { container } = render(await AuditPage({ searchParams: searchParams() }));
-    expect(container.textContent).toBe('refused');
-    for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
-  });
+  it.each([401, 503, 0])(
+    'no session (401) or an unreadable principal (%i): refused, with no Admin API call',
+    async (status) => {
+      principalOf.failure = status;
+      const { container } = render(await AuditPage({ searchParams: searchParams() }));
+      expect(container.textContent).toBe('refused');
+      for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
+    },
+  );
 
   it('links each entry to its record and to every change of that record, keeping the zone', async () => {
     api.listAuditLog.mockResolvedValue(
@@ -467,6 +470,30 @@ describe('HQ · Audit', () => {
     expect(screen.getByRole('combobox', { name: 'Rows per page' })).toBeTruthy();
   });
 
+  it('each control is named by its own label alone, never by its options (a screen reader reads the name)', async () => {
+    api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
+    render(await AuditPage({ searchParams: searchParams({ tz: 'UTC' }) }));
+    const form = screen.getByRole('form', { name: 'Audit filters' });
+    const labels = [...form.querySelectorAll('label')];
+    expect(labels.map((label) => label.textContent)).toEqual([
+      'Store',
+      'Entity type',
+      'Entity id',
+      'Actor',
+      'From (day in UTC)',
+      'To (day in UTC)',
+      'Time zone',
+      'Order',
+      'Rows per page',
+      'Action',
+      'Actor kind',
+    ]);
+    for (const label of labels) {
+      expect(label.control).not.toBeNull();
+      expect(within(form).getByLabelText(label.textContent!)).toBe(label.control);
+    }
+  });
+
   it('names people past the first hundred', async () => {
     const people = Array.from({ length: 100 }, (_, index) =>
       user(`00000000-0000-4000-8000-1${String(index).padStart(11, '0')}`, `Person ${index}`),
@@ -477,6 +504,26 @@ describe('HQ · Audit', () => {
     api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
     render(await AuditPage({ searchParams: searchParams() }));
     expect(within(screen.getByRole('table')).getByText('Ada Lovelace')).toBeTruthy();
+  });
+
+  it('a staff list that failed, or is longer than is read, is "Name not read": nobody is called unknown', async () => {
+    api.listAuditLog.mockResolvedValue(pageOf([auditEntry({ actor_id: SERVICE })]));
+    api.listUsers.mockResolvedValueOnce(fail(503));
+    const { unmount } = render(await AuditPage({ searchParams: searchParams() }));
+    expect(screen.getByText('Name not read (00000000)')).toBeTruthy();
+    unmount();
+
+    api.listUsers.mockImplementation(async ({ page }: { page: number }) =>
+      pageOf(
+        Array.from({ length: 100 }, (_, index) =>
+          user(`00000000-0000-4000-8000-${page}${String(index).padStart(11, '0')}`, 'Somebody'),
+        ),
+        800,
+      ),
+    );
+    render(await AuditPage({ searchParams: searchParams() }));
+    expect(api.listUsers).toHaveBeenCalledTimes(1 + 5);
+    expect(screen.getByText('Name not read (00000000)')).toBeTruthy();
   });
 
   describe('a search by action or actor kind', () => {
@@ -634,7 +681,7 @@ describe('HQ · Audit', () => {
 
     it('puts the reader’s own zone in the address on a first visit, keeping the rest', () => {
       nav.search = 'entity_type=product';
-      render(<ZoneField zone={null} className="" />);
+      render(<ZoneField id="tz" zone={null} className="" />);
       expect(nav.replace).toHaveBeenCalledWith(
         `/audit?${new URLSearchParams({ entity_type: 'product', tz: local })}`,
         { scroll: false },
@@ -644,7 +691,7 @@ describe('HQ · Audit', () => {
     it('leaves a zone that is there alone, also one the server refused, so it cannot loop', () => {
       for (const search of ['tz=UTC', 'tz=Mars%2FBase']) {
         nav.search = search;
-        render(<ZoneField zone={null} className="" />);
+        render(<ZoneField id="tz" zone={null} className="" />);
       }
       expect(nav.replace).not.toHaveBeenCalled();
     });

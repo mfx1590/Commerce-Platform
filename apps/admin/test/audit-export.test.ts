@@ -251,6 +251,19 @@ describe('the lines', () => {
     });
   });
 
+  it('the local time tells the two 02:30s of the night the clocks go back apart', () => {
+    const times = [
+      '2026-10-25T00:30:00.000Z',
+      '2026-10-25T01:30:00.000Z',
+      '2026-03-29T01:00:00.000Z',
+    ].map((created_at) => linesOf([entry({ created_at })], 'Europe/Rome')[0]!['time_local']);
+    expect(times).toEqual([
+      '2026-10-25T02:30:00+02:00',
+      '2026-10-25T02:30:00+01:00',
+      '2026-03-29T03:00:00+02:00',
+    ]);
+  });
+
   it('"not recorded" is empty, and a recorded null is the word none', () => {
     const [ship] = linesOf([
       entry({ entity_type: 'order', before: {}, after: { status: 'shipped' } }),
@@ -278,6 +291,16 @@ describe('the lines', () => {
     );
     expect(csv).toContain(`"'=HYPERLINK(""x"",""y"")"`);
     expect(csv).toContain(",'=1+1,");
+  });
+
+  it('a staff list that was not read to its end says so, and does not call anyone unknown', () => {
+    const csv = exportCsv(
+      [entry({ actor_id: PRODUCT })],
+      { ...lookups, staffIncomplete: true },
+      'UTC',
+    );
+    expect(csv).toContain(`,Name not read (30000000),staff,${PRODUCT},`);
+    expect(csv).not.toContain('Unknown staff');
   });
 
   it('tells a service account, the system and an unnamed person apart', () => {
@@ -368,6 +391,53 @@ describe('whole, or refused', () => {
       expect(new Set(ids).size).toBe(ids.length);
       expect(ids.filter((id) => id.startsWith('e'))).toHaveLength(size);
     }
+  });
+
+  // The #1005 review's trace: `created_at` is a transaction's start, so a slow one commits BELOW the newest entries.
+  const landing = (log: AuditEntry[], at: number, size: number) =>
+    log.splice(
+      at,
+      0,
+      ...Array.from({ length: size }, (_, index) =>
+        entry({ id: `late-${index}`, created_at: log[at]!.created_at }),
+      ),
+    );
+
+  it('a batch that lands in the middle of the log pushes nobody out of the file', async () => {
+    const log = logOf(950);
+    const result = await read(
+      '',
+      serving(log, (page) => {
+        if (page === 2) landing(log, 150, 300);
+      }),
+    );
+    if (!result.ok) throw new Error('refused');
+    const ids = new Set(result.data.map((item) => item.id));
+    expect(ids.size).toBe(result.data.length);
+    for (let index = 0; index < 950; index += 1) expect(ids).toContain(`e${index}`);
+  });
+
+  it('near the cap, a batch too large to read past is a refusal: the new entries must not make up the number', async () => {
+    const log = logOf(4950);
+    const page = serving(log, (number) => {
+      if (number === 2) landing(log, 150, 300);
+    });
+    expect(await read('', page)).toMatchObject({
+      ok: false,
+      status: 409,
+      error: { code: 'export_incomplete' },
+    });
+    expect(page).toHaveBeenCalledTimes(52);
+  });
+
+  it('only a short page is the end: a count that is behind its own rows does not end the read', async () => {
+    const good = serving(logOf(250));
+    const page = vi.fn(async (query: Record<string, string | number>) => {
+      const result = await good(query);
+      return { ...result, data: { ...result.data, total: 200 } };
+    });
+    const result = await read('', page);
+    expect(result.ok && result.data.length).toBe(250);
   });
 
   it('fewer than the API counted is refused, not written as if it were all', async () => {

@@ -69,6 +69,11 @@ export interface AuditLookups {
    * id>)", not "Unknown staff", which would claim a lookup that never ran.
    */
   namesWithheld?: boolean;
+  /**
+   * The staff list could not be read, or not to its end: an id that isn't in it is "Name not read", not "Unknown
+   * staff", which reads as a deleted account.
+   */
+  staffIncomplete?: boolean;
 }
 
 const shortId = (id: string) => id.slice(0, 8);
@@ -89,9 +94,13 @@ export function actorLabel(entry: AuditEntry, lookups: AuditLookups = {}): Actor
   const user = lookups.staff?.get(id);
   const service = lookups.isServiceAccount?.(id) === true;
   if (user === undefined) {
-    return lookups.namesWithheld === true
-      ? { name: `Staff (${shortId(id)})`, kind: 'unknown' }
-      : { name: `Unknown staff (${shortId(id)})`, kind: 'unknown' };
+    const label =
+      lookups.namesWithheld === true
+        ? 'Staff'
+        : lookups.staffIncomplete === true
+          ? 'Name not read'
+          : 'Unknown staff';
+    return { name: `${label} (${shortId(id)})`, kind: 'unknown' };
   }
   return { name: user.display_name, kind: service ? 'service' : 'staff' };
 }

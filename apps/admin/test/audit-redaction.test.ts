@@ -460,6 +460,16 @@ describe('formatValue', () => {
     expect(formatValue('   ')).toBe('empty');
   });
 
+  it('never cuts a character in half', () => {
+    for (const before of [117, 118, 119]) {
+      const cut = formatValue('x'.repeat(before) + '𠮷'.repeat(50))!;
+      expect(cut.endsWith('…')).toBe(true);
+      expect(cut.length).toBeLessThanOrEqual(120);
+      // `isWellFormed` is false for half a character.
+      expect((cut as string & { isWellFormed(): boolean }).isWellFormed()).toBe(true);
+    }
+  });
+
   it('cuts a long value instead of wrapping the row, and refuses a structure', () => {
     const long = formatValue('x'.repeat(400));
     expect(long).toHaveLength(120);

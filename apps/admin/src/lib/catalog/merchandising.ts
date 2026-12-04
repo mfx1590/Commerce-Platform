@@ -1,8 +1,8 @@
 /**
  * Search merchandising rules (#870 wave 1 item 5, PR C; Opus review): pure helpers shared by the
  * rules screen and its server actions. One rule per store + scope (a category, or a whole search
- * query); pins (ordered, shown first), boosts (weight 1–100) and buries; enabled; an optional
- * window. `publishMerchandisingRules` replaces the index's rules with every enabled, in-window rule
+ * query); pins (ordered, shown first), boosts (weight 1–100) and buries, which HIDE a product from
+ * that scope's results (`consequence.hide`), never rank it last; enabled; an optional window. `publishMerchandisingRules` replaces the index's rules with every enabled, in-window rule
  * and stamps `published_at` — it answers with counts only, so the per-rule result is read back
  * from the list (see `publishOutcomes`).
  */
@@ -12,6 +12,9 @@ import type { CsvCell } from '../table/csv';
 
 export type MerchandisingRule = AdminComponents['MerchandisingRule'];
 export type MerchandisingScope = AdminComponents['MerchandisingScope'];
+
+/** The storefront's product list does not read published rules yet; the screen says so and links this. */
+export const STOREFRONT_GAP_ISSUE = 'https://github.com/mfx1590/Commerce-Platform/issues/985';
 
 /** The contract's limits (MerchandisingRuleInput). */
 export const PINS_MAX = 50;
@@ -49,19 +52,6 @@ export function ruleState(
   return 'live';
 }
 
-/**
- * Whether the rule changed since it was last published (or was never published): the index does
- * not have it as it is now until the next publish.
- */
-export function unpublishedChange(
-  rule: Pick<MerchandisingRule, 'published_at' | 'updated_at'>,
-): 'never' | 'changed' | null {
-  const published = time(rule.published_at);
-  if (published === null) return 'never';
-  const updated = time(rule.updated_at);
-  return updated !== null && updated > published ? 'changed' : null;
-}
-
 export function scopeLabel(
   scope: MerchandisingScope,
   categoryNames: Readonly<Record<string, string>>,
@@ -73,8 +63,12 @@ export function scopeLabel(
 
 // ---------------------------------------------------------------------------------- filters
 
-/** The filters the rules screen keeps in the URL. The API has none: they apply to its full list. */
-export const RULE_FILTER_KEYS = ['scope', 'state', 'category_id', 'q'] as const;
+/**
+ * The filters of the rules screen. The API has none: they apply to its full list. The text filter
+ * (`q`) is held in the page, never in the address, like every other search term (#946).
+ */
+export const RULE_URL_FILTER_KEYS = ['scope', 'state', 'category_id'] as const;
+export const RULE_FILTER_KEYS = [...RULE_URL_FILTER_KEYS, 'q'] as const;
 
 export function filterRules(
   rules: readonly MerchandisingRule[],
@@ -204,11 +198,20 @@ export function ruleProblems(draft: RuleDraft): Record<string, string> {
   if (draft.boosts.some((b) => !Number.isInteger(b.weight) || b.weight < 1 || b.weight > 100)) {
     problems['boosts'] = 'A boost weight is a whole number from 1 to 100.';
   }
-  const all = [...draft.pins, ...draft.boosts.map((b) => b.product_id), ...draft.buries];
+  const boosted = draft.boosts.map((b) => b.product_id);
+  const all = [...draft.pins, ...boosted, ...draft.buries];
   if (all.some((id) => !UUID.test(id))) problems['form'] = 'A product in the lists is not valid.';
-  else if (new Set(all).size !== all.length) {
-    problems['form'] =
-      'A product is in more than one list (or twice in one): pin, boost or bury it, once.';
+  // What the core refuses, and no more: a product twice in one list, or both pinned and hidden. The
+  // other overlaps are allowed with a warning (`ruleOverlaps`), so every rule it accepts can be saved.
+  else if (draft.pins.some((id) => draft.buries.includes(id))) {
+    problems['form'] = 'A product is both pinned and hidden: keep it in one of the two lists.';
+  }
+  for (const [field, ids] of [
+    ['pins', draft.pins],
+    ['boosts', boosted],
+    ['buries', draft.buries],
+  ] as const) {
+    if (new Set(ids).size !== ids.length) problems[field] ??= 'A product is in this list twice.';
   }
   const startsProblem = instantProblem(draft.starts_at);
   const endsProblem = instantProblem(draft.ends_at);
@@ -311,10 +314,10 @@ export const RULES_CSV_HEADER = [
   'starts_at',
   'ends_at',
   'published_at',
-  'unpublished_change',
+  'never_published',
   'pins',
   'boosts',
-  'buries',
+  'hidden',
 ] as const;
 
 /** One row per rule; products by name (id when the name is not known), in their list order. */
@@ -338,7 +341,7 @@ export function ruleCsvRow(
     utcIso(rule.starts_at),
     utcIso(rule.ends_at),
     utcIso(rule.published_at),
-    unpublishedChange(rule) ?? '',
+    rule.published_at === null,
     rule.pins.map(product).join(' | '),
     rule.boosts.map((b) => `${product(b.product_id)} (${b.weight})`).join(' | '),
     rule.buries.map(product).join(' | '),
@@ -378,4 +381,135 @@ export function publishPreview(
 ): { live: number; skipped: number } {
   const live = rules.filter((rule) => ruleState(rule, now) === 'live').length;
   return { live, skipped: rules.length - live };
+}
+
+// ------------------------------------------------------- the six fields, and what an edit changes
+
+/** Everything an edit can change. The scope is fixed once the rule exists. */
+export type RuleFields = Pick<
+  MerchandisingRule,
+  'pins' | 'boosts' | 'buries' | 'enabled' | 'starts_at' | 'ends_at'
+>;
+export const RULE_FIELD_KEYS = [
+  'pins',
+  'boosts',
+  'buries',
+  'enabled',
+  'starts_at',
+  'ends_at',
+] as const satisfies readonly (keyof RuleFields)[];
+
+export const ruleFields = (rule: RuleFields): RuleFields => ({
+  pins: rule.pins,
+  boosts: rule.boosts,
+  buries: rule.buries,
+  enabled: rule.enabled,
+  starts_at: rule.starts_at,
+  ends_at: rule.ends_at,
+});
+
+/** Whether `value` has the six fields' shapes: a server action's arguments are whatever was posted. */
+export function isRuleFields(value: unknown): value is RuleFields {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  const ids = (x: unknown) => Array.isArray(x) && x.every((id) => typeof id === 'string');
+  const when = (x: unknown) => x === null || typeof x === 'string';
+  return (
+    ids(v['pins']) &&
+    ids(v['buries']) &&
+    Array.isArray(v['boosts']) &&
+    v['boosts'].every(
+      (b: unknown) =>
+        typeof b === 'object' &&
+        b !== null &&
+        typeof (b as Record<string, unknown>)['product_id'] === 'string' &&
+        typeof (b as Record<string, unknown>)['weight'] === 'number',
+    ) &&
+    typeof v['enabled'] === 'boolean' &&
+    when(v['starts_at']) &&
+    when(v['ends_at'])
+  );
+}
+
+/**
+ * One field as text, equal exactly when the field means the same: the pins' order counts, the order of
+ * the other two lists does not, and a time is its instant, however it is written.
+ */
+function fieldKey(fields: RuleFields, key: keyof RuleFields): string {
+  switch (key) {
+    case 'pins':
+      return JSON.stringify(fields.pins);
+    case 'boosts':
+      return JSON.stringify(fields.boosts.map((b) => [b.product_id, b.weight]).sort());
+    case 'buries':
+      return JSON.stringify([...fields.buries].sort());
+    case 'enabled':
+      return String(fields.enabled);
+    default:
+      return String(time(fields[key]) ?? fields[key]);
+  }
+}
+
+/** The fields that differ. Never `updated_at`: a publish moves it without an edit (#986). */
+export const changedRuleFields = (a: RuleFields, b: RuleFields): (keyof RuleFields)[] =>
+  RULE_FIELD_KEYS.filter((key) => fieldKey(a, key) !== fieldKey(b, key));
+
+/** Products this change hides that were not hidden before: it takes them out of customers' results. */
+export const newlyHidden = (before: readonly string[], after: readonly string[]): string[] => [
+  ...new Set(after.filter((id) => !before.includes(id))),
+];
+
+/** Products in two lists the core accepts together, and what that does. */
+export function ruleOverlaps(draft: Pick<RuleFields, 'pins' | 'boosts' | 'buries'>): {
+  id: string;
+  why: string;
+}[] {
+  return draft.boosts.flatMap(({ product_id: id }) =>
+    draft.buries.includes(id)
+      ? [{ id, why: 'is boosted and hidden: hidden wins, the boost does nothing' }]
+      : draft.pins.includes(id)
+        ? [{ id, why: 'is pinned and boosted: the pin already sets its place' }]
+        : [],
+  );
+}
+
+/** What a save changes, in words and product names. A diff of the RULE, not of any search result. */
+export function ruleChanges(
+  before: RuleFields,
+  after: RuleFields,
+  name: (id: string) => string,
+): string[] {
+  const changed = new Set(changedRuleFields(before, after));
+  const out: string[] = [];
+  const gone = (a: readonly string[], b: readonly string[]) => a.filter((id) => !b.includes(id));
+  if (changed.has('pins')) {
+    for (const id of gone(after.pins, before.pins))
+      out.push(`Pinned at ${after.pins.indexOf(id) + 1}: ${name(id)}`);
+    for (const id of gone(before.pins, after.pins)) out.push(`No longer pinned: ${name(id)}`);
+    const kept = after.pins.filter((id) => before.pins.includes(id));
+    if (kept.join() !== before.pins.filter((id) => after.pins.includes(id)).join())
+      out.push(`Pin order: ${after.pins.map(name).join(', ')}`);
+  }
+  if (changed.has('boosts')) {
+    const was = new Map(before.boosts.map((b) => [b.product_id, b.weight]));
+    for (const b of after.boosts) {
+      const old = was.get(b.product_id);
+      if (old === undefined) out.push(`Boosted (${b.weight}): ${name(b.product_id)}`);
+      else if (old !== b.weight)
+        out.push(`Boost weight ${old} → ${b.weight}: ${name(b.product_id)}`);
+      was.delete(b.product_id);
+    }
+    for (const id of was.keys()) out.push(`No longer boosted: ${name(id)}`);
+  }
+  if (changed.has('buries')) {
+    for (const id of newlyHidden(before.buries, after.buries))
+      out.push(`Hidden from this search: ${name(id)}`);
+    for (const id of gone(before.buries, after.buries)) out.push(`No longer hidden: ${name(id)}`);
+  }
+  if (changed.has('enabled')) out.push(after.enabled ? 'Enabled' : 'Disabled');
+  if (changed.has('starts_at'))
+    out.push(`Starts: ${utcLabel(before.starts_at)} → ${utcLabel(after.starts_at)}`);
+  if (changed.has('ends_at'))
+    out.push(`Ends: ${utcLabel(before.ends_at)} → ${utcLabel(after.ends_at)}`);
+  return out;
 }

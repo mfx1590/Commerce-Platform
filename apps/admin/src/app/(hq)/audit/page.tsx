@@ -27,7 +27,7 @@ import { SEARCH_LIMIT, searchAuditLog, type SearchResult } from '@/lib/audit/sea
 import { formatInZone } from '@/lib/audit/zone';
 import { loadPrincipal } from '@/lib/principal';
 import { isServiceAccount } from '@/lib/roles';
-import { pageSizeOptions } from '@/lib/table/page-size';
+import { PAGE_SIZES } from '@/lib/table/page-size';
 import { ExportButton } from './export-button';
 import { ZoneField } from './zone-field';
 
@@ -43,21 +43,18 @@ const EXPORT_RECORD_ISSUE = 'https://github.com/mfx1590/Commerce-Platform/issues
 
 const count = (value: number) => value.toLocaleString('en');
 
-function Field({
-  label,
-  note,
-  children,
-}: {
-  label: string;
-  note?: string;
-  children: React.ReactNode;
-}) {
+/**
+ * The label stands beside its control and names it by id. Around a `<select>` it would hold every option's text,
+ * and a screen reader reads that as the name.
+ */
+function Field({ id, label, children }: { id: string; label: string; children: React.ReactNode }) {
   return (
-    <label className="flex flex-col gap-1 text-xs">
-      <span className="text-muted">{label}</span>
+    <div className="flex flex-col gap-1 text-xs">
+      <label htmlFor={id} className="text-muted">
+        {label}
+      </label>
       {children}
-      {note !== undefined && <span className="text-muted">{note}</span>}
-    </label>
+    </div>
   );
 }
 
@@ -187,8 +184,13 @@ export default async function AuditPage({
               aria-label="Audit filters"
               className="flex flex-wrap items-end gap-3"
             >
-              <Field label="Store">
-                <select name="store_id" defaultValue={query.storeId ?? ''} className={INPUT}>
+              <Field id="audit-store_id" label="Store">
+                <select
+                  id="audit-store_id"
+                  name="store_id"
+                  defaultValue={query.storeId ?? ''}
+                  className={INPUT}
+                >
                   <option value="">All stores</option>
                   {[...lookups.stores].map(([id, label]) => (
                     <option key={id} value={id}>
@@ -197,8 +199,13 @@ export default async function AuditPage({
                   ))}
                 </select>
               </Field>
-              <Field label="Entity type">
-                <select name="entity_type" defaultValue={query.entityType ?? ''} className={INPUT}>
+              <Field id="audit-entity_type" label="Entity type">
+                <select
+                  id="audit-entity_type"
+                  name="entity_type"
+                  defaultValue={query.entityType ?? ''}
+                  className={INPUT}
+                >
                   <option value="">All types</option>
                   {AUDITED_ENTITY_TYPES.map((type) => (
                     <option key={type} value={type}>
@@ -207,8 +214,9 @@ export default async function AuditPage({
                   ))}
                 </select>
               </Field>
-              <Field label="Entity id">
+              <Field id="audit-entity_id" label="Entity id">
                 <input
+                  id="audit-entity_id"
                   type="text"
                   name="entity_id"
                   defaultValue={query.entityId ?? ''}
@@ -216,8 +224,13 @@ export default async function AuditPage({
                   className={`${INPUT} font-mono`}
                 />
               </Field>
-              <Field label="Actor">
-                <select name="actor_id" defaultValue={query.actorId ?? ''} className={INPUT}>
+              <Field id="audit-actor_id" label="Actor">
+                <select
+                  id="audit-actor_id"
+                  name="actor_id"
+                  defaultValue={query.actorId ?? ''}
+                  className={INPUT}
+                >
                   <option value="">Anyone</option>
                   {[...lookups.staff.values()].map((user) => (
                     <option key={user.id} value={user.id}>
@@ -227,24 +240,36 @@ export default async function AuditPage({
                   ))}
                 </select>
               </Field>
-              <Field label={`From (day in ${zone})`}>
-                <input type="date" name="from" defaultValue={query.from ?? ''} className={INPUT} />
+              <Field id="audit-from" label={`From (day in ${zone})`}>
+                <input
+                  id="audit-from"
+                  type="date"
+                  name="from"
+                  defaultValue={query.from ?? ''}
+                  className={INPUT}
+                />
               </Field>
-              <Field label={`To (day in ${zone})`}>
-                <input type="date" name="to" defaultValue={query.to ?? ''} className={INPUT} />
+              <Field id="audit-to" label={`To (day in ${zone})`}>
+                <input
+                  id="audit-to"
+                  type="date"
+                  name="to"
+                  defaultValue={query.to ?? ''}
+                  className={INPUT}
+                />
               </Field>
-              <Field label="Time zone">
-                <ZoneField zone={query.zone} className={INPUT} />
+              <Field id="audit-tz" label="Time zone">
+                <ZoneField id="audit-tz" zone={query.zone} className={INPUT} />
               </Field>
-              <Field label="Order">
-                <select name="order" defaultValue={query.order} className={INPUT}>
+              <Field id="audit-order" label="Order">
+                <select id="audit-order" name="order" defaultValue={query.order} className={INPUT}>
                   <option value="desc">Newest first</option>
                   <option value="asc">Oldest first</option>
                 </select>
               </Field>
-              <Field label="Rows per page">
-                <select name="limit" defaultValue={query.limit} className={INPUT}>
-                  {pageSizeOptions(query.limit).map((size) => (
+              <Field id="audit-limit" label="Rows per page">
+                <select id="audit-limit" name="limit" defaultValue={query.limit} className={INPUT}>
+                  {PAGE_SIZES.map((size) => (
                     <option key={size} value={size}>
                       {size}
                     </option>
@@ -255,8 +280,13 @@ export default async function AuditPage({
                 <legend className="text-muted px-1 text-xs">
                   Searches the newest {count(SEARCH_LIMIT)} matching entries
                 </legend>
-                <Field label="Action">
-                  <select name="action" defaultValue={query.action ?? ''} className={INPUT}>
+                <Field id="audit-action" label="Action">
+                  <select
+                    id="audit-action"
+                    name="action"
+                    defaultValue={query.action ?? ''}
+                    className={INPUT}
+                  >
                     <option value="">Any action</option>
                     {Object.keys(AUDITED_ACTIONS).map((action) => (
                       <option key={action} value={action}>
@@ -265,8 +295,13 @@ export default async function AuditPage({
                     ))}
                   </select>
                 </Field>
-                <Field label="Actor kind">
-                  <select name="actor_kind" defaultValue={query.actorKind ?? ''} className={INPUT}>
+                <Field id="audit-actor_kind" label="Actor kind">
+                  <select
+                    id="audit-actor_kind"
+                    name="actor_kind"
+                    defaultValue={query.actorKind ?? ''}
+                    className={INPUT}
+                  >
                     <option value="">Any kind</option>
                     {ACTOR_KINDS.map((kind) => (
                       <option key={kind} value={kind}>

@@ -431,11 +431,11 @@ makes the product visible to shoppers, archive because `DELETE` is the verb even
 contract archives rather than hard-deletes — and both render what the server returned (`status`,
 `published_at`). Variants are created deliberately from the gap between the option matrix and what
 exists (one button per row, or "Create all N"), and edited inline (SKU, title, price per currency).
-`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / bury per category or
-search query) with URL filters over the full list the API returns, an editor that picks products
+`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / hide per category or
+search query) with filters over the full list the API returns, an editor that picks products
 by name, bulk enable / disable / delete, a CSV, and "Publish to search", which reports each rule
 from the list read back afterwards (the API answers with counts only) and says when its counts
-disagree. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
+disagree; see "Merchandising rules: what they do" below. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
 rather than dropping it, and is the source of the category picker.
 
 Every catalog mutation is a server action that calls the Admin API, which re-checks the operation's
@@ -1265,7 +1265,8 @@ same helpers, so "export what I am looking at" is true rather than nearly true.
 - **A filter that can't be used stops the read** and is named. Leaving it out would show more than was asked for.
 - **Days are days of the chosen zone** (`tz` in the address; the browser's own zone is put there on a first
   visit). A day runs to the **first instant of the next one**: the log keeps microseconds and the API compares
-  with `<=`, so `23:59:59.999` would lose entries. The zone name is resolved and must be in the runtime's own list
+  with `<=`, so `23:59:59.999` would lose entries. The price, accepted: an entry at exactly midnight
+  shows in both days. An audit view may repeat an entry and may not skip one. The zone name is resolved and must be in the runtime's own list
   (`zone.ts`). Every row also shows the exact UTC instant.
 - **Action and actor kind are a bounded search** (`search.ts`): the API has no parameter for either (#1001). It
   reads the newest 1,000 entries that match the other filters, says how far it looked, and continues from the
@@ -1283,8 +1284,9 @@ stricter than the screen.
   field on the screen never adds it to the file. Left out although the screen shows them: promotion codes, and text
   staff typed (names of campaigns, segments, price lists and feeds; a product's subtitle). Staff names are in it; a
   customer who acted is neither named nor identified.
-- **Whole or refused.** It reads every entry the filters cover, at most 5,000. Over that, or when fewer were read than
-  the API counted, or when a page fails, there is no file. For action and actor kind the 5,000 counts entries read.
+- **Whole or refused.** It reads every entry the filters cover, at most 5,000. Over that, or when the
+  end was not reached, or when a page fails, there is no file. **Only a short page is the end.** A count is not: `created_at`
+  can be the start of a slow transaction, so new entries can land in the middle of the read and make up the number. For action and actor kind the 5,000 counts entries read.
 - **The route checks for itself, in this order,** before any Admin API call: started here, allowed, understood. A
   route handler is not a screen: the section guard does nothing for a typed address (#896 review), so a handler that
   serves a screen's data needs the screen's gate written out again.
@@ -1559,3 +1561,26 @@ It is **never written to the URL**, so it doesn't land in browser history or in 
     logs are configured.
   - If ALB access logs are ever turned on, they record full request lines. That is one more reason to keep
     personal data out of URLs.
+
+## Merchandising rules: what they do (follow-up to #963)
+
+`test/merchandising-drift.test.ts` pins each of these to the core's source. When one of its GAP tests fails,
+the core was fixed: change the screen's words too.
+
+- **The storefront's product list does not read the rules yet** (#985). A publish changes the search index only;
+  the screen says so and links the issue.
+- **Buried means hidden**, not ranked last: the core sends `consequence.hide`. Saving a rule that newly hides a
+  product asks first, by name, and the action recomputes that list and refuses any other.
+- **A rule with a start ahead does not start by itself** (#987): a publish leaves it out, and nothing publishes
+  later. The rule and the editor say to publish again after it starts.
+- **"Changed since the last publish" is not shown** (#986): a publish moves `updated_at` past `published_at`,
+  so the API cannot tell an edit from a publish.
+- **Two people cannot overwrite each other.** An edit sends the six fields it was opened with; the action reads the
+  rule again and refuses when any of them moved, then sends the whole fresh rule with only the edited fields
+  changed. It compares fields and never `updated_at`, because of #986. The API has no conditional write, so a
+  change landing between that read and the PATCH is not caught.
+- **The form refuses only what the core refuses:** a product twice in one list, or both pinned and hidden. Pin +
+  boost and boost + hide are allowed with a warning.
+- **No ranked preview** (#990) and no history (#988): the core has neither. "What this save changes" is a diff of the
+  rule.
+- **"Query contains" is never in the address** (as #946); a reload clears it.

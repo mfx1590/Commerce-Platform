@@ -136,7 +136,10 @@ export function formatValue(value: unknown): string | null {
   if (typeof value === 'string') {
     const text = value.replace(/\s+/g, ' ').trim();
     if (text === '') return 'empty';
-    return text.length > MAX_VALUE_LENGTH ? `${text.slice(0, MAX_VALUE_LENGTH - 1)}…` : text;
+    if (text.length <= MAX_VALUE_LENGTH) return text;
+    // Never between the two halves of one character (an emoji, a rare kanji).
+    const cut = text.slice(0, MAX_VALUE_LENGTH - 1).replace(/[\uD800-\uDBFF]$/, '');
+    return `${cut}…`;
   }
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   // Objects and arrays: exactly where an unreviewed body would hide. Never rendered.

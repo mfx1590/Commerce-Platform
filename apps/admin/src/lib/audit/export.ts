@@ -153,9 +153,12 @@ const refusal = (status: number, code: string, message: string, details?: object
 /**
  * Every entry the filters match, or a refusal; never a part.
  *
- * Read newest first, one page after the other. The log only grows, so an entry written meanwhile pushes the
- * rest back: a page can repeat an entry (dropped by id) and can't skip one. What the API counted when the read
- * began must all be there at the end. An entry newer than the first page is simply not in the file.
+ * Read newest first, one page after the other, until a SHORT page. That is the only proof of the end. The log only
+ * grows, so whatever is written meanwhile pushes the rest back: a page can repeat an entry (dropped by id) and can't
+ * skip one. New entries don't all land on top: `created_at` can be the start of a slow transaction, so a batch can
+ * appear in the middle of what is being read. A count can't end the read (it may be behind the rows beside it), and
+ * it can't prove the read whole (new entries make up the number). Every entry there when the read began is in the
+ * file; one written during it may be.
  */
 export async function readForExport(
   asked: AuditQuery,
@@ -167,7 +170,7 @@ export async function readForExport(
   const filters = { ...toListQuery(query), order: 'desc', limit: MAX_LIMIT };
   const seen = new Map<string, AuditEntry>();
   let expected = 0;
-  // Two pages to spare for entries written while reading.
+  // The empty page after exactly the cap, and one to spare for entries written while reading.
   const lastPage = EXPORT_ENTRY_CAP / MAX_LIMIT + 2;
   for (let page = 1; ; page += 1) {
     const result = await readPage({ ...filters, page });
@@ -185,8 +188,17 @@ export async function readForExport(
       }
     }
     for (const entry of items) seen.set(entry.id, entry);
-    if (items.length < MAX_LIMIT || page * MAX_LIMIT >= total || page === lastPage) break;
+    if (items.length < MAX_LIMIT) break;
+    if (page === lastPage) {
+      return refusal(
+        409,
+        'export_incomplete',
+        'The log grew too fast to be read to its end, so nothing was exported. Try again, or choose an end day that is over.',
+        { read: seen.size, expected },
+      );
+    }
   }
+  // Can't happen with a log that only grows. If it does, the file would be short.
   if (seen.size < expected) {
     return refusal(
       409,
