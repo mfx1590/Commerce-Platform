@@ -11,7 +11,7 @@
  * reaches a rendered change or a CSV cell, the body leaked.
  */
 import { describe, expect, it } from 'vitest';
-import { auditCsv, csvCell, toAuditRow, type AuditRow } from '@/lib/audit/projection';
+import { toAuditRow } from '@/lib/audit/projection';
 import {
   NEVER_SHOW,
   SAFE_VALUE_FIELDS,
@@ -530,34 +530,5 @@ describe('the projected row is what crosses to the browser', () => {
     const actor = toAuditRow(entry()).actor;
     expect(actor.kind).toBe('unknown');
     expect(actor.name).toBe('Unknown staff (00000000)');
-  });
-});
-
-describe('CSV export', () => {
-  const row = (over: Partial<AuditRow> = {}): AuditRow => ({
-    ...toAuditRow(entry({ before: { title: 'a' }, after: { title: 'b' } })),
-    ...over,
-  });
-
-  it('writes the visible columns and never a body', () => {
-    const csv = auditCsv([
-      toAuditRow(entry({ before: { secret_note: MARKER }, after: { secret_note: `${MARKER}!` } })),
-    ]);
-    expect(csv).not.toContain(MARKER);
-    expect(csv.split('\r\n')[0]).toContain('summary,changed_fields');
-    expect(csv).toContain('secret_note');
-  });
-
-  it('quotes separators and neutralises a formula', () => {
-    expect(csvCell('plain')).toBe('plain');
-    expect(csvCell('a,b')).toBe('"a,b"');
-    expect(csvCell('say "hi"')).toBe('"say ""hi"""');
-    // A product title is whatever somebody typed; a CSV is how it becomes a formula elsewhere.
-    expect(csvCell('=1+1')).toBe("'=1+1");
-    expect(csvCell('@SUM(A1)')).toBe("'@SUM(A1)");
-  });
-
-  it('labels an organization-level row rather than leaving the store blank', () => {
-    expect(auditCsv([row({ store_id: null, store_label: null })])).toContain('organization');
   });
 });

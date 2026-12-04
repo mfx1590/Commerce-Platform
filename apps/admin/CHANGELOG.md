@@ -2041,3 +2041,16 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   millisecond of a day is in that day.
 - The export of a page refuses the two new filters until part 2, so it never holds more than was asked for.
 - Tests: `audit-query` and `audit-drift` (new), `audit-screens`, `audit-export-route`; e2e `audit.spec.ts`.
+
+### Changed — #870 wave 1 item 3, follow-ups to #896: the audit export (part 2)
+
+- **The whole filtered range**, not one page: at most 5,000 entries, and nothing at all when there are more or when not
+  every entry could be read. It also filters by action and actor kind.
+- **New format:** one line per changed field with its values before and after, the time in UTC and in the chosen zone,
+  and the ids of the store, the actor and the entry. The old columns `time`, `actor_type`, `summary` and
+  `changed_fields` are gone.
+- **Fewer values than the screen,** from a list of its own: no promotion codes and no names staff typed for campaigns,
+  segments, price lists and feeds.
+- **Another site can't start it** (`Sec-Fetch-Site`; `Referer` in a browser without it).
+- The button says why an export was refused, and that the download is not itself recorded yet (#1003).
+- Tests: `audit-export` and `same-origin` (new), `audit-export-route`, `audit-screens`.

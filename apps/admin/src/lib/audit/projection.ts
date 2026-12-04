@@ -4,7 +4,8 @@
  * `AuditRow` is what crosses into a `'use client'` table (src/lib/client-safe.ts: a client
  * component never takes a contract record). It has **no `before`/`after`** by construction — the
  * raw bodies are reduced to `FieldChange[]` on the server and the blobs are left behind, so
- * nothing unreviewed can reach the browser's Flight payload or a CSV file.
+ * nothing unreviewed can reach the browser's Flight payload. The CSV has its own, narrower projection
+ * (`export.ts`).
  *
  * Pure: no `next/*`, no I/O.
  */
@@ -121,59 +122,4 @@ export function toAuditRows(
   lookups: AuditLookups = {},
 ): AuditRow[] {
   return entries.map((entry) => toAuditRow(entry, lookups));
-}
-
-// ---------------------------------------------------------------------------- CSV
-
-/** The visible columns, in the order the table shows them. */
-export const CSV_COLUMNS = [
-  'time',
-  'store',
-  'actor',
-  'actor_type',
-  'action',
-  'entity_type',
-  'entity_id',
-  'summary',
-  'changed_fields',
-  'request_id',
-] as const;
-
-/**
- * RFC 4180 quoting, plus the spreadsheet guard: a cell beginning `=`, `+`, `-` or `@` is prefixed
- * with an apostrophe so Excel and Sheets treat it as text rather than a formula. An audit log is
- * attacker-influenced input (a product title is whatever someone typed), and a CSV export is the
- * classic way that becomes a formula in someone else's spreadsheet.
- */
-export function csvCell(value: string): string {
-  const guarded = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return /[",\n\r]/.test(guarded) ? `"${guarded.replaceAll('"', '""')}"` : guarded;
-}
-
-/**
- * The visible columns as CSV — the redacted summary and the changed field NAMES, never a
- * `before`/`after` body. An export is the easiest way for an unreviewed blob to end up in a
- * spreadsheet, so the rows it writes are the same `AuditRow`s the table renders.
- */
-export function auditCsv(rows: readonly AuditRow[]): string {
-  const lines = [CSV_COLUMNS.join(',')];
-  for (const row of rows) {
-    lines.push(
-      [
-        row.created_at,
-        row.store_label ?? 'organization',
-        row.actor.name,
-        row.actor.kind,
-        row.action,
-        row.entity_type,
-        row.entity_id,
-        row.summary,
-        row.changes.map((change) => change.field).join(' '),
-        row.request_id ?? '',
-      ]
-        .map(csvCell)
-        .join(','),
-    );
-  }
-  return `${lines.join('\r\n')}\r\n`;
 }
