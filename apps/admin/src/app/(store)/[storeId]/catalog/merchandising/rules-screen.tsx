@@ -11,13 +11,14 @@ import { Button } from '@/components/ui/button';
 import {
   filterRules,
   publishPreview,
+  publishShown,
   RULE_STATE_LABEL,
   RULES_CSV_HEADER,
   ruleCsvRow,
   ruleState,
   scopeLabel,
   sortRules,
-  unpublishedChange,
+  STOREFRONT_GAP_ISSUE,
   utcLabel,
   type MerchandisingRule,
   type PublishReport,
@@ -105,7 +106,10 @@ export function RulesScreen({
       ref.title ?? `(deleted product ${id.slice(0, 8)})`,
     ]),
   );
-  const shown = sortRules(filterRules(rules, filters, now), categoryNames);
+  // Held here, never in the address (#946): a reload drops it.
+  const [q, setQ] = useState('');
+  const allFilters: Record<string, string> = q.trim() === '' ? filters : { ...filters, q };
+  const shown = sortRules(filterRules(rules, allFilters, now), categoryNames);
   const shownIds = shown.map((rule) => rule.id);
   const [selection, setSelection] = useState<Selection>(EMPTY_SELECTION);
   const [editing, setEditing] = useState<MerchandisingRule | 'new' | null>(null);
@@ -125,7 +129,7 @@ export function RulesScreen({
     category_id: { label: 'Category', value: (id) => categoryNames[id] ?? id },
     q: { label: 'Query contains' },
   };
-  const filtered = Object.keys(filters).length > 0;
+  const filtered = Object.keys(allFilters).length > 0;
 
   if (editing !== null) {
     return (
@@ -144,6 +148,23 @@ export function RulesScreen({
 
   return (
     <div className="space-y-4">
+      <p
+        role="note"
+        aria-label="Storefront gap"
+        className="border-warning/30 bg-warning/5 rounded-md border px-3 py-2 text-sm"
+      >
+        These rules are published to the search index. The storefront’s product list does not read
+        them yet, so shoppers do not see their effect (
+        <a
+          href={STOREFRONT_GAP_ISSUE}
+          target="_blank"
+          rel="noreferrer"
+          className="text-accent hover:underline"
+        >
+          issue #985
+        </a>
+        ).
+      </p>
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex items-center gap-2 text-sm">
           <span className="text-muted">Scope</span>
@@ -190,13 +211,11 @@ export function RulesScreen({
         <label className="flex items-center gap-2 text-sm">
           <span className="text-muted">Query contains</span>
           <input
-            defaultValue={filters['q'] ?? ''}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') setFilter('q', e.currentTarget.value.trim());
-            }}
-            onBlur={(e) => {
-              if (e.currentTarget.value.trim() !== (filters['q'] ?? ''))
-                setFilter('q', e.currentTarget.value.trim());
+            value={q}
+            autoComplete="off"
+            onChange={(e) => {
+              setQ(e.currentTarget.value);
+              setSelection(EMPTY_SELECTION);
             }}
             className={control}
           />
@@ -232,7 +251,9 @@ export function RulesScreen({
         {shown.length} of {rules.length} {rules.length === 1 ? 'rule' : 'rules'}
         {filtered ? ' match the filters' : ''}. The Admin API returns every rule at once (no
         filters, no paging): the filters apply to that full list. A preview of the ranked search
-        result for a rule is not available (no operation).
+        result for a rule is not available (no operation). “Query contains” is not kept in the
+        address: a reload clears it. Whether a rule was edited after its last publish is not shown:
+        the API cannot tell the two apart yet (#986).
       </p>
       {categoriesError !== null && (
         <p role="alert" className="text-warning text-sm">
@@ -247,7 +268,13 @@ export function RulesScreen({
       )}
 
       {canAdmin && (
-        <PublishPanel storeId={storeId} rules={rules} now={now} categoryNames={categoryNames} />
+        <PublishPanel
+          storeId={storeId}
+          rules={sortRules(rules, categoryNames)}
+          now={now}
+          categoryNames={categoryNames}
+          productNames={productNames}
+        />
       )}
 
       {canAdmin && selection.mode === 'rows' && selection.ids.size > 0 && (
@@ -264,7 +291,7 @@ export function RulesScreen({
               label={label}
               noun={{ one: 'rule', many: 'rules' }}
               selection={selection}
-              filters={filters}
+              filters={allFilters}
               filterNames={filterNames}
               run={(sent) => bulkRulesAction(storeId, sent, kind)}
               onClose={() => setSelection(EMPTY_SELECTION)}
@@ -272,7 +299,7 @@ export function RulesScreen({
               question={(_, words) =>
                 kind === 'delete'
                   ? `Delete ${words}? They leave the index on the next publish; this cannot be undone.`
-                  : `${label} ${words}? Shoppers see the change after the next publish.`
+                  : `${label} ${words}? The search index changes on the next publish.`
               }
             />
           ))}
@@ -282,7 +309,7 @@ export function RulesScreen({
       {shown.length === 0 ? (
         <p className="text-muted text-sm">
           {rules.length === 0
-            ? 'No rules yet. A rule pins, boosts or buries products for one category or one search query.'
+            ? 'No rules yet. A rule pins, boosts or hides products for one category or one search query.'
             : 'No rule matches these filters.'}
         </p>
       ) : (
@@ -302,7 +329,7 @@ export function RulesScreen({
               )}
               <th>Scope</th>
               <th>State</th>
-              <th>Pins / boosts / buries</th>
+              <th>Pins / boosts / hidden</th>
               <th>Window</th>
               <th>Published</th>
               {canAdmin && <th className="sr-only">Edit</th>}
@@ -312,7 +339,6 @@ export function RulesScreen({
             {shown.map((rule) => {
               const label = scopeLabel(rule.scope, categoryNames);
               const state = ruleState(rule, now);
-              const change = unpublishedChange(rule);
               const trouble = productTrouble(rule, products);
               return (
                 <tr key={rule.id} className="border-line border-t align-top">
@@ -332,6 +358,11 @@ export function RulesScreen({
                   </td>
                   <td className="py-2">
                     <Badge tone={STATE_TONE[state]}>{RULE_STATE_LABEL[state]}</Badge>
+                    {state === 'scheduled' && (
+                      <div className="text-muted text-xs">
+                        Publish again after {utcLabel(rule.starts_at)}
+                      </div>
+                    )}
                   </td>
                   <td className="py-2">
                     {rule.pins.length} / {rule.boosts.length} / {rule.buries.length}
@@ -343,8 +374,7 @@ export function RulesScreen({
                   </td>
                   <td className="py-2 text-xs">
                     <div className="text-muted">{utcLabel(rule.published_at)}</div>
-                    {change === 'never' && <Badge tone="warning">never published</Badge>}
-                    {change === 'changed' && <Badge tone="warning">changed since</Badge>}
+                    {rule.published_at === null && <Badge tone="warning">never published</Badge>}
                   </td>
                   {canAdmin && (
                     <td className="py-2 text-right">
@@ -368,16 +398,30 @@ export function RulesScreen({
   );
 }
 
+/** Why a rule is left out of a publish made now. */
+function leftOut(rule: MerchandisingRule, state: RuleState): string {
+  if (state === 'scheduled')
+    return `starts ${utcLabel(rule.starts_at)}: NOT in this publish. Publish again after it starts.`;
+  if (state === 'ended') return `ended ${utcLabel(rule.ends_at)}`;
+  return 'disabled';
+}
+
+/**
+ * Publish, confirmed against the list it shows: every rule by name, the products each one hides, and every
+ * rule that does NOT go out. What was shown is sent along, and the action refuses when it is no longer true.
+ */
 function PublishPanel({
   storeId,
   rules,
   now,
   categoryNames,
+  productNames,
 }: {
   storeId: string;
   rules: readonly MerchandisingRule[];
   now: Date;
   categoryNames: Readonly<Record<string, string>>;
+  productNames: Readonly<Record<string, string>>;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -388,7 +432,9 @@ function PublishPanel({
     refusal?: ActionRefusalInfo | undefined;
   } | null>(null);
   const preview = publishPreview(rules, now);
-  const pendingChanges = rules.filter((rule) => unpublishedChange(rule) !== null).length;
+  const never = rules.filter((rule) => rule.published_at === null).length;
+  const goesOut = rules.filter((rule) => ruleState(rule, now) === 'live');
+  const stays = rules.filter((rule) => ruleState(rule, now) !== 'live');
   const labels = Object.fromEntries(
     rules.map((rule) => [rule.id, scopeLabel(rule.scope, categoryNames)]),
   );
@@ -400,8 +446,7 @@ function PublishPanel({
           A publish now puts <strong>{preview.live}</strong> live{' '}
           {preview.live === 1 ? 'rule' : 'rules'} in the search index and skips {preview.skipped}{' '}
           (disabled, not started or ended); it replaces what the index has.
-          {pendingChanges > 0 &&
-            ` ${pendingChanges} ${pendingChanges === 1 ? 'rule has' : 'rules have'} changes shoppers do not see yet.`}
+          {never > 0 && ` ${never} ${never === 1 ? 'rule was' : 'rules were'} never published.`}
         </p>
         {!asking && (
           <Button size="sm" disabled={pending} onClick={() => setAsking(true)}>
@@ -410,14 +455,39 @@ function PublishPanel({
         )}
       </div>
       {asking && (
-        <div
-          role="alertdialog"
-          aria-label="Publish to search?"
-          className="flex flex-wrap items-center gap-2 text-sm"
-        >
-          <span>
+        <div role="alertdialog" aria-label="Publish to search?" className="space-y-2 text-sm">
+          <p className="font-medium">
             Replace the index&apos;s rules with these {preview.live}? Deleted rules leave the index.
-          </span>
+          </p>
+          <ul aria-label="Goes out" className="max-h-64 list-disc space-y-1 overflow-y-auto pl-5">
+            {goesOut.map((rule) => (
+              <li key={rule.id}>
+                {labels[rule.id]}
+                {rule.buries.length > 0 && (
+                  <span className="text-warning">
+                    {' '}
+                    — hidden from this search:{' '}
+                    {rule.buries.map((id) => productNames[id] ?? id).join(', ')}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {stays.length > 0 && (
+            <>
+              <p className="font-medium">Not in this publish:</p>
+              <ul
+                aria-label="Not in this publish"
+                className="text-muted max-h-40 list-disc space-y-1 overflow-y-auto pl-5"
+              >
+                {stays.map((rule) => (
+                  <li key={rule.id}>
+                    {labels[rule.id]}: {leftOut(rule, ruleState(rule, now))}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <Button
             size="sm"
             disabled={pending}
@@ -428,7 +498,7 @@ function PublishPanel({
               startTransition(async () => {
                 let result: Awaited<ReturnType<typeof publishRulesAction>>;
                 try {
-                  result = await publishRulesAction(storeId);
+                  result = await publishRulesAction(storeId, publishShown(rules, now));
                 } catch {
                   setFailure({
                     message:
@@ -440,6 +510,8 @@ function PublishPanel({
                 setAsking(false);
                 if (result.status !== 'success') {
                   setFailure({ message: result.formError, refusal: result.refusal });
+                  // The list may be out of date: show the one the next confirmation will be about.
+                  router.refresh();
                   return;
                 }
                 setReport(result.data);

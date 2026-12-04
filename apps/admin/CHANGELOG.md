@@ -1894,6 +1894,30 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - A `support` reader has no way to reach a bundle from anywhere on the page: asserted by href, not
     only by the panel being absent.
 
+### Fixed — #870 item 5, follow-up to #963: merchandising rules say and do what the core does
+
+- **Wording:** a buried product is "Hidden from this search" (it read "Shown last."), and hiding one asks first, by
+  name. A banner says the storefront's product list does not read the rules yet (#985). A future-dated rule says it
+  needs another publish (#987). "Changed since" is gone: it was true of every rule just published (#986).
+- **Lost updates:** an edit is refused when any of the rule's six fields moved since it was opened; what is sent is the
+  fresh rule with the edits on it.
+- **Before saving:** "What this save changes", in product names.
+- **Bulk on ticked rules** reads the rules once: one already enabled or disabled is skipped, one deleted meanwhile is
+  said, and every result has its name.
+- **Overlaps the core accepts** (pin + boost, boost + hide) can be saved, with a warning.
+- **"Query contains"** is held in the page, not in the address.
+- CSV: `buries` is now `hidden`; `unpublished_change` is now `never_published`.
+- Tests: `merchandising-drift` (7, new) pins every claim to the core's source; the actions, screen and time-zone suites
+  updated. `catalog-attributes`: the one import left inside a test is at module top (#947).
+
+### Added — #870 item 5, follow-up to #963, part 2: a publish is bound to the rules it showed
+
+- The publish dialog lists the rules that go out by name, with the products each one hides, and the rules that do not
+  go out with the reason ("starts …: NOT in this publish").
+- `publishRulesAction` takes that list, reads the rules again and publishes nothing when a rule was added, deleted or
+  changed, or started or ended, since. It compares fields and states, never `updated_at` (#986).
+- After a refusal the list is read again, so the next confirmation is about what is there.
+
 ### Added — #870 wave 1 item 2: bulk customer-group assignment and bulk promotion enable / disable
 
 - **Assign a customer group to a selection** on Store › Customers, and **enable or disable

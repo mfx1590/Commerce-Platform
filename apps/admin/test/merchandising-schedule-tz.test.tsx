@@ -99,7 +99,7 @@ describe('schedule times in a non-UTC zone', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Enabled' }));
     await user.click(screen.getByRole('button', { name: 'Save rule' }));
     expect(actions.updateRuleAction).toHaveBeenCalledTimes(1);
-    const sent = actions.updateRuleAction.mock.calls[0]![2];
+    const sent = actions.updateRuleAction.mock.calls[0]![3];
     expect(sent.starts_at).toBe(STARTS);
     expect(sent.ends_at).toBe(ENDS);
     expect(sent.enabled).toBe(false);
@@ -113,7 +113,7 @@ describe('schedule times in a non-UTC zone', () => {
     await user.clear(ends);
     await user.type(ends, '2027-01-10T08:00');
     await user.click(screen.getByRole('button', { name: 'Save rule' }));
-    const sent = actions.updateRuleAction.mock.calls[0]![2];
+    const sent = actions.updateRuleAction.mock.calls[0]![3];
     expect(sent.ends_at).toBe('2027-01-10T13:00:00.000Z');
     expect(sent.starts_at).toBe(STARTS);
   });

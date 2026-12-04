@@ -23,6 +23,7 @@ vi.mock('@/lib/principal', () => ({
 const api = vi.hoisted(() => ({
   listMerchandisingRules: vi.fn(),
   createMerchandisingRule: vi.fn(),
+  getMerchandisingRule: vi.fn(),
   updateMerchandisingRule: vi.fn(),
   deleteMerchandisingRule: vi.fn(),
   publishMerchandisingRules: vi.fn(),
@@ -92,12 +93,6 @@ describe('a rule at a time', () => {
         NOW,
       ),
     ).toBe('live');
-  });
-
-  it('never published / changed since the last publish', () => {
-    expect(m.unpublishedChange(rule({ published_at: null }))).toBe('never');
-    expect(m.unpublishedChange(rule({ updated_at: '2026-11-21T00:00:00Z' }))).toBe('changed');
-    expect(m.unpublishedChange(rule())).toBeNull();
   });
 
   it('filters: scope, state, category, query text — over the full list', () => {
@@ -174,6 +169,7 @@ describe('before a save', () => {
       await actions.updateRuleAction(
         STORE,
         '30000000-0000-4000-8000-000000000501',
+        m.ruleFields(rule()),
         draft({ ends_at: '2026-12-01T10:00' }),
       ),
     ).toMatchObject({
@@ -273,8 +269,13 @@ describe('the actions', () => {
     principalOf.current = 'storeStaff';
     for (const result of [
       await actions.createRuleAction(STORE, draft()),
-      await actions.updateRuleAction(STORE, '30000000-0000-4000-8000-000000000501', draft()),
-      await actions.publishRulesAction(STORE),
+      await actions.updateRuleAction(
+        STORE,
+        '30000000-0000-4000-8000-000000000501',
+        m.ruleFields(rule()),
+        draft(),
+      ),
+      await actions.publishRulesAction(STORE, []),
       await actions.bulkRulesAction(
         STORE,
         { mode: 'rows', ids: ['30000000-0000-4000-8000-000000000501'] },
@@ -285,6 +286,7 @@ describe('the actions', () => {
     }
     for (const fn of [
       api.createMerchandisingRule,
+      api.getMerchandisingRule,
       api.updateMerchandisingRule,
       api.publishMerchandisingRules,
       api.listMerchandisingRules,
@@ -309,12 +311,13 @@ describe('the actions', () => {
   });
 
   it('publish: no index (409) says nothing was published; no answer (5xx) says it may or may not be', async () => {
+    api.listMerchandisingRules.mockResolvedValue({ ok: true, status: 200, data: { items: [] } });
     api.publishMerchandisingRules.mockResolvedValueOnce({
       ok: false,
       status: 409,
       error: { code: 'conflict', message: 'no search credentials' },
     });
-    expect(await actions.publishRulesAction(STORE)).toMatchObject({
+    expect(await actions.publishRulesAction(STORE, [])).toMatchObject({
       formError: expect.stringContaining('Nothing was published'),
     });
     api.publishMerchandisingRules.mockResolvedValueOnce({
@@ -322,7 +325,7 @@ describe('the actions', () => {
       status: 502,
       error: { code: 'upstream', message: 'bad gateway' },
     });
-    expect(await actions.publishRulesAction(STORE)).toMatchObject({
+    expect(await actions.publishRulesAction(STORE, [])).toMatchObject({
       formError: expect.stringContaining('may or may not have the rules'),
     });
   });
@@ -342,7 +345,7 @@ describe('the actions', () => {
       status: 200,
       data: { items: [live] },
     }));
-    const result = await actions.publishRulesAction(STORE);
+    const result = await actions.publishRulesAction(STORE, m.publishShown([live], new Date()));
     expect(result).toMatchObject({
       status: 'success',
       data: { mismatch: null, rows: [{ id: live.id, outcome: 'published' }] },
@@ -355,12 +358,14 @@ describe('the actions', () => {
       status: 200,
       data: { index: 'i', published: 3, skipped: 0 },
     });
-    api.listMerchandisingRules.mockResolvedValue({
-      ok: false,
-      status: 503,
-      error: { code: 'x', message: 'unavailable' },
-    });
-    expect(await actions.publishRulesAction(STORE)).toMatchObject({
+    api.listMerchandisingRules
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { items: [] } })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        error: { code: 'x', message: 'unavailable' },
+      });
+    expect(await actions.publishRulesAction(STORE, [])).toMatchObject({
       status: 'success',
       data: { rows: [], mismatch: expect.stringContaining('the result per rule is not known') },
     });
@@ -415,5 +420,245 @@ describe('the actions', () => {
     expect(await actions.searchProductsForRuleAction(STORE, 'towel')).toMatchObject({
       status: 'error',
     });
+  });
+});
+
+const P3 = '00000000-0000-4000-8000-000000000303';
+const RULE_ID = '30000000-0000-4000-8000-000000000501';
+const ok = <T>(data: T) => ({ ok: true as const, status: 200, data });
+
+describe('an edit cannot overwrite somebody else (follow-up to #963)', () => {
+  const opened = rule({
+    id: RULE_ID,
+    pins: [P1],
+    boosts: [{ product_id: P2, weight: 40 }],
+    starts_at: '2026-12-01T09:00:30Z',
+  });
+  const typed = (over: Partial<RuleDraft> = {}) =>
+    draft({ ...m.ruleFields(opened), ...over } as Partial<RuleDraft>);
+  const save = (next: RuleDraft, confirmed: string[] = []) =>
+    actions.updateRuleAction(STORE, RULE_ID, m.ruleFields(opened), next, confirmed);
+  beforeEach(() => {
+    api.getMerchandisingRule.mockResolvedValue(ok(opened));
+    api.updateMerchandisingRule.mockResolvedValue(ok(opened));
+  });
+
+  it.each([
+    ['pins', { pins: [P2] }],
+    ['boosts', { boosts: [{ product_id: P2, weight: 41 }] }],
+    ['buries', { buries: [P3] }],
+    ['enabled', { enabled: false }],
+    ['starts_at', { starts_at: '2026-12-01T09:00:31Z' }],
+    ['ends_at', { ends_at: '2027-01-01T00:00:00Z' }],
+  ])('refused, with nothing sent, when %s moved since it was opened', async (_, moved) => {
+    api.getMerchandisingRule.mockResolvedValue(ok({ ...opened, ...moved }));
+    expect(await save(typed({ pins: [P1, P3] }))).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining('changed since you opened it, so nothing was saved'),
+    });
+    expect(api.updateMerchandisingRule).not.toHaveBeenCalled();
+  });
+
+  it('a publish in between (updated_at moved, no field did) is not a change', async () => {
+    api.getMerchandisingRule.mockResolvedValue(
+      ok({
+        ...opened,
+        updated_at: '2026-12-04T10:00:01Z',
+        published_at: '2026-12-04T10:00:00Z',
+        starts_at: '2026-12-01T10:00:30+01:00', // the same instant, written another way
+      }),
+    );
+    expect(await save(typed({ enabled: false }))).toMatchObject({ status: 'success' });
+  });
+
+  it('sends the whole rule: the fresh row with only the edited fields changed', async () => {
+    await save(typed({ pins: [P3, P1] }));
+    expect(api.updateMerchandisingRule).toHaveBeenCalledWith(STORE, RULE_ID, {
+      pins: [P3, P1],
+      boosts: [{ product_id: P2, weight: 40 }],
+      buries: [],
+      enabled: true,
+      starts_at: '2026-12-01T09:00:30Z',
+      ends_at: null,
+    });
+  });
+
+  it('nothing edited: no write. Deleted meanwhile, or a baseline that is not a rule: refused', async () => {
+    expect(await save(typed())).toMatchObject({ status: 'success' });
+    api.getMerchandisingRule.mockResolvedValue({
+      ok: false,
+      status: 404,
+      error: { code: 'not_found', message: 'no' },
+    });
+    expect(await save(typed({ enabled: false }))).toMatchObject({
+      formError: expect.stringContaining('deleted since you opened it'),
+    });
+    expect(
+      await actions.updateRuleAction(STORE, RULE_ID, { pins: 'x' } as never, typed()),
+    ).toMatchObject({ status: 'error' });
+    expect(api.updateMerchandisingRule).not.toHaveBeenCalled();
+  });
+
+  it('hiding a product needs that product confirmed; keeping or un-hiding one does not', async () => {
+    const hide = typed({ buries: [P3] });
+    for (const confirmed of [[], [P2], [P3, P2]]) {
+      expect(await save(hide, confirmed)).toMatchObject({
+        formError: expect.stringContaining('not the ones that were confirmed'),
+      });
+    }
+    expect(api.updateMerchandisingRule).not.toHaveBeenCalled();
+    expect(await save(hide, [P3])).toMatchObject({ status: 'success' });
+
+    const hidden = { ...opened, buries: [P3] };
+    api.getMerchandisingRule.mockResolvedValue(ok(hidden));
+    for (const buries of [[P3], []]) {
+      expect(
+        await actions.updateRuleAction(
+          STORE,
+          RULE_ID,
+          m.ruleFields(hidden),
+          typed({ buries, enabled: false }),
+        ),
+      ).toMatchObject({ status: 'success' });
+    }
+  });
+
+  it('a new rule that hides a product needs the same confirmation', async () => {
+    api.createMerchandisingRule.mockResolvedValue(ok(opened));
+    const next = draft({ buries: [P3] });
+    expect(await actions.createRuleAction(STORE, next)).toMatchObject({ status: 'error' });
+    expect(api.createMerchandisingRule).not.toHaveBeenCalled();
+    expect(await actions.createRuleAction(STORE, next, [P3])).toMatchObject({ status: 'success' });
+  });
+});
+
+describe('what the core accepts can be saved', () => {
+  it('pin + boost and boost + hide pass with a warning; pin + hide and doubles are refused', () => {
+    const both = draft({
+      pins: [P1],
+      boosts: [P1, P2].map((id) => ({ product_id: id, weight: 5 })),
+      buries: [P2],
+    });
+    expect(m.ruleProblems(both)).toEqual({});
+    expect(m.ruleOverlaps(both).map((o) => [o.id, o.why.split(':')[0]])).toEqual([
+      [P1, 'is pinned and boosted'],
+      [P2, 'is boosted and hidden'],
+    ]);
+    expect(m.ruleProblems(draft({ pins: [P1, P1] }))).toHaveProperty('pins');
+    expect(m.ruleProblems(draft({ buries: [P3, P3] }))).toHaveProperty('buries');
+  });
+});
+
+describe('what a save changes, in names', () => {
+  const name = (id: string) => ({ [P1]: 'Towel', [P2]: 'Apron', [P3]: 'Glove' })[id] ?? id;
+  const before = m.ruleFields(rule({ pins: [P1, P2], boosts: [{ product_id: P3, weight: 10 }] }));
+  it.each([
+    [{ pins: [P2, P1] }, ['Pin order: Apron, Towel']],
+    [{ pins: [P1, P3] }, ['Pinned at 2: Glove', 'No longer pinned: Apron']],
+    [{ boosts: [{ product_id: P3, weight: 20 }] }, ['Boost weight 10 → 20: Glove']],
+    [
+      { boosts: [{ product_id: P2, weight: 5 }] },
+      ['Boosted (5): Apron', 'No longer boosted: Glove'],
+    ],
+    [{ buries: [P3] }, ['Hidden from this search: Glove']],
+    [{ enabled: false }, ['Disabled']],
+    [{ starts_at: '2026-12-10T09:00:00Z' }, ['Starts: — → 2026-12-10 09:00 UTC']],
+    [{}, []],
+  ])('%j', (over, lines) => {
+    expect(m.ruleChanges(before, { ...before, ...over }, name)).toEqual(lines);
+  });
+});
+
+describe('a publish is bound to what was shown', () => {
+  const a = rule({ id: '30000000-0000-4000-8000-000000000531', buries: [P3] });
+  const b = rule({ id: '30000000-0000-4000-8000-000000000532', enabled: false });
+  const shown = () => m.publishShown([a, b], new Date());
+  const refusedFor = async (items: unknown[], sent: unknown = shown()) => {
+    api.listMerchandisingRules.mockResolvedValue(ok({ items }));
+    expect(await actions.publishRulesAction(STORE, sent as never)).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining('not the ones you were shown'),
+    });
+    expect(api.publishMerchandisingRules).not.toHaveBeenCalled();
+  };
+
+  it('refused when a rule was added, deleted or changed, or started or ended, since', async () => {
+    await refusedFor([a, b, rule({ id: '30000000-0000-4000-8000-000000000533' })]);
+    await refusedFor([a]);
+    await refusedFor([{ ...a, buries: [P3, P2] }, b]);
+    await refusedFor([a, { ...b, enabled: true }]);
+    const starts = new Date(Date.now() - 60_000);
+    const due = { ...a, starts_at: starts.toISOString() };
+    // Shown while it was still ahead; it has started since, so it would go out unasked.
+    await refusedFor([due, b], m.publishShown([due, b], new Date(starts.getTime() - 60_000)));
+  });
+
+  it('refused for a confirmation that is missing, doubled or not a list', async () => {
+    for (const sent of [null, [], 'all', [null, null], [shown()[0], shown()[0]]]) {
+      await refusedFor([a, b], sent);
+    }
+  });
+
+  it('goes through when only the publish stamps and the list order moved', async () => {
+    api.publishMerchandisingRules.mockResolvedValue(ok({ index: 'i', published: 1, skipped: 1 }));
+    api.listMerchandisingRules.mockResolvedValue(
+      ok({ items: [b, { ...a, updated_at: '2026-12-04T10:00:01Z' }] }),
+    );
+    expect(await actions.publishRulesAction(STORE, shown())).toMatchObject({ status: 'success' });
+    expect(api.publishMerchandisingRules).toHaveBeenCalledTimes(1);
+  });
+
+  it('rules that cannot be read first: nothing is published', async () => {
+    api.listMerchandisingRules.mockResolvedValue({
+      ok: false,
+      status: 503,
+      error: { code: 'x', message: 'down' },
+    });
+    expect(await actions.publishRulesAction(STORE, shown())).toMatchObject({
+      formError: expect.stringContaining('Nothing was published'),
+    });
+    expect(api.publishMerchandisingRules).not.toHaveBeenCalled();
+  });
+});
+
+describe('bulk on ticked rules knows the rules', () => {
+  const on = rule({ id: '30000000-0000-4000-8000-000000000541' });
+  const off = rule({ id: '30000000-0000-4000-8000-000000000542', enabled: false });
+  const gone = '30000000-0000-4000-8000-000000000543';
+  const run = async (kind: 'enable' | 'disable' | 'delete') => {
+    const result = await actions.bulkRulesAction(
+      STORE,
+      { mode: 'rows', ids: [on.id, off.id, gone] },
+      kind,
+    );
+    if (result.status !== 'success') throw new Error('refused');
+    return result.data.results.map((r) => [r.label, r.outcome]);
+  };
+
+  it('already done is skipped, a deleted one is said, one read for all, names on every row', async () => {
+    api.listMerchandisingRules.mockResolvedValue(ok({ items: [on, off] }));
+    api.updateMerchandisingRule.mockResolvedValue(ok(on));
+    expect(await run('disable')).toEqual([
+      ['Category Kitchen', 'done'],
+      ['Category Kitchen', 'skipped'],
+      [gone, 'skipped'],
+    ]);
+    expect(api.updateMerchandisingRule).toHaveBeenCalledTimes(1);
+    expect(api.updateMerchandisingRule).toHaveBeenCalledWith(STORE, on.id, { enabled: false });
+    expect(api.listMerchandisingRules).toHaveBeenCalledTimes(1);
+  });
+
+  it('the rules cannot be read: nothing is deleted', async () => {
+    api.listMerchandisingRules.mockResolvedValue({
+      ok: false,
+      status: 503,
+      error: { code: 'x', message: 'down' },
+    });
+    expect((await run('delete')).map(([, outcome]) => outcome)).toEqual([
+      'failed',
+      'failed',
+      'failed',
+    ]);
+    expect(api.deleteMerchandisingRule).not.toHaveBeenCalled();
   });
 });
