@@ -557,6 +557,9 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     the `redirect_uri` matched the registered one — the only simulated hop is the browser itself.
 
 ## In progress
+- **term-search flake (2026-12-04), `admin/phase6-term-search-flake`:** a real bug in `use-term-search`, not test timing
+  (see the README, "Searching customers and orders"). Reproduce such a race by delaying the API mock 20 ms, not by
+  loading the CPU: 100 of 100 against 1 of 100. HQ Audit: #1004 and #1005 are in review.
 - **#839 admin half: ONE commit on `integration/readiness-payment-admin`, cut from 4ecc9354** (contracts
   f4b538cf + window 1's core). Built in a temp worktree (scratchpad/wt-839, removed after) so the demo core's
   tsx watch never saw the integration core. Generated StoreReadiness + getStoreReadiness; parse pinned with
