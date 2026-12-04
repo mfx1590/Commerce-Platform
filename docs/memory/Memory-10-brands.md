@@ -410,6 +410,502 @@ branch), dropping versions from the manifest (`--check`'s drift report needs the
 `bump-starter-dep.mjs` as the primary path — **a script of mine cannot make a starter edit legal**;
 bumping the starter on a `brands/` branch fails `check-ownership`, correctly.
 
+## Done — #870 item 4 PR A, customers list (2026-11-19); **PR B is next and NOT started**
+
+**PR #945 MERGED** (`11b1f196`), branch `integration/admin-customers-list` from main `38bfa8c3`,
+code commit `62f9e6cc`. #933 (order history) merged before it, so the #921 entry is in this file
+too. Admin suite at the merged head **1605 / 87 files**; lint, format:check, typecheck 30/30 and
+ownership green.
+
+### State at the stop (owner finished for the day, 2026-11-19)
+
+**Next: #870 item 4 PR B, not started** — addresses (`listCustomerAddresses`), consents
+(`listCustomerConsents`, already rendered on the detail page), group **assignment** through
+`updateCustomer` (it accepts `customer_group_id`; the manager asked that its own permission check
+be verified and that the core's audit row then show up in the customer Activity panel), and the
+**HQ-only identity panel** (`getCustomerIdentity` from `Customer.identity_id` — `support` on
+`organization:hq`, **ids only**, and a store admin gets 403, so the panel must read "HQ only"
+rather than render an error). Then **PR C**: the GDPR export trail (`exportCustomer` 202 +
+`listCustomerExports` + `getCustomerExport`, who requested and when, never the bundle) beside
+erase, which stays `store_admin` behind its typed confirmation.
+
+Standing constraints for both, from the manager: **no customer-list CSV** in this wave (a bulk PII
+export needs its own decision — store_admin, audited, with a reason; if one is ever added: ids,
+group, order counts and dates only), mask by relation, nothing cached client-side beyond
+`ClientSafe`, no PII in logs, URLs or error messages, a Fable review per PR, and root
+`pnpm format:check` before every push.
+
+Also still parked, deliberately off every branch: the #896 follow-up on the local branch
+**`wip/admin-history-entity-links`** (`22b769ef`) — `entityHref` plus the HQ › Audit page-size
+picker and row→entity link. `git cherry-pick 22b769ef` resumes it.
+
+**The privacy defect was already in the code, and reading the yaml is what found it.** "Orders by
+this customer" linked `/orders?q=<email>`: a customer's email address in a URL, so in browser
+history, in the referrer of whatever the orders page loads next, and in any log that records paths.
+`listOrders` has taken an exact `customer_id` since 0.4.24 and nobody had switched to it.
+
+**And the obvious fix was a trap.** `ORDER_FILTER_KEYS` did not include `customer_id`, and
+`parseTableQuery` drops a key the page does not list — so the new link would have shown **every
+order while looking filtered**, which is worse than the email it replaced. I caught it by checking
+the filter keys before trusting my own link. **A URL parameter is only real if the page parses it.**
+The orders list now also says when it is showing one customer, because a filtered list that looks
+unfiltered is the same trap wearing a different hat.
+
+**Said no to the CSV.** The manager's note and my own reading agree: a customer-list export is a
+bulk extraction of emails, phones and addresses. PR A ships none, a test asserts none, and the
+docstring says why — cheaper than arguing about it after somebody adds a button.
+
+**CI caught what I should have: the e2e asserted the old href.** `store-admin.spec.ts:268` pinned
+`?q=jane%40example.com`, so both e2e jobs failed on that single line (I read both logs: identical
+spec, identical assertion, every unit suite green, and the kafkajs errors in the live-auth log are
+an intentional consumer test). The spec now derives the customer id from the address it is on and
+asserts the email appears in no encoding.
+
+**This is the second time an e2e locator broke on my change** — #896 was a strict-mode text
+collision from the Activity panel, this one an href assertion. The rule is therefore wider than I
+first wrote it: **when a change alters anything a spec can assert — rendered text, an href, a role
+name, a testid — grep `apps/*/e2e` before pushing.** Unit tests cannot see any of it. I grepped the
+other specs this time: the only `q=` hits left are a product handle and a staff email rendered on
+HQ › Roles, neither affected.
+
+**A flake to pass on, not to fix:** `test/bi-v2-views.test.tsx` → "Copy link to this view" timed
+out at 5 s in the full parallel run and passes 19/19 alone. Window 12's file, and nothing in my diff
+touches BI. Re-ran the suite green and reported it rather than touching another window's test.
+
+## In progress — #870 item 7 PR B, shipping and fulfilment settings (2026-11-25)
+
+Branch `integration/admin-store-settings-shipping`, **stacked on PR A (#968)** — not from main as
+the manager said, because PR B must move `shipping.*` and `fulfillment.*` out of
+`NOT_EDITED_PATHS` into new cards, i.e. edit the file PR A creates. From main that file does not
+exist, so "from main" would have meant re-creating A's work inside B. Flagged to the manager with
+the reason; retarget when A merges.
+
+**Scope settled (manager, 2026-11-26): the shipping-option fields are B2**, a separate PR after B,
+so the Fable reviews stay small and the `live` ⇒ `service` guard gets its own look. B is the two
+settings cards only.
+
+### Done (2026-11-26): the two cards are built on A's rules
+
+Admin suite **1794 / 98**; lint, typecheck 30/30, format:check, ownership green. The merge of A's
+`2c68171f` and the rebuild are one commit, because the resolution WAS the rebuild: B's own
+"empty integer means not set" branch became dead code under A's generic clear, and its tests still
+passed a boolean confirmation.
+
+### The plan that produced it, after merging A's review fixes in (2026-11-26)
+
+A's head `2c68171f` is merged into this branch (README and the card form conflicted; A's rules won
+and B's two kinds were re-applied on top, and B's integer-specific "empty means not set" branch
+became dead code because A's clear is now generic). What remains:
+
+1. a `defaultLabel` for all eleven new fields — **required** since A's review, and traced from
+   `apps/core/src/modules/shipping/config.ts` / the fulfilment router, never guessed;
+2. the three findings below, which change what the cards offer;
+3. tests for `textList` / `countryMap` under the three-state rule, the drift guard extension, then
+   CHANGELOG / README / this file, and one push.
+
+### The #971 Fable BLOCK, and the one finding I should have made myself (2026-11-29)
+
+Five items, all folded into one push. The one that matters:
+
+**`shipping.services` is parsed by the core and read by nobody.** `carrierConfigFor` puts it in
+`StoreCarrierConfig.services` and no consumer touches that field: `rate-shopping.ts` builds the
+service list it shops from the store's `shipping_option` **ROWS**
+(`rows.map((row) => row.service)`), and the `config.services` in `manual-provider.ts` is its own
+`ManualCarrierConfig` — a different type with `zone` / `baseMinor` fields. I had traced the easypost
+provider's `wanted.length > 0 && !wanted.includes(rate.service)` line, seen `services` narrowing
+live rates, and concluded the setting did it. **The narrowing was real; the source was not the
+setting.** My drift pin then "proved" the claim by pinning that same provider line, which says
+nothing about where `request.services` comes from.
+
+Lesson, and it is the second time this item has taught me a version of it: **trace a value from its
+READER backwards to the field, not from the field forwards to something that looks like it.** A pin
+on the consumer is worthless unless it also pins the path from the setting to that consumer — which
+is exactly what the new pin does (`rate-shopping.ts`'s `rows.map` line, plus an assertion that the
+file does NOT contain `config.services`).
+
+Done: the path is in `NOT_EDITED_PATHS`, a stored value shows read-only on the card as "stored, but
+has no effect today" with a pointer to the issue (rather than vanishing from the screen), issue
+**#972** filed for window 8 with three options (make it narrow, delete it so a write 422s, or
+document it as reserved), and the drift guard fails if the core starts reading it.
+
+The other four: `fulfillment.routing.default` / `.countries` / `shipping.provider` /
+`fulfillment.provider` joined CONFIRM_PATHS (a provider name nothing is registered under **falls
+back** instead of failing, so a typo silently changes how every order ships); duplicate countries
+refused in the form by name and in the action by upper-casing + collision check (the core's
+`countryCodeMap` accepts either case, so `nl` beside `NL` would have stored one at random); and the
+parcel wording corrected — a quote is `{ ...config.defaultParcel, weightG }`, so the cart's real
+weight **overrides** the stored one and only the three dimensions are quoted for.
+
+**Specialist gaps added to #870** rather than hidden: country codes are checked for shape, not
+existence (`UK = wh-gb` stores and never fires, because the core keys on `GB`), and warehouse codes
+are typed, unvalidated anywhere. Both need data or a contract this screen does not have.
+
+### Three findings from the core, before writing the cards
+
+- **`shipping.label_format` is an enum, not free text.** `labelFormatOf` accepts only `pdf`, `png`,
+  `zpl` and **silently falls back to `pdf`** for anything else, so a free-text box would let someone
+  type `PDF417` and see it accepted while the core ignores it. It becomes an enum.
+- **`shipping.default_parcel` is all-or-nothing.** `parcelOf` returns `null` unless **all four** of
+  length / width / height / weight are present and positive, and then the whole parcel falls back
+  to 30×20×10 cm / 1000 g. So filling three boxes changes **nothing** — the worst kind of silent
+  no-op. The card says so, and the action refuses a partial parcel rather than writing one.
+- **Empty `services` / `carrier_account_ids` are not "none".** `services` is a **narrowing filter**:
+  empty means every service the carrier returns is offered, and listing some keeps only those
+  (`easypost-provider.ts` line ~272, and the manual provider the same way). Empty
+  `carrier_account_ids` means no `carrier_accounts` key is sent, so EasyPost uses the account's own
+  default. Both default labels say that, because "empty" reading as "nothing offered" is exactly
+  backwards.
+
+### What the research gave
+
+`ShippingOptionPatch.rules` is `additionalProperties: true` — free-form again — and the keys are
+documented in **window 8's README**, not the contract: `min_subtotal_minor`, `max_weight_g`,
+`free_over_subtotal_minor`, `live`. And `live: true` **requires a `service`**, otherwise the option
+opts into carrier pricing with nothing to match. That interaction is the guard worth building when
+the option fields land. Third surface in a row where the shape lives in code rather than the
+contract (settings, order audit payloads, these rules).
+
+### A bug my own test found
+
+An unset integer rendered as an empty box, my parser read `''` as `0`, and `0` failed the minimum —
+so a card with **any** unset number could not be saved at all. Empty now means "not set", which the
+core already treats as "keep my default", and for `support_refund_limit_minor` that is the only way
+to express "no ceiling". Because that path is confirmed, the diff spells it out as
+"€50.00 → not set" first. **The test I wrote to check a list round-trip is what caught it**, two
+fields away from what it was testing — an argument for testing the card as a whole rather than each
+parser in isolation.
+
+### Two escaping traps, same family as before
+
+`
+` inside a Python heredoc collapsed into real newlines in the generated TS, giving unterminated
+string literals; repaired by building the escape as `chr(92) + 'n'`. And a prettier reflow had
+already broken a multi-line anchor, so I replaced that block **by line range** instead. Both are
+the recorded rule again: for generated code, prefer line-range edits and build escapes explicitly.
+
+## In progress — #870 item 7 PR A, store settings (2026-11-25)
+
+**PR #968**, branch `integration/admin-store-settings`. Tax, Fraud, Refunds, Brand voice — eleven
+settings paths. Fable's **BLOCK review fixed in one push** (see below), with `origin/main` merged in
+the same push because #962 and #965 had landed and made the PR conflicting; the merge was clean and
+`pnpm install` ran after it (merged lockfile). CONTRACT CHANGE **#967** filed for the settings
+paths, issue **#969** for the refund limit's missing currency.
+**PR B (shipping defaults, fulfilment routing, shipping-option carrier/service/channel/rules) is
+next; WIP commit `c050bd2c` on `integration/admin-store-settings-shipping`, not pushed — and it
+must be rebuilt on the "send only changed paths" rule from the start, because its `textList` /
+`countryMap` fields have exactly the same absent-vs-empty trap.**
+
+### The review's finding, which was a real defect: an absent setting is not an empty one
+
+The first cut submitted **every field on the card**. An untouched, **absent** `fraud.providers`
+therefore went out as `[]` — and the core reads an absent `providers` as **both checks run**
+(`DEFAULT_FRAUD_SETTINGS`). So opening the Fraud card and pressing Save would have switched fraud
+checking **off** on any store nobody had configured. The fix is three rules, and they generalise to
+every settings form:
+
+1. **send only the paths that differ** from what the page rendered (the footer says how many);
+2. **show an absent path as "not set (default: …)"**, naming what the core does without it — traced
+   from each owning module's reader, never guessed (absent `radar_highest` **refuses** the payment;
+   absent `support_refund_limit_minor` is **no ceiling**);
+3. **clearing a field deletes the path**, never `''` / `0` / `[]`.
+
+A test then found a second bug behind the same confusion: an unset integer rendered as `''`, parsed
+back as `0`, failed its own minimum — a card with any unset number could not be saved at all.
+**Lesson: a form over optional server-side settings has three states, not two, and "the default" is
+a value only the owning module can tell you.**
+
+### The confirmation had to name what it confirmed
+
+It was a bare `boolean`, so a confirmation for €500 could save €5,000. It is now the
+`[{path, to}]` list the dialog showed, and the action refuses unless it matches the changes it
+recomputes from the store it just re-read; an edit after the dialog opens withdraws it.
+**Lesson: a confirmation flag proves someone clicked, not what they agreed to.**
+
+### The one CI caught that no local gate would have (2026-11-26)
+
+#968's first review-fix head went red on the live e2e, and the cause was mine and bad: the settings
+page **500s in a production build**. `cardValues`, the pure helper the **server** component calls to
+build each card's props, was exported from the `'use client'` form module. tsc was happy, all 1778
+unit tests passed (they import the function directly), `next dev` ran it — and `next build` threw
+"Attempted to call cardValues() from the server", taking the whole page down including the
+General settings and API-key cards that had worked for weeks. The e2e caught it because the e2e is
+the only gate that **builds for real** (which is exactly why the admin README insists on a
+production build there).
+
+**Lessons, both recorded as rules for me:**
+
+- a function a server component CALLS must not live in a `'use client'` file — exporting a pure
+  helper from a client module next to the component that uses it is the trap, and the fix is a pure
+  module both sides import;
+- **run `pnpm --filter @platform/admin build` before pushing anything that adds a page or moves a
+  helper across the client boundary.** lint + typecheck + test cannot see this class of bug; a
+  30-second build can. A guard test now pins the page's import list, but the build is the real gate.
+
+### What the manager asked me to trace, and the answer
+
+`support_refund_limit_minor` is compared in **no currency at all**: `refunds.ts` does
+`input.amountMinor > input.limitMinor`, and its own error message prints the limit bare. So on an
+order in another currency the ceiling is that many minor units of **that** currency. The card now
+says this to every reader, since it changes what the number means; issue **#969** carries the four
+options for fixing it in the core. **Lesson: when a number crosses a module boundary, find the
+comparison, not the field.**
+
+### The finding that shaped the PR
+
+The manager's precondition was "tell me if the core merges settings shallowly". It is **worse**:
+`updateStoreInTx` does `settings = $n` from `JSON.stringify(patch.settings)` — a **wholesale
+replace**. A card sending only its own group would delete every other module's keys. The answer was
+already in the repo, though: `store-payment.ts` (#825) had solved it for one key — re-read, merge,
+send everything, plus an `updated_at` compare-and-refuse. **Looking for the pattern before asking
+the question turned a blocker into a generalisation.**
+
+### Where the path list lives, and the guard
+
+`Store.settings` is `additionalProperties: true` in the contract: the real list is the core's
+`STORE_SETTINGS_SHAPES`. So `fields.ts` mirrors it and `store-settings-drift.test.ts` reads the
+core's file **as text** (no cross-app import) and fails **both** ways — a path we edit that the core
+does not read, and a path the core reads that nobody here has decided about, which is the failure
+mode a mirror actually has. It also pins the core's enums and bounds instead of a guess.
+
+### Two of my own slips, both caught before the PR landed
+
+- **I wrote a "History" link to an Activity panel the settings page did not have** — the exact
+  mistake I had written a lesson about in `entity-links`. tsc caught it (a missing `Link` import),
+  not my thinking. Added the `entity_type: 'store'` panel the link points at. **A link is a promise:
+  check the target exists in the same breath as writing the href.**
+- **An unescaped backtick in a `gh pr create --body` heredoc executed as a command**, so #968 went
+  up with a mangled heading. Repaired with `gh pr edit --body-file`. **Long PR bodies go in a file
+  written with the Write tool** — a rule I already had and skipped. Also learnt: Windows Python
+  cannot open a `/c/...` git-bash path, so the repair script failed until I used `sed`.
+
+## In progress — #921, the order's own history (2026-11-19)
+
+**PR #933**, branch `integration/admin-order-history` from main `74d8c474` (code commit
+`db236ec7`; head = this memory commit). #896 merged 11-17 and **#920** (order audit rows, the
+REQUEST this screen filed as #887) merged 11-19.
+Admin suite **1409 / 80 files**; lint, format:check, typecheck 30/30, ownership all green.
+
+**Read the four writers, not the issue — and this time it mattered twice.** The issue and its
+comment listed the fields; grepping `entityType: 'order'` gave the truth: `checkout/service.ts`
+(`order.place`), `orders/service.ts` (`transition` for status_change / update / cancel, plus
+`auditOrder` for ship / return), `orders/edits.ts` (the two line edits) and `returns/service.ts`
+(`order.exchange_link`). Nine actions. Two things the field list could not have told me:
+
+- **`lines` and `refund_ids` are ARRAYS.** `formatValue` refuses every object and array by design,
+  so allow-listing them as asked would have printed nothing — the same dead-entry failure as
+  `stock_movement.quantity` in #896, which is exactly the mistake I had already recorded. New
+  `SHAPES` table: a reviewed `(entity_type, field)` may declare a summary written against the
+  shape the core writes (`lines` → "2 lines, 3 units", `refund_ids` → "2 refunds"). Each renderer
+  fails closed itself, prints no free text, and cannot put a field past the allow-list — a test
+  walks `SHAPES` and asserts every field in it is also allow-listed.
+- **`order.ship` writes `before: {}`.** The old code read that as "the value was none" and printed
+  "lines: none → 2 lines", asserting the order had no lines before — which the row never said.
+  "Absent from the body" and "recorded as null" are different facts and now render differently.
+  This was only visible because a test asserted the exact `FieldChange`; a looser assertion would
+  have shipped it.
+
+**`reason` is withheld deliberately.** It is `order.cancel_reason`, free text somebody typed, and
+the one field on an order where a customer's name or a complaint lands. Name-only until #922
+decides; the manager set that and I pinned it with a test that plants a name in the reason and
+asserts it reaches neither the change nor the row.
+
+**The stale-dist trap cost me a detour.** `pnpm --filter @platform/admin typecheck` reported three
+errors in `test/bi/**` about a `country` dimension, which looked like main being red. It is the
+trap `apps/admin/CLAUDE.md` documents: running a package script directly needs the workspace
+packages built first. The root `pnpm typecheck` goes through turbo, builds `@platform/contracts`
+and passes 30/30. **Use the root gate; a filtered typecheck can report another window's code as
+broken when it is only stale.** I nearly reported main as red on someone else's work.
+
+**CHANGELOG appended at the END of `## Unreleased`,** not inserted at the top — the rule recorded
+11-19 after #926 was skipped by the merge queue. The file has no release headings, so the end of
+the file is the end of Unreleased.
+
+### #933 Fable review: MERGE on the code, one prototype guard and four stale numbers (2026-11-19)
+
+**The real finding: `Object.hasOwn`.** Both keys into my lookup tables come from the API. A row
+with `entity_type: '__proto__'` made `SAFE_VALUE_FIELDS['__proto__']` return `Object.prototype`,
+which has no `.includes` — so the panel would have **thrown** instead of redacting. And
+`SHAPES['order']['toString']` is a function, so a field name borrowed from the prototype chain
+would have been **called as a renderer**. Both lookups are now `Object.hasOwn`-guarded, and the
+shape path requires `isSafeField` first so the allow-list stays the single gate. The lesson:
+**a plain object literal used as a lookup is attacker-reachable the moment its key comes from
+data** — every one of these tables takes `entity_type` and a field name straight off an audit row.
+
+**And four statements that were false again** — the same failure mode as the #896 review, which I
+had already written a lesson about: a CHANGELOG suite total (1407 vs 1409), the README's entity-type
+counts (still 23/25 after #920 made them 24/26), `load.ts`'s docstring still saying nothing writes
+an `entity_type: 'order'` row, and the panel's empty state telling an ORDER reader about "a
+product's variants or its media". Three of the four were prose I wrote while describing work that
+was itself correct.
+
+So the numbers are no longer written by hand: the README now says how to check the filter against
+the writers (grep both writer trees, compare the sets — 26 each way, verified), and the CHANGELOG
+quotes the counts the test run printed rather than arithmetic. **If a number in prose cannot be
+re-derived by a command, it will be wrong within two PRs.**
+
+Suite after the fixes: **1495 / 82 files**.
+
+**The append rule paid off within the hour.** #926 merged into main while this PR was open and
+touched the same `apps/admin/CHANGELOG.md`; the merge came through **clean**, because my entry is
+at the end of `## Unreleased` and theirs is not. Merged `origin/main` (`490b48aa`) in, no rebase,
+no force-push; prettier wanted one blank line in the merged CHANGELOG, which is exactly what the
+root `format:check`-before-push rule is for. Suite after the merge: **1491 / 82 files**.
+
+Worth noting: #926 is window 4's permission-gap work, and it adds `(hq)/bi/_lib/gate.ts` and
+`test/bi-route-gate.test.ts` — the BI route handlers I flagged to the manager after the #896
+review, when the same screen-versus-handler hole turned up in my own export route. The report
+travelled.
+
+E2e: checked the order detail specs again for strict-mode collisions, since the page gained a
+table. All of them are role-scoped (`getByRole('list', { name: 'Payments' })`,
+`getByRole('table', { name: 'Order lines' })`, `getByTestId('order-status-meaning')`), and
+"Order lines" is not a substring of "Activity on this order" — `getByRole`'s `name` matches a
+substring by default, which is the trap #896 hit.
+
+## In progress — #870 item 4, the bundle download (2026-11-25)
+
+### #965 Fable review: BLOCK on two, then MERGE (2026-11-25)
+
+**The finding I should have seen: the route echoed the upstream failure body.** Every non-410
+failure forwarded `bundle.body` with the Admin API's own `content-type`. On a route whose success
+case is one person's entire record, that hands the browser bytes the handler never looked at — an
+upstream proxy's HTML error page under `text/html`, for instance. Now every failure becomes one of
+our messages: 404 `not_found`, 401/403 `forbidden` with the status kept, everything else 502
+`unavailable`. The test feeds it an HTML 404 and asserts neither the text nor the content type
+crosses.
+
+**The rule worth keeping: a proxy must decide what it says.** I had been thinking of the handler as
+a conduit, and for the 200 that is right — stream it, never parse it. For a FAILURE it is the
+opposite: the handler owns the message, because an error body is attacker-influenced in a way the
+success body is not.
+
+**And `bundle.ts` had no test at all,** which is how the dead `status === 0` branch survived: the
+module answers 503 on a throw and never 0, so the route's check could never fire. Nine tests now
+pin the request itself — URL from the three encoded ids, token in an **Authorization header and
+never in the URL**, `cache: 'no-store'`, body read as text and unparsed, throw → 503. **The module
+that holds the credential was the one without a test**, which is the wrong way round.
+
+Folded in: `redirect: 'error'` (a 3xx would otherwise be followed **with the Authorization header
+attached**), `nosniff` everywhere, `getCustomerExport` in `CUSTOMER_PERMISSIONS` — the only entry
+guarding a route rather than a server action, so the exhaustiveness test names it in `ROUTE_ONLY`
+instead of being loosened — and a `support` reader asserted to have no path to a bundle by href,
+not merely by the panel being absent.
+
+
+**PR #965**, branch `integration/admin-customers-download` (code commit `e7e9e177`; head = this
+memory commit). **Stacked on #962**, which is itself Fable-approved and retargeted to main —
+retarget this one when #962 merges. Admin suite **1750 / 95**; lint, format:check, typecheck 30/30,
+ownership green.
+
+The manager's decision after #962: a subject-access request cannot be answered without the bundle,
+so `store_admin` may download one. `GET /{storeId}/customers/{customerId}/exports/{exportId}`
+resolves the principal and requires `store_admin` **before any fetch**; the bundle is read as text
+by `src/lib/customers/bundle.ts` and streamed as an attachment, never parsed, rendered or logged;
+410 becomes `export_expired`. `mayAdministerCustomer` now lives in `customers/permissions.ts` so
+the page and the route share one predicate.
+
+### Three things worth keeping
+
+**A test I inverted on purpose.** #962 asserted "no download link or button anywhere". That was
+true of #962 and false here. I replaced it with assertions about **where** a bundle may be reached
+from (ready rows only, never pending or purged) rather than deleting it — a test that contradicts a
+new decision should be rewritten to pin the new rule, and the PR body says which assertion changed
+and why.
+
+**The stale docstring I wrote myself.** `admin.ts` said nothing in this app could pull the bundle
+"until someone decides it should". Someone did, a day later. Any sentence of the form "nothing does
+X yet" is a dated claim, and the third review-caught false statement in this stretch was exactly
+this shape. Corrected in the same commit — and the lesson generalises: **do not write "not yet" in
+a docstring; describe what the code does.**
+
+**The manager's nit was a real defect, not polish.** `ExportControl`'s `scheduled` was client state
+only, so a reload re-armed "Request export" while the core was still building a bundle — a store
+admin could queue several copies of one person's data by accident. The flag now comes from the
+trail's status. Worth remembering: **any "already done" state held only in a component dies at the
+next reload**; if it guards something that costs money or copies data, it has to come from the
+server's own record.
+
+### A process slip of mine, recorded so it does not repeat
+
+One edit script asserted five anchors and wrote the file only at the end; the fifth assertion
+failed, so **the first four edits silently did not land** — and two tests then failed for what
+looked like a logic reason. I debugged the symptom before checking whether the write had happened.
+**When a test fails right after a scripted multi-edit, verify the file changed before reading the
+failure.** Write per-edit or check the diff.
+
+## In progress — #870 item 4 PR C, the GDPR export trail (2026-11-25)
+
+**PR #962**, branch `integration/admin-customers-export` (code commit `4890c7da`; head = this
+memory commit). **Stacked on PR B (#958)**, base `integration/admin-customers-detail` — not main:
+the panel goes on the page B rewrites, so building it on main would have guaranteed a `page.tsx`
+conflict. Retarget to main once B merges. Admin suite **1732 / 94** at `--maxWorkers=2`; lint,
+format:check, typecheck 30/30, ownership green. Item 4 is now complete pending review.
+
+**The contract contradicted the plan, and reading it was the whole job.** The plan (and the
+manager's note) said the trail shows who asked and when, "never the bundle" — and listed
+`getCustomerExport` among the operations to use. But that operation's 200 **is** the bundle:
+"Downloads one ready export bundle … as an attachment", 410 when expired. So "use
+getCustomerExport" and "never the bundle" cannot both hold. I shipped the trail, did **not wrap**
+`getCustomerExport` at all, asserted in a test that no download link or button exists, and put the
+choice in the PR body with the 60-line route-handler shape if they want it. **A plan that names an
+operation is not a decision about what that operation does.**
+
+**Found my own inconsistency mid-build.** I had the export panel call `listUsers` (owner on
+organization:hq) whenever the trail loaded — a certain 403 for the store admin who is the panel's
+main reader, which is exactly the "don't ask what will be refused" rule I had just applied to the
+identity panel one PR earlier. Gated it on `owner`.
+
+**A test that told me something true instead of what I expected.** My first assertion was
+"`listUsers` is never called for a store admin". It failed: `loadActivity` (#896) calls it
+unconditionally and survives the refusal by design. So every non-owner pays one refused request per
+detail page view. Gating that needs the principal threaded into `loadActivity` and four pages — out
+of this PR's scope — so the test now asserts the exact count (1, from the activity loader, none
+from the trail) and names the cause. **When a count assertion fails, read it before weakening it:
+it was describing the page, not my code.**
+
+Stacking also meant two mock gaps of my own making: `customers-detail` and `customers-list` mock
+`@/lib/api/admin` wholesale, so each new operation the page reads must be added there or every test
+rendering that page throws. Second time this bit me; it is the cost of whole-module API mocks.
+
+## In progress — #870 item 4 PR B, customer detail (2026-11-25)
+
+**PR #958**, branch `integration/admin-customers-detail` from main `f47683d7` (code commit
+`f1ce54e2`; head = this memory commit). PR A merged as #945; **PR C (GDPR export beside erase) is
+next and not started**. Admin suite **1716 / 93 files**, lint, format:check, typecheck 30/30,
+ownership green.
+
+Built: addresses (server-rendered, no projection of an `Address` exists at all), the consent
+**ledger** beside the current-state table, cross-brand identity (HQ-only, ids-only, never called
+for a reader the contract would refuse), and a group **select** in place of a uuid text box.
+
+**Verified instead of adding:** `updateCustomerAction` already re-checks
+`refuseUnlessPermitted('updateCustomer', storeId)`, so group assignment inherits a real
+server-side check. The manager asked me to confirm it; confirming beat writing a second one.
+
+**The privacy property I could actually test.** The identity answer is ids, and naming a sibling
+would cost one `getCustomer` per store behind that store's own `support`. So the test asserts the
+page makes **exactly one** `getCustomer` call — a count assertion is a better guard here than any
+string assertion, because it fails the moment someone "improves" the panel by resolving names.
+
+### A red suite that was the laptop, not the code — and how I established that
+
+Two full runs on this commit failed, 53 tests then 22, and **every failure was
+`Test timed out in 5000ms`** (90 then 36 timeout lines) across files this branch does not touch: BI,
+bulk capture, catalog attributes, copy drafts, registry, onboarding, tax rates. No customers file
+ever failed. Docker's 15 containers came up during the first run. Re-running the identical commit
+with `npx vitest run --maxWorkers=2` gave **1716/1716**.
+
+**The method, which is the keeper:** classify the failures before believing them. All-timeouts,
+spread across unrelated files, with my own files green, is a load signature, not a breakage. Same
+commit + fewer workers = green proves it in one command. I did **not** raise the vitest timeout to
+make my run look green — that is a repo-wide decision, and patching it for my own convenience
+would have hidden the real finding: the admin suite's default 5 s does not survive a stack boot on
+this machine. Reported to the manager as a decision for them (raise the default, or do not start
+suites during a boot).
+
+Earlier in the day I also declined to run `fga:seed` when the manager said Docker was back: PR B is
+hermetic, so seeding would have been a write to the shared OpenFGA store for no reason.
+
 ## In progress — #870 wave 1 item 3, admin history (2026-11-13)
 
 ### The e2e my own panel broke, and why unit gates could not see it (2026-11-17)

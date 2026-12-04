@@ -2,6 +2,8 @@ import { listAuditLog, listUsers } from '@/lib/api/admin';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import { ACTIVITY_PAGE_SIZE, toAuditRows, type ActivityData } from './projection';
 import { isServiceAccount } from '@/lib/roles';
+import { loadPrincipal } from '@/lib/principal';
+import { mayReadStaffNames } from './staff';
 
 type StaffUser = AdminComponents['StaffUser'];
 type AuditEntry = AdminComponents['AuditEntry'];
@@ -20,10 +22,12 @@ export { ACTIVITY_PAGE_SIZE, type ActivityData };
  * page is the right place for its own data anyway). The raw `before`/`after` bodies die in
  * `toAuditRows` and never reach a client component.
  *
- * **Actor names need `owner` on `organization:hq`** — that is `listUsers`' permission. A store
- * admin is refused there, so the lookup is allowed to fail: the history still renders, with the
- * actor labelled "Unknown staff (<short id>)". Losing the whole panel because names are not
- * available would be the worse trade.
+ * **Actor names need `owner` on `organization:hq`** — that is `listUsers`' permission. So the lookup
+ * is made ONLY for an owner (#964), decided from the principal (`loadPrincipal` is `cache()`d per
+ * render, so this adds no `/admin/me`). Everyone else gets "Staff (<short id>)" without a request
+ * the API would refuse. An owner's lookup may still fail: the history renders anyway, with
+ * "Unknown staff (<short id>)". Losing the whole panel because names are not available would be the
+ * worse trade.
  */
 export async function loadActivity({
   storeId,
@@ -44,24 +48,27 @@ export async function loadActivity({
       page,
       limit: ACTIVITY_PAGE_SIZE,
     }),
-    listUsers({ limit: 100 }),
+    staffLookup(),
   ]);
 
   if (!entries.ok) {
     return { rows: [], total: 0, page, error: { status: entries.status, error: entries.error } };
   }
   return {
-    rows: toAuditRows(entries.data.items, { staff: staffMap(users), isServiceAccount }),
+    rows: toAuditRows(entries.data.items, { ...users, isServiceAccount }),
     total: entries.data.total,
     page,
   };
 }
 
 /**
- * The audit rows for an order, which are its PAYMENTS' rows: nothing in the core writes an
- * `entity_type: 'order'` row. `listAuditLog` takes one `entity_id`, so the payments are fetched in
- * parallel and merged newest-first, bounded at {@link MAX_PAYMENTS} and capped at one page —
- * paging a merge of N queries would misstate the ordering.
+ * The audit rows of an order's PAYMENTS.
+ *
+ * The order's own rows exist since #920 and are read by `loadActivity` with
+ * `entityType: 'order'`; this function is the other half of that page, the money side.
+ * `listAuditLog` takes one `entity_id`, so the payments are fetched in parallel and merged
+ * newest-first, bounded at {@link MAX_PAYMENTS} and capped at one page — paging a merge of N
+ * queries would misstate the ordering.
  */
 export async function loadOrderPaymentActivity(
   storeId: string,
@@ -81,7 +88,7 @@ export async function loadOrderPaymentActivity(
         }),
       ),
     ),
-    listUsers({ limit: 100 }),
+    staffLookup(),
   ]);
 
   const entries: AuditEntry[] = results
@@ -96,12 +103,16 @@ export async function loadOrderPaymentActivity(
     }
   }
   return {
-    rows: toAuditRows(entries, { staff: staffMap(users), isServiceAccount }),
+    rows: toAuditRows(entries, { ...users, isServiceAccount }),
     total: entries.length,
     page: 1,
   };
 }
 
-function staffMap(users: Awaited<ReturnType<typeof listUsers>>): Map<string, StaffUser> {
-  return new Map(users.ok ? users.data.items.map((user) => [user.id, user]) : []);
+/** The staff names for an owner; for anyone else, no request and `namesWithheld` (#964). */
+async function staffLookup(): Promise<{ staff: Map<string, StaffUser> } | { namesWithheld: true }> {
+  const principal = await loadPrincipal();
+  if (!principal.ok || !mayReadStaffNames(principal.data)) return { namesWithheld: true };
+  const users = await listUsers({ limit: 100 });
+  return { staff: new Map(users.ok ? users.data.items.map((user) => [user.id, user]) : []) };
 }

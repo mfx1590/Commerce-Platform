@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "packageManager": "pnpm@10.34.5",
   "engines": {
-    "node": ">=22.12 <23",
+    "node": ">=22.22.2 <23",
     "pnpm": ">=10"
   },
   "scripts": {
@@ -24,14 +24,14 @@
     "compose:down": "docker compose -f infra/docker/docker-compose.yml down"
   },
   "devDependencies": {
-    "@eslint/js": "^9.30.0",
+    "@eslint/js": "^10.0.1",
     "@types/node": "^22.20.5",
-    "eslint": "^9.30.0",
+    "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.0",
-    "prettier": "^3.9.10",
-    "turbo": "^2.11.10",
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.13",
     "typescript": "^5.8.0",
-    "typescript-eslint": "^8.72.1",
+    "typescript-eslint": "^8.73.0",
     "vitest": "^3.2.0"
   },
   "pnpm": {
@@ -51,7 +51,10 @@
       "source-map-js@>=1.0.0 <1.2.2": "1.2.2",
       "@openfga/sdk>axios": "1.20.0",
       "lodash@>=4.0.0 <4.18.0": "4.18.1",
-      "zod@>=4.0.0 <4.6.6": "4.6.7"
+      "zod@>=4.0.0 <4.6.6": "4.6.7",
+      "cross-spawn@>=7.0.0 <7.1.2": "7.1.2",
+      "react-router@>=7.0.0 <7.18.5": "7.18.5",
+      "react-router-dom@>=7.0.0 <7.18.5": "7.18.5"
     }
   }
 }

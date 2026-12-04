@@ -1084,6 +1084,53 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     only collection reads with no id segment after the store id, or prefer the core's marker.
   - (Still open from #338) `apps/admin/CLAUDE.md:8` "Admin API 0.4.0" / "Phase 1" — owner's call.
 
+- **#903 + #900 (security), 2026-11-19 (Manager session fourteen):** branch `admin/phase6-903-permission-gaps`
+  from main fb98d56f. The six #903 actions guarded through CUSTOMER/PRICING/PROMOTION_PERMISSIONS (pinned to the yaml;
+  erase first). Ten BI routes gated by `refuseUnlessBi` in `(hq)/bi/_lib/gate.ts` (same predicate as the pages, like
+  #896's audit export). Every guard is mutation-checked (scratchpad mutate-903.cjs / mutate-900.cjs). Re-sweep: only
+  Marketing (window 17, 9 actions) is unguarded, filed as REQUEST #925. BI paths are window 12's in ownership.md;
+  edited on the manager's assignment (#900 names window 4), noted in the PR. #859 approved, in the merge queue
+  (no pushes there). Follow-ups parked.
+- **#910 (active store readiness), 2026-11-19:** branch `admin/phase6-910-active-readiness` from main 84be39d0.
+  canSell needs missing=[]; ActivatePanel for ACTIVE + missing → "Customers cannot currently order: …" with fix
+  links; CanSellBox "No — the store is active …"; page "Could not check…" on a failed read; parseReadiness
+  tolerant of unknown warnings (other_warnings, shown generically). Opus review. Specialist version (stores
+  list column/filter, alert, history) not in scope: follow-up.
+- **#926 MERGED** (490b48aa). **#925 (Marketing guards), 2026-11-19:** branch `integration/admin-marketing-guards`
+  from main 84be39d0 (window 17's files → integration branch, rule E). MARKETING_PERMISSIONS in src/lib/marketing,
+  9 guards, tests per action, mutation-checked (scratchpad mutate-925.cjs). Fable review. Next: #910 (active store
+  losing a prerequisite) on an admin branch, Opus review.
+- **#936 (#925) MERGED; #944 (#910) re-merged with main, head 51da1ac3. #949 (middleware matcher), 2026-11-19:**
+  branch `admin/phase6-949-middleware-matcher` from main d5751d7a. Anchored exclusions; tests use Next's
+  getMiddlewareMatchers (next/dist/build/analysis/get-page-static-info). Mutation-checked (scratchpad
+  mutate-949.cjs). Fable review.
+  - Gotcha: shell-quoted regex escapes get eaten (`favicon\.ico`): write such edits as a script file.
+- **#959 + #956 queued. integration/eslint-10, 2026-11-25:** eslint 10.15 + @eslint/js 10 + root engines >=22.22.2 <23;
+  the 23 findings fixed (20 dead initialisers removed; migrate.ts gets { cause }; replay.ts and dlq.ts keep error-CLASS-only
+  redaction with a line disable + reason, since a cause would carry the message). Owners per file in the PR body. Opus review.
+  - Gotcha: no-useless-assignment line numbers point at the variable, not always the one you expect (BI was body, not path).
+- **#944, #950 MERGED. Test infra, 2026-11-25:** branch `admin/phase6-test-infra` from main 9f319921.
+  testTimeout 15 s; settings contract suite :4217 → :4223 (bi kept 4217; roles was already on 4218);
+  test/contract-ports.test.ts guards it; CLAUDE.md load-signature line. Then evaluate Dependabot #956
+  (@hookform/resolvers 7) and #955 (ESLint 10): report, do not merge.
+- **#966 MERGE posted (a5d41216, nit 56cda812 folded in). #946 (privacy), 2026-11-25:** branch
+  `admin/phase6-946-search-post` from main de4ee3be. POST-backed search for customers + orders
+  (search-lists.ts actions, useTermSearch hook, DataTable `termSearch`); URL keys exclude q; bulk + export get
+  the effective filters by POST. PermissionRule.relation widened to EffectiveRelation (viewer). Logging
+  evidence: nothing logs query strings (no next logging, no telemetry, no CSP report-uri, ALB without access
+  logs). Catalog / price-list q left in URL (product terms). Mutation-checked (scratchpad mutate-946.cjs).
+- **#970 Fable MERGE; review items folded in 2026-11-26** (merge main; autoComplete off; checkboxes disabled while a search is
+  pending, rather than clearing on every answer, which would break cross-page selection; bulk close re-runs the search;
+  test comment). Gotcha: a form `action` is a transition, so its state commits WITH the awaited answer, not before.
+- **#970 MERGE posted (bb78b97e). #964, 2026-11-26:** branch `admin/phase6-964-activity-owner` from main 9b4de657.
+  loadActivity / loadOrderPaymentActivity ask listUsers only for an owner (loadPrincipal inside, cached; mayReadStaffNames
+  in src/lib/audit/staff.ts, also used by the customer page). Non-owners: "Staff (<short id>)" via
+  AuditLookups.namesWithheld. #891 still OPEN, so the approach stood. Manager reads the diff.
+  - Gotcha: a vi.mock factory returning a catch-all Proxy must not answer `then`, or `await import()` hangs forever.
+  - Gotcha: backticks inside a bash double-quoted `node -e` are command substitution: write such edits as script files.
+- **#970 build fix, 2026-12-04 (Manager session fourteen):** `search-lists.ts` ('use server') exported a constant, so
+  `next build` failed in CI. Moved to `src/lib/table/search-term.ts`; main merged; new `use-server-exports` test.
+  #966, #973: see the manager. End-of-day state of 2026-11-29 is a local commit (f5036b6b), superseded by this.
 ## Brand D pre-flight (admin side; input for window 10's wave-3 D8 task — brand D = Japan)
 
 Written 2026-11-10 and extended 2026-11-11 for **brand D = Japan** (JPY, ja-JP, ships to JP). Read-only, on
@@ -1451,6 +1498,10 @@ gap); this list replaces them. Each is fixed in the 2.2 PR and pinned by a test 
   first. Window 3 will hit the same thing.
 
 ## Gotchas learned
+- **Run `pnpm --filter @platform/admin build` before pushing any change to a server action, route or page** (manager,
+  2026-12-04). Next's own rules (only async exports from a 'use server' file) are enforced by the build alone.
+- **Run the root `pnpm format:check` before every push** (manager, 2026-11-19): #926 failed CI lint+typecheck only on
+  prettier for a CHANGELOG I appended with a node script; lint and typecheck do not run prettier on markdown.
 - (#468, 2026-10-16) A core-only e2e that cannot run locally still has to be read against the
   core's data: `getByLabel('Variant')` is a substring match (it also hit "Or a variant id"), and one
   shared item means no pick list. Use `{ exact: true }` labels.

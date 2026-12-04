@@ -1205,3 +1205,617 @@
 - Tests:
   - `finance-payouts-screens` (JPY payout and lines, verdicts, ERP gaps, parked links; 7).
   - `finance` grew to 22: every operation gated, the payouts query never carries a currency.
+
+### Added — #921: the order's own history, now that #920 writes it
+
+- **The order detail page has an Activity panel of its own**, beside Payment activity. #920 (the
+  REQUEST this screen filed, #887) writes nine order actions and the panel names every one:
+  `place`, `status_change`, `update`, `cancel`, `line_item_update`, `line_item_cancel`, `ship`,
+  `return`, `exchange_link`. The two panels stay separate because a merge would have to invent an
+  ordering across two paged queries.
+- `order` is in the HQ › Audit entity filter (26 types now), so "who cancelled this order" is
+  answerable across the organization.
+- **The `order` allow-list was read off the four writers**, not off the issue:
+  `checkout/service.ts` (`order.place`), `orders/service.ts` (`transition` and `auditOrder`),
+  `orders/edits.ts` and `returns/service.ts`. Shown: the three status fields, `display_id`,
+  `total_minor`, `currency`, `line_count`, `payment_provider`, `line_item_id`, `from_quantity`,
+  `to_quantity`, `return_id`, `exchanged_order_id`.
+- **`reason` is NOT shown.** It is `order.cancel_reason` — free text somebody typed, and the one
+  field on an order where a customer's name or a complaint lands. It stays a field NAME until #922
+  decides. `cart_id` is withheld too: a uuid of a thing this screen cannot open.
+- **Two array fields are summarised rather than printed**, through a new `SHAPES` table: `lines`
+  (`[{line_item_id, quantity}]`) reads "2 lines, 3 units" and `refund_ids` reads "2 refunds". A
+  renderer fails closed itself — one element that is not the shape the core writes and the field
+  goes back to being a name — and it cannot smuggle a field past the allow-list, which a test pins.
+- **"Absent from the body" is no longer rendered as "none".** `order.ship` writes `before: {}`, so
+  the old code printed "lines: none → 2 lines", asserting the order had no lines before — which
+  the row never said. A field the body does not record now shows only what the row does say; an
+  explicitly null value still reads "none".
+- Tests: `test/audit-redaction.test.ts` is 35 cases and `test/audit-screens.test.tsx` 18 — the nine
+  verbs, the withheld reason, both shapes and their malformed forms, the allow-list guard, the three
+  renderings of a change, the prototype-chain guard, and the order panel's two cases. Admin suite
+  **1495 / 82 files** at this branch's head, which includes #926 merged in from main.
+- #933 review (Fable): `isSafeField` and the `SHAPES` lookup use `Object.hasOwn`. Both keys come
+  from the API, and `SAFE_VALUE_FIELDS['__proto__']` is `Object.prototype` (no `.includes`) while
+  `shapes['toString']` is a function — an `entity_type` borrowed from the prototype chain would
+  have thrown inside the panel rather than being redacted. The shape lookup also requires
+  `isSafeField` first, so the allow-list stays the single gate and a shape is only presentation
+  behind it.
+
+### Security — #903, #900: every server action and BI route refuses before the Admin API
+
+- **#903:** the six actions without their own check now refuse first, with the contract's 403, unless the
+  principal holds the operation's `x-permission` on the URL's store:
+  - `eraseCustomerAction` (store_admin; irreversible, privacy).
+  - `updateCustomerAction` (support).
+  - `createPriceListAction` and `upsertPricesAction` (store_admin).
+  - `createPromotionAction` and `updatePromotionAction` (store_admin).
+
+  The new tables `CUSTOMER_PERMISSIONS`, `PRICING_PERMISSIONS` and `PROMOTION_PERMISSIONS` are pinned to
+  the yaml and added to the guard.
+
+- **#900:** the ten BI route handlers (HQ and store: export, query, ask, ask feedback, live) check the principal and
+  the `bi` section predicate before any API call (`refuseUnlessBi`): 401 / forwarded status, 403, 404 for a
+  store id that is not a uuid. The store feedback route now reads the URL's store to check it.
+- **Re-sweep** of every server action and `route.ts`: everything else is guarded, or is the sign-in flow /
+  health. The Marketing section's nine actions (window 17) are not, so I filed REQUEST #925.
+- Tests:
+  - `action-permissions`: per action, refused before the API, 401, allowed; the other store; a non-uuid store;
+    the yaml pin.
+  - `bi-route-gate`: per route, 401, 503 forwarded, 403 per role or store, allowed.
+  - Mutation-checked: removing any one of the 16 guards fails its tests.
+  - `pricing` and `bi/handlers` mock the principal now.
+
+### Added — #869 / #871: BI v2 screens, wave 1 — Overview, Products & categories, Inventory health (window 3)
+
+Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`) and the same three on a store's BI (`/<storeId>/bi/…`, narrowed to that store). Admin API 0.4.30. The existing dashboard stays at `/bi`, with a tab bar to the new views.
+
+- **Overview:**
+  - Net sales (the headline), gross sales, discounts, shipping, tax, refunds, net bookings, orders, units, AOV and items per order, each against the previous period or the same period last year.
+  - One currency at a time (a tab; never summed). JPY has no decimals.
+  - A breakdown by store, country, sales channel or category. Clicking a row filters the page by it; a store row drills to that store's Orders for the period.
+  - **What changed**: `listMetricMovers`, risers and fallers by name, change only, never cause.
+- **Products & categories:**
+  - Best and worst products by net sales, units or return rate, **by name** from the answer's labels ("(deleted)" when gone).
+  - The category roll-up.
+  - **Stock but no sales**: inventory health status `dead`.
+- **Inventory health** answers "do we need to order anything?":
+  - Per stock item: status, available / reserved / on hand, sales per day ("may be understated" when it was out of stock), days of cover, suggested reorder.
+  - Warehouses as a breakdown. A **shared pool** is marked, and a partial suggestion says HQ's view is authoritative.
+  - Status chips that count the whole filtered set; sort, search, paging, and overrides for the sales window, lead time, cover and dead-stock days (the API's bounds).
+  - States said on screen: "incoming is not tracked yet" (#878); a degraded panel when sales rates are unavailable (positions stay live).
+  - A ledger link per warehouse for principals who may open HQ › Warehouse.
+- **Specialist bar on every view:**
+  - every filter in the URL and usable without editing it: period, comparison, breakdown, store, country and customer type from the form; channel, category and product by clicking a row; each removable as a chip;
+  - a written definition per metric from the catalogue;
+  - metrics or dimensions the catalogue doesn't offer to this principal are left out and named;
+  - truncated, empty, incomplete-period and 503 states.
+- **Export CSV** of every block, through the API's own `text/csv` with label columns. A server action checks the BI section itself (HQ `bi` = analyst; store `bi` = viewer, the same predicates as the guards) and rebuilds the query from the URL state server-side. No new `route.ts`. `ExportCsvButton` gained a `cap` prop so each block states its own cap.
+- **Not possible yet, said on screen:**
+  - drill-down from a country, channel or category to orders (the orders list has no such filters);
+  - a customer **group** filter (the API takes customer type only);
+  - "why" in What changed (by design);
+  - incoming stock (#878).
+- Tests:
+  - `test/bi-v2-model.test.ts` (17): state, filters, catalogue offer, formatting, comparison shaping, query bodies, inventory bounds, one currency at a time.
+  - `test/bi-v2-actions.test.ts` (9): HQ and store gates before any call, 401, queries rebuilt server-side, store narrowing, inventory 500 cap, errors passed on.
+  - `test/bi-v2-views.test.tsx` (17): the three views as rendered.
+  - Mutation-checked: removing the section gate, the store narrowing, or the single-currency rule fails the suite.
+- Manager notes (11-19):
+  - **Inventory health is the first tab** of the BI nav, and it opens with the owner's answer in one line: "N items need ordering (out of stock, low or at the reorder point), M are out of stock; incoming stock is not tracked yet". When rates are unavailable, it says it cannot tell yet.
+  - **"Copy link to this view"**: the URL holds every filter, the period, the comparison and the currency, so the link is the view. That's the first step to saved views (#869); named, per-user saved views come later. It's not on the two existing dashboards, whose URL holds their own parameters.
+  - The BI route handlers' own gate is #900 (window 4); untouched here.
+- #927 review (Opus):
+  - **The first sentence** of Inventory health now reads "N items need ordering (M out of stock, K low); incoming stock is not tracked yet". During an outage it says "Cannot compute what to order right now".
+  - **bp reads by meaning:** a `*_rate_bp` metric is a percentage (12.5 %); any other bp metric is a ratio. Items per order now shows **2.14**, never "214.3 %" (`displayUnitOf`, every bp metric swept); the test that locked the bug is fixed.
+  - **Unknown is "not computed", never 0 or a dash**: KPIs, rates, cover, suggestions, and the status counts during an outage.
+  - **Inventory defaults to most urgent first**: out of stock, then low by days of cover, then the rest by cover; items without a cover last (`byUrgency`, tested).
+  - Where an item's parameters came from is in words ("the platform default", "the store's setting", "set on this page").
+  - An id the API didn't label reads "unknown" (the API itself says "(deleted)"), never an id prefix.
+
+### Added — #870 wave 1 item 4 (PR A): the customer group picker, and an email out of a URL
+
+- **A group picker on the customers list**, which keeps a promise the page's own docstring had been
+  making: it said there would be no picker "until a customer-groups operation exists", and
+  `listCustomerGroups` arrived in Admin API 0.4.7. `group_id` was always honoured from the URL;
+  now it is choosable, and the server does the filtering (`listCustomers` takes the parameter).
+  The groups read is `viewer` while the list is `support`, so it cannot widen what anyone sees.
+- **The Group column shows the group's name**, not the first eight characters of a uuid. A group
+  that cannot be named — a failed read, or one removed since — keeps its id rather than reading as
+  "no group", and a refused groups read leaves the table working with a note saying so.
+- **Defect fixed: a customer's email address travelled in a URL.** "Orders by this customer" linked
+  `/orders?q=<email>`, which puts personal data into browser history, into the referrer of anything
+  the orders page loads, and into any log that records paths. `listOrders` has taken an exact
+  `customer_id` since Admin API 0.4.24 (#569), so the link uses that. It is also more accurate: `q`
+  matches a display id too, and the same address can exist in more than one store.
+  - `customer_id` had to be added to `ORDER_FILTER_KEYS`: a key the orders page does not parse is
+    dropped, so the new link would otherwise have shown **every** order while looking filtered.
+  - The orders list now says when it is showing one customer's orders, with links to that customer
+    and back to the unfiltered list — a filtered list that looks unfiltered is a trap.
+- **No CSV export of the customer list**, deliberately: that is a bulk extraction of emails, phones
+  and addresses and needs its own decision (store_admin, audited, with a stated reason), not a
+  button added while building a filter. A test asserts the list offers none.
+- Tests: `test/customers-list.test.tsx` (9) — the picker's options and the parameter sent, the group
+  name and both fallbacks, the refused read, the absent CSV, and the privacy assertion that **no
+  href on the customer page contains the address** in any encoding.
+- **The e2e asserted the old link, and I had not grepped for it.** `e2e/store-admin.spec.ts:268`
+  pinned the `?q=jane%40example.com` href, so both e2e jobs on this PR failed on that one line —
+  the same single cause in each, with every unit suite green. The spec now takes the customer id
+  from the address it is already on, asserts the real `?customer_id=` link, and asserts the href
+  contains the email in **no** encoding. Other specs were grepped for `q=` and email expectations:
+  the only other hits are a product handle in `catalog-core` and a staff email rendered on HQ ›
+  Roles, neither of which this change touches.
+
+### Fixed — #910: an active store that loses a prerequisite no longer reads "customers can place an order"
+
+- `canSell` requires `missing` to be empty.
+- The readiness panel shows, for an ACTIVE store too, "Customers cannot currently order: … missing" with
+  links to fix each gap, instead of "Active — the store is live".
+- The can-sell box answers "No — the store is active, but customers cannot currently order".
+- A failed readiness read says "Could not check whether this store can sell (status)" instead of hiding the
+  box silently.
+- `parseReadiness` keeps a warning the contract does not declare yet in `other_warnings`, listed
+  generically, instead of a 502 that hid the box. The rest of the body is still strict, and the contract
+  shape is still pinned with `satisfies`.
+- Tests:
+  - `readiness-active`: the panel, the box and the page's failed read.
+  - `readiness`: `canSell` with `missing`, `missingLabels`, the tolerant warnings and the wrapper.
+- Mutation-checked: dropping the `missing` check, the active branch, or the tolerant warnings each fails
+  tests.
+
+### Security — #925: the Marketing server actions refuse before the Admin API
+
+- The nine actions in `(store)/[storeId]/marketing/_actions.ts` (campaigns create / launch / end, segments
+  create / update / preview / materialize, feeds create / publish) start with `refuseUnlessPermitted`: the
+  contract's 403 unless the principal holds the operation's `x-permission` on the URL's store, before any request.
+- `MARKETING_PERMISSIONS` (`src/lib/marketing/permissions.ts`) is pinned to `admin-api.yaml` and added to the
+  guard: `previewSegment` store_staff, the other eight store_admin.
+- Tests (`test/marketing/action-permissions`), per action:
+  - refused before the API;
+  - a store the principal holds nothing on;
+  - 401;
+  - a store id that isn't a uuid;
+  - allowed;
+  - the yaml pin.
+- Mutation-checked: removing any one of the nine guards fails its tests.
+- Window 17's files, landed on `integration/admin-marketing-guards`.
+
+### Security — #949: the middleware matcher's exclusions are anchored
+
+- **Before:** `/((?!api/auth|health|_next/static|_next/image|favicon.ico).*)` excluded by prefix, so
+  `/healthx`, `/health/anything` and `/api/authxyz` skipped the session gate.
+- **Now:** `/((?!api/auth/|health/?$|_next/static/|_next/image$|favicon\\.ico$).*)`. Only `/api/auth/…`,
+  `/health`, the static assets and the favicon stay outside.
+- **Tests**, compiled with Next's `getMiddlewareMatchers`:
+  - every exclusion stays open;
+  - twelve look-alikes are matched;
+  - `/healthx`, `/api/authx` and `/health/anything` without a session get a 307 to sign-in, for GET and
+    for a `Next-Action` POST;
+  - `/health` still answers 200.
+- The security-headers test checks the error page through the same compiler, and that a look-alike is matched
+  (so it gets the CSP).
+- **Mutation-checked:** the old matcher, an unanchored `health`, and `api/auth` without its slash each
+  fail tests.
+
+### Added — #870 wave 1 item 5 (PR A): variant and product attributes (window 3)
+
+- **Variant editor**: every attribute `updateVariant` takes.
+  - Title, SKU, barcode; tracking stock and selling when out of stock (backorder).
+  - Weight (g) and dimensions (mm, all three sides or none).
+  - HS code (6, 8 or 10 digits; dots and spaces typed are stripped) and country of origin (ISO alpha-2, upper-cased).
+  - Per currency, the price **and its compare-at price**. Editing a price used to drop the compare-at; now it travels with it.
+  - A compare-at that shows no saving is a **warning, not a block**.
+  - The contract declares no format for these fields, so the admin checks them as typed and again in the server action, through the shared schema. The core itself checks only the origin and a non-negative weight.
+- **The variant list** says per variant what shipping and customs data is missing ("missing: barcode, weight, …"), and that a variant can't be deleted (there is no API operation; #870 gap).
+- **Product form**:
+  - **tags** as chips;
+  - **SEO**: title and description with length hints, and a canonical that must be https or a store path (refused on the server too). These are the keys the storefront's product page reads, and every other `seo` key already present is kept;
+  - **attributes** as key/value rows. Values that aren't text or numbers are kept, read-only; a duplicate key is said.
+- **Catalog list**: a "Variant data" column ("2 lack weight · 1 lacks HS code" / complete), and the CSV gains one column per kind (`variants_missing_barcode`, `…_weight`, `…_dimensions`, `…_hs_code`, `…_origin`). `listProducts` can't filter on these, so there's no URL filter (#870 gap).
+- Tests: `test/catalog-attributes.test.ts` (13), `test/catalog-attributes-ui.test.tsx` (6). `variants-panel.test.tsx` now expects the fuller save body and the per-row "Edit <SKU>" button. Mutation-checked: loosening the HS code pattern or dropping the all-three-sides rule fails the suite.
+- #947 review (Opus), item 5 PR A:
+  - **MONEY.** `updateVariant` writes `prices` to the default price list at quantity 1, the last one winning, so the variant editor now edits **only the default-list price at quantity 1** (one per currency).
+    - Tiers and sale, override or group-list prices are shown **read-only with their list and minimum quantity**.
+    - `prices` is sent **only when a default price or compare-at changed**: a barcode-only save sends none.
+    - If the price lists can't be read, no price is editable, and the editor says so.
+    - Clearing a price says it isn't removed (the current price stays).
+  - A canonical starting `//` or `/\` (another site) is refused, on the server too.
+  - The server schema takes all three dimensions or none.
+  - Dimensions, HS code and origin are checked and sent **only when changed**, so a legacy value never blocks another save.
+  - Tests: default + tier + sale-list rows in one currency (in any order); prices omitted on a barcode-only save; unreadable lists; cleared price; legacy values; `//` and `/\` canonicals; partial dimensions. Mutation-checked: making every price editable fails 1 test; always sending prices fails 4.
+
+### Added — #870 wave 1 item 5: product images (window 3; security, Fable review)
+
+- **Images** card on the product page: upload one image at a time, edit its alt text, tie it to a variant ("Shown for"), move it earlier or later (the first is the thumbnail), delete it behind a confirmation. Without `store_staff` on the store the card is read-only; the server decides either way.
+- **The upload is a server action** (`uploadProductMediaAction`), not a route, so it keeps Next's CSRF protection. In order, each step refusing before the next:
+  - permission for `createMediaUploadParams` and `addProductMedia`; product and variant ids;
+  - alt text required;
+  - the file: present, not empty, at most 10 MiB (from its size, before any byte is read);
+  - its type from its first bytes (JPEG, PNG, GIF, WebP, AVIF), never the name or the browser's MIME type;
+  - the signed parameters from `createMediaUploadParams`, server-side only — the signature never reaches the browser; then the size against that upload's `max_bytes` and the format against its `allowed_formats`;
+  - the upload URL must be exactly `https://api.cloudinary.com/v1_1/<cloud>/image/upload`; the file is posted there with no redirect followed and a 60 s timeout;
+  - the answer's `secure_url` must be on `https://res.cloudinary.com`; then `addProductMedia` attaches it. When that fails, the message says the image is on the image host but not on the product.
+  - No URL anyone types is ever fetched (no SSRF).
+- **Body limit:** `experimental.serverActions.bodySizeLimit` = the 10 MiB ceiling + a 64 KiB multipart envelope (`src/lib/catalog/media-limits.mjs`). Next parses the body before the action runs, so this is the cap on the stream itself; the envelope is what a 10 MiB file needs to arrive at all. It applies to every server action of the app (it was 1 MB).
+- **CSP:** `img-src 'self' data: blob: https://res.cloudinary.com` — exactly that host, no wildcard; pinned by the headers test.
+- **Alt text:** required on upload and on edit; the panel says how many images lack it and marks each one.
+- **Data-loss fix:** the edit page's Details form no longer sends `media`. `updateProduct` replaces the whole set when `media` is sent, so a stale list would have undone the panel's uploads. The create page keeps its URL list.
+- **Tests:** `media-actions.test.ts` (sniffing, hosts, limits pinned to the core's `UPLOAD_MAX_BYTES`, every refusal before the API, the upload's FormData, no signature in the result) and `media-panel.test.tsx`. Mutation-checked: removing the magic-byte check, either host check, `redirect: 'error'`, or the form's `media` strip each fails a test.
+- **Copy-link test (#947 follow-up):** renders `CopyLink` alone and awaits the status with `findByRole`; no full Overview render, no fixed wait.
+
+### Changed — test infrastructure: 15 s per-test timeout; one Prism port per contract suite
+
+- **Per-test timeout:** `vitest.config.ts` sets `testTimeout: 15_000`. Full local runs on a loaded laptop
+  failed with dozens of 5 s timeouts across unrelated files, and passed with `--maxWorkers=2`.
+- **Contract suite ports:** `test-contract/settings.test.tsx` moves from :4217 (the BI suite's) to :4223, so
+  the contract suites run together without EADDRINUSE. Verified with all 13 suites, 133 tests, in one run.
+  `test/contract-ports.test.ts` keeps the ports distinct and clear of :4011 and :4013.
+- **CLAUDE.md:** a red run made only of timeouts during a stack boot or heavy load is a load signature;
+  classify it before believing it.
+
+### Added — #870 wave 1 item 4 (PR B): addresses, the consent ledger, cross-brand identity, a group by name
+
+- **Addresses** (`listCustomerAddresses`), defaults first, blank parts omitted. Rendered on the
+  server: `Address` is one of the records `src/lib/client-safe.ts` polices, the panel needs no
+  interactivity, so **no projection of an address exists** and none can reach the browser. An
+  address's own phone is labelled "Contact on this address" so nobody reads it as the customer's.
+  An address whose every field is blank says so instead of rendering an empty box.
+- **Consent history** (`listCustomerConsents`) beside the existing current-state table, because
+  "is she opted in?" and "when did she say so, and where?" are different questions. Each row
+  carries the decision, the source (storefront / admin / import), the policy version and when it
+  was recorded. "Never asked" is worded so it cannot be read as a refusal.
+- **Across the organization** (`getCustomerIdentity`): whether this person shops under more than
+  one brand. **HQ-only and asked for only when it can be answered** — the operation needs `support`
+  on `organization:hq`, which no relation on a single store grants, so a store-scoped reader is told
+  that in a sentence instead of being shown a 403, and the call is never made for them. The answer
+  is **ids only**; the panel names the stores and links to each sibling record, and says plainly
+  that the other records' names and emails are not shown, because resolving one would be a second
+  `getCustomer` behind a gate this reader may not hold. A test pins that the page makes exactly
+  **one** `getCustomer` call.
+- **A group is assigned by name.** The field was a free-text box for a uuid ("The group's id (a
+  uuid)"), which is the junior-owner experience #870 is about. It is now a select of the store's
+  groups with an explicit "No group", through the same schema and the same server action —
+  `updateCustomerAction` already re-checks `refuseUnlessPermitted('updateCustomer', storeId)`, which
+  this PR verified rather than added. If the groups cannot be read the id box returns, because a
+  select with no options would make an existing group unchangeable.
+- Tests: `test/customers-detail.test.tsx` (13) — address order, omission and the blank-address
+  state; a refused read showing the refusal rather than a missing panel; both consent tables
+  coexisting; the identity panel in all three states with the call-count assertion; the group select
+  and its fallback. `test/customers-list.test.tsx` gained the detail page's new reads.
+- Grepped `apps/*/e2e` before pushing, as the rule now says: the only consent assertions are scoped
+  to the `Consent by channel` table, which this PR does not touch and whose name is not a substring
+  of `Consent history`; no spec reads the group field by label, and none touches addresses or
+  identity. Nothing to update.
+
+### Security — #946: customer and order search terms never enter the URL
+
+- **POST-backed search:** the customers ("Email or name") and orders ("Order number or email") search boxes
+  run a server action (`searchCustomersAction` / `searchOrdersAction`).
+  - The action refuses first (support / viewer, pinned to the yaml).
+  - It whitelists the filters, clamps page and limit, and returns row projections.
+  - The rows shown during a search are its answer.
+- **The term stays out of the address:**
+  - The term never reaches the URL, a router push or a rendered link.
+  - Paging, page size and sorting within a search re-run the action.
+  - Other filters stay in the URL and re-run the search when they change.
+  - A reload drops the term, and the page says so.
+- **Bulk and export:** bulk Cancel ("all matching") and the CSV export get the term in their POST bodies, so
+  they act on the searched set.
+- **`PermissionRule.relation`:** it accepts `viewer` (any relation on the store), as `x-permission` writes it.
+- **Tests:** `term-search` (16): the actions, the tables, bulk and export, and the address check.
+- **Mutation-checked:** six ways to put the term back in the URL, or to drop it from bulk or export, each fail.
+- **Logging:** nothing in the admin or in `infra/` logs request paths with query strings today. The README has
+  the evidence.
+
+- **#970 review:**
+  - The search box has `autoComplete="off"`, so the browser keeps no form history of typed emails.
+  - Rows can't be ticked while a search is pending; the answer drops a selection made on the listed rows.
+  - Closing a bulk action's results inside a search runs the search again.
+  - The test comment is corrected.
+
+### Added — #870 wave 1 item 7 (PR A): the store settings `updateStore` always accepted
+
+- **Four new cards on Settings** — Tax, Fraud, Refunds and Brand voice — each showing every field
+  with the value the store has now: `tax.provider`, `tax.prices_include_tax`, `tax.shipping_taxable`,
+  `fraud.providers`, `fraud.velocity.max_orders`, `fraud.velocity.window_minutes`,
+  `fraud.country_mismatch`, `fraud.radar_highest`, `support_refund_limit_minor`,
+  `content.brand_voice`, `content.audience`. Shipping defaults and fulfilment routing follow in PR B.
+- **Each card saves only its own paths — through a read-modify-write, because `updateStore`
+  REPLACES the whole settings column** (`settings = $n` in the core's `updateStoreInTx`; not a
+  shallow merge, a wholesale one). The store is re-read and the card's paths are deep-set into the
+  settings as the core has them now, so no other module's keys are lost. A crafted request cannot
+  reach another card's path, or `payment.methods`, which the core refuses anyway. This generalises
+  what `store-payment.ts` did for one key in #825.
+- **A stale page cannot undo someone else's edit:** the form submits the `updated_at` it rendered
+  and the action refuses when the store has moved since. One request's worth of window remains
+  between that re-read and the PATCH — the contract has no `If-Match` — and the merge preserves
+  every key read in the same breath, so the exposure is one card's fields rather than the object.
+- **A diff before a consequential save:** money (`support_refund_limit_minor`,
+  `tax.prices_include_tax`) and, by the manager's decision, the fraud rules and
+  `shipping.carrier_account_ids` — loosening a fraud check lets orders through unchecked, which is
+  as consequential as an amount. The dialog is a courtesy; **the action refuses an unconfirmed
+  change to one of those paths**, so skipping the dialog does not skip the check.
+- **Money is the store's own:** the refund ceiling is read and shown as an amount in the store
+  currency and sent as minor units — ¥1,980 is 1980, and a zero-decimal store never sees "19.80".
+  The Refunds card says what the limit does: it bounds what **support** may refund, and does not
+  limit a store admin.
+- **Below `store_admin` the values are still shown**, read-only, with the relation needed to change
+  them — a support user reading a store should be able to see how it is configured.
+- **Each card links to the store's own history**, and the page now renders the `entity_type: 'store'`
+  Activity panel that link points at. (It was a link to nothing for about ten minutes; a link to a
+  route or anchor that does not exist is worse than no link.)
+- **A drift guard instead of a mirrored list nobody checks.** `Store.settings` is
+  `additionalProperties: true` in the contract, so the path list lives in the core
+  (`STORE_SETTINGS_SHAPES`). `test/store-settings-drift.test.ts` reads that file as **text** — no
+  import across an app boundary — and fails **both** ways: a path this app edits that the core does
+  not read, and a path the core reads that this app neither edits nor lists as deliberately not
+  edited. It also pins the core's own enums and bounds rather than a guess at them. CONTRACT CHANGE
+  #967 asks for the paths to be described in the yaml; the guard then reads that instead.
+- `theme` stays read-only (a free-form object with no shape to validate), and `payment.methods` is
+  shown as derived and never offered as an input.
+- **Only the fields someone changed are sent, and an absent one reads "not set" (review of #968).**
+  The first cut submitted every field on the card, so an untouched **absent** `fraud.providers`
+  went out as `[]` — and the core reads an absent `providers` as **both checks run**, so opening a
+  card and pressing Save would have switched fraud checking **off** on any store nobody had
+  configured. Now:
+  - the form sends **only the paths whose value differs from what the page rendered** ("N fields
+    changed; the rest are not sent." under each card), so a card can never write a default it
+    merely displayed;
+  - an absent path is shown as **"not set (default: …)"** naming what the **core** does without it —
+    traced from each owning module's reader, not guessed: `fraud.providers` absent runs **both**
+    checks, `fraud.radar_highest` absent **refuses** the payment, `support_refund_limit_minor`
+    absent is **no ceiling at all**, `tax.shipping_taxable` absent is taxable only for an EU legal
+    entity;
+  - clearing a field **deletes the path** rather than storing `''`, `0` or `[]`, which is the only
+    way to say "no ceiling" and the only value the core reads as "use my default". (Two bugs lived
+    here. An unset integer rendered as `''` parsed back as `0` and failed its own minimum, so a
+    card with any unset number could not be saved at all; and the action cleared only `text`
+    fields, so `z.number()` refused the `undefined` a cleared amount sends — "support has no
+    ceiling" was unsayable. The form test could not see the second one: there the action is a mock.
+    It took an action test to find it.)
+  - unchecking every fraud check therefore leaves the path **not set**, and the hint says so:
+    switching fraud checking off is deliberately not reachable from a checkbox.
+- **`tax.shipping_taxable` joined the confirmed set** — it changes what every order is taxed on and
+  its default depends on the legal entity's country, so flipping it is never obviously right.
+- **The confirmation is bound to the values that were shown, not a boolean (review of #968).** The
+  form sends the `[{path, to}]` list the dialog displayed, and the action recomputes the
+  consequential changes from the store it just re-read and **refuses unless the two match exactly**
+  — a confirmation for €500 cannot save €5,000, a confirmation naming a path this save does not
+  change is refused, and one of two changes left unconfirmed refuses the whole save. Editing any
+  field after the dialog opens withdraws the confirmation.
+- **The refund card says which currency the limit is compared in.** The core compares
+  `support_refund_limit_minor` against the refund amount as a **plain integer, without converting**
+  (`refunds.ts`; its own error prints the limit with no currency at all), so on an order in another
+  currency it acts as that many minor units of **that** currency. The card says this to every
+  reader, because it changes what the number means. Issue #969 asks for the comparison to carry a
+  currency; this PR does not change the core.
+- **Fixed before merge: the settings page crashed in a production build.** `cardValues` — the pure
+  helper the **server** component uses to build each card's props — was exported from the
+  `'use client'` form module. It type-checked, every unit test passed (they import the function
+  directly) and `next dev` ran it happily; a real build threw _"Attempted to call cardValues() from
+  the server"_ and took the **whole** settings page down, the pre-existing General settings and
+  API-key cards with it. Only the e2e caught it, because that is the one gate that builds for real.
+  The helper now lives in `src/lib/settings/fields.ts`, and a test asserts the page imports nothing
+  but the component itself out of the client module. **A function a server component calls must not
+  live in a client file, and `pnpm --filter @platform/admin build` is the gate that proves it.**
+- Tests: `store-settings-action.test.ts` (21) — only the card's paths written, other modules' keys
+  preserved, the stale-`updated_at` refusal, the unconfirmed-change refusal per consequential path,
+  the four binding cases above, clearing a number / an enum / an array by **deleting the path**, the
+  core's 422 said in words;
+  `store-settings-form.test.tsx` (12) — the diff shown before a save, cancel, an ordinary change
+  not interrupted, money in EUR and JPY, **only the touched field sent**, an edit withdrawing the
+  confirmation, a cleared limit reading "not set", and the core default shown for an unset field;
+  `store-settings-drift.test.ts` (7); three more in `settings.test.tsx`. Grepped `apps/*/e2e`: the
+  settings assertions are scoped forms and specific text, and no form name collides.
+
+### Added — #870 wave 1 item 7 (PR B): shipping defaults and fulfilment routing
+
+- **Two more settings cards**, on PR A's pattern and under its rules (only changed fields sent, an
+  absent path shown as "not set (default: …)", clearing deletes the path): **Shipping defaults**
+  (`shipping.provider`, `shipping.carrier_account_ids`, the four
+  `shipping.default_parcel.*` dimensions, `shipping.label_format`) and **Fulfilment routing**
+  (`fulfillment.provider`, `fulfillment.routing.default`, `fulfillment.routing.countries`). Every
+  path moved out of `NOT_EDITED_PATHS` into a card, and the drift guard — which accounts for
+  **every** path the core reads — is what proves nothing was dropped on the way.
+- **Two new field kinds, both with their format explained** rather than guessable: a **list** one
+  per line (`services`, `carrier_account_ids`) and a **country map** written `NL = wh-eu`. A colon
+  is accepted too because somebody will type one, a lower-case country is upper-cased, and a line
+  that is neither says **which line** rather than being dropped. The drift guard requires a hint on
+  both kinds, since nothing about "one per line" is discoverable from the field itself.
+- **Three things the core does with these values that the first cut got wrong.** The shapes in
+  `settings-schema.ts` are deliberately loose, so what a value MEANS lives in the owning module,
+  and reading it changed the cards:
+  - **`shipping.label_format` is an enum, not free text.** `labelFormatOf` accepts only `pdf`,
+    `png` and `zpl` and **silently falls back to `pdf`** for anything else — a text box would have
+    accepted `PDF417` and looked saved while the core ignored it. It is now a select of three.
+  - **`shipping.default_parcel` is all-or-nothing.** `parcelOf` returns `null` unless length,
+    width, height and weight are **all** present and positive, and the whole parcel then falls back
+    to 30×20×10 cm / 1000 g — so filling three boxes changes **nothing**. The card says so and the
+    **action refuses a partial parcel**, while still allowing the one field that completes one
+    (which matters precisely because only changed fields are now sent) and allowing all four to be
+    cleared together.
+  - **An empty list is not "none".** An empty `carrier_account_ids` means no account list is sent
+    at all, so the carrier's own default applies — reading it as "no accounts" is backwards, so the
+    default label says what absent really does.
+- **`shipping.services` is not offered at all, because nothing in the core reads it** (the #971
+  review's finding, verified here). `carrierConfigFor` parses it into `StoreCarrierConfig.services`
+  and **no consumer reads that field**: the service list a carrier is asked for is built from the
+  store's `shipping_option` **rows** in `rate-shopping.ts`, and the `config.services` in
+  `manual-provider.ts` is its own `ManualCarrierConfig`, a different type. The first cut offered it
+  as "services offered" with a hint claiming it narrowed live shopping — behaviour the core does not
+  have. It is now in `NOT_EDITED_PATHS`; a store that already has one stored sees it **read-only**
+  on the card, labelled "stored, but has no effect today" with a pointer to issue **#972**, rather
+  than having it vanish from the screen; and the drift guard pins the `rate-shopping.ts` line that
+  builds the real list, so if the core ever starts reading the setting the suite fails and the card
+  can offer it again.
+- **The drift guard now reads the owning modules too.** Every `defaultLabel` is a claim about
+  another module, so `store-settings-drift.test.ts` also pins `shipping/config.ts` (the three label
+  formats, `parcelOf`'s all-four line, `DEFAULT_PARCEL`'s numbers, the `?? 'manual'` and `?? 'pdf'`
+  fallbacks), `easypost-provider.ts` (that `services` narrows and an empty account list is not
+  sent) and `fulfillment/registry.ts` (`DEFAULT_FULFILLMENT_PROVIDER`). If window 8 adds a label
+  format or makes the parcel per-field, this fails instead of the card quietly lying.
+- **`fulfillment.routing.default` is a typed warehouse CODE, not a picker.** Listing warehouses
+  needs `operations` on the organization, which a store admin does not have, so a picker would be a
+  certain 403 — the hint says where the codes come from instead. The card also says what these two
+  fields really do: they override only the front of the core's order (country, then this default,
+  then destination country, then region, then lowest priority), so clearing them hands the decision
+  back to the last three rules rather than switching routing off.
+- **Five paths are now confirmed against a diff on these cards**:
+  `shipping.carrier_account_ids` (it changes who is billed), and — from the #971 review —
+  `shipping.provider`, `fulfillment.provider`, `fulfillment.routing.default` and
+  `fulfillment.routing.countries`. Each silently reroutes money or goods: a provider name nothing is
+  registered under **falls back** (`manual` / `memory`) instead of failing, so a typo changes how
+  every order ships or fulfils with no error to notice, and the routing pair decides **which
+  warehouse ships** — stock, staff and shipping cost.
+- **One country, one warehouse.** Two lines for the same country are refused by name in the form,
+  and the action upper-cases the keys and refuses a `nl` / `NL` collision — the core's own
+  `countryCodeMap` accepts either case, so a request carrying both would have stored one and let the
+  other win at random.
+- **The parcel card now says which numbers do what.** A quote is built as
+  `{ ...config.defaultParcel, weightG }` — the cart's real weight **overrides** the stored one — so
+  the three dimensions are what a rate is quoted for and `weight_g` is not; it is used when a label
+  is bought without a parcel of its own. The drift guard pins that line too.
+- The settings tests derive the card list from the catalogue, so adding a card no longer edits them.
+- **Specialist gaps named, not hidden** (added to #870 for wave 2): a country code is checked for
+  shape and not for existence, so `UK = wh-gb` stores happily and never fires because the core keys
+  on `GB`; and a warehouse code is typed, not picked, and unknown codes are refused nowhere — the
+  core just falls through to its own rules. Both need data or a contract this screen does not have
+  today, so the cards say what they are instead of implying more.
+- Tests: `store-settings-action.test.ts` 21 → **33** (the partial-parcel refusal, the field that
+  completes a parcel, clearing all four, a label format the core would ignore, an empty list entry,
+  a country-map key that is not a country, `shipping.services` ignored even when a request carries
+  it, the upper-casing and collision refusal, and the four new confirmed paths);
+  `store-settings-form.test.tsx` 12 → **20** (a list shown one per line and sent as an array, an
+  emptied list clearing the path instead of sending `[]`, the country map read from lines and
+  upper-cased, the wrong line named, a duplicate country named, no Services box at all, the
+  carrier-account confirmation, and the core defaults shown for an unset list and format);
+  `store-settings-drift.test.ts` 7 → **15**; `settings.test.tsx` gained the read-only services line
+  and its absence. Grepped `apps/*/e2e`: no spec touches these cards.
+
+### Added — #870 wave 1 item 5 (PR C): search merchandising rules (window 3; Opus review)
+
+- **Catalog › Search merchandising** (`/{storeId}/catalog/merchandising`): every pin / boost / bury rule of the store, per category or per whole search query. Reading needs store_staff; creating, editing, bulk changes and publishing need store_admin, checked server-side before the API (bulk: again per row).
+- **Each rule says what it is now:** Live, Disabled, Scheduled (not started) or Ended — the same rule a publish applies; "never published" / "changed since" when shoppers do not see it as it is; and when it names products shoppers would not see as intended (deleted, draft or archived).
+- **Filters in the URL** (scope, state, category, query text). The Admin API returns every rule at once with no filters or paging, so they apply to that full list; the screen says so.
+- **Editor:** scope (fixed once the rule exists — the API does not change it), pins in order (move up / down), boosts with a weight 1–100, buries, enabled, a start and end (local time). Products are chosen by name through a search (`listProducts` q, 20 at a time); a product already in a list is not offered again; draft or archived matches are marked. Checked here and again on the server: a category or a query, the contract's limits (50 / 200 / 200), whole weights 1–100, a product in one list once, the end after the start. A scope that already has a rule is said on the scope (409).
+- **Bulk Enable / Disable / Delete…** on ticked rules, every row reported (an already-enabled rule is "skipped"), results downloadable.
+- **Publish to search** (store_admin): first says what a publish now does (N live rules in, M skipped; how many have changes shoppers do not see), then asks. The API answers with counts only, so the rules are read back and **each rule is reported**: _Published_ only when this run stamped its publish time, _Skipped_ with the reason (disabled, starts …, ended …), otherwise _Not confirmed_. When the API's counts and the rules read back disagree, both are shown. No index (409): "Nothing was published". No answer (5xx / network): "the index may or may not have the rules — check the publish times before running it again". Rules not read back: the per-rule result is said to be unknown.
+- **Export CSV** of the rules shown (scope, state, window, publish time, pins / boosts / buries by product name).
+- **Not possible (said on screen; #870 gaps):** a preview of the ranked search result for a rule (no operation); server-side filtering or paging of rules.
+- Product names for the rules are read one product at a time (the API lists products by search, not by id), at most 300 per page view; any beyond that are said and show their id.
+- **Tests:** `merchandising-actions.test.ts` (states, filters, every save check, the per-rule publish report and its mismatch, store_staff refused before the API, 409 / 5xx / read-back failure, bulk skip and labels, the product search's section check) and `merchandising-screen.test.tsx`. The permissions are pinned to `admin-api.yaml` by the existing catalog loop. Mutation-checked (see the PR).
+- **Test fix (#948 follow-up):** the variant editor's "sends every attribute" test and the two product-form tests ("saves them merged…", "a long SEO title…") paste each value instead of typing it key by key; they ran past 5 s under loaded full runs. Their imports were already at module top.
+- **Schedule times (#963 review):** the browser turns the typed local time into a UTC instant before the action is called; an untouched start or end is sent back byte for byte (the input has minutes only); the server checks instants and refuses a time without its zone (it would be read in the server's zone); end-after-start compares instants. Times are said in UTC (table, skip reasons) and the CSV has ISO UTC. Tested with the zone pinned to New York; mutation-checked.
+
+### Added — #870 wave 1 item 4 (PR C): the GDPR export trail, beside erase
+
+- **Request an export** (`exportCustomer`, 202) and **the trail of every request**
+  (`listCustomerExports`): when it was asked for, by whom, what became of the bundle, its size, and
+  how many times it has been downloaded. Both are `store_admin`, so a `support` reader — who may
+  read the record on screen — is told it is store-admin work and **the trail is never fetched**.
+  `requestCustomerExportAction` is guarded by `refuseUnlessPermitted('exportCustomer', storeId)`;
+  the rule is in `CUSTOMER_PERMISSIONS`, which `test/action-permissions.test.ts` pins against the
+  `x-permission` in `admin-api.yaml` and now exercises for this action too.
+- **The bundle is not served from this screen, and `getCustomerExport` is not even wrapped.** That
+  operation's 200 _is_ the bundle — the whole of one person's record as an attachment. The panel
+  says so in a sentence, and a test asserts there is no download link or button anywhere in it. See
+  the PR for the question this leaves open.
+- **The states read as what they are.** "pending" is being built, "expired" is a purge and not a
+  failure, and the contract's two `reason` values are said in words ("the customer was erased
+  before the bundle was", "too large"). An empty trail says no export has ever been requested.
+- **Who asked, where that is knowable.** A customer's own self-service request is labelled as one
+  and never named. A staff id is resolved against `listUsers` — which is `owner` on
+  `organization:hq`, so the lookup is **skipped** for a store admin rather than fetching a certain
+  403, and the row reads "Staff (ab12cd34)". The one `listUsers` call a store admin still pays on
+  this page is the Activity panel's from #896, which asks unconditionally by design; gating that
+  would mean threading the principal into `loadActivity` and four pages, so it is named rather than
+  changed here.
+- An **erased** customer is not offered an export: there is nothing left to bundle.
+- Tests: `test/customers-export.test.tsx` (12) — no download anywhere, the two "do not ask what
+  would be refused" cases, the owner path naming the asker, the erased and empty states, a refused
+  trail, and the pure wording/size/count helpers. `test/action-permissions.test.ts` gained the
+  export action. Grepped `apps/*/e2e`: no spec touches exports or the new table.
+
+### Fixed — #964: the Activity panel asks for staff names only as an owner
+
+- `loadActivity` and `loadOrderPaymentActivity` called `listUsers` (owner on organization:hq) for every
+  reader. Every store admin, store staff and support view of a product, order, customer or promotion page paid
+  one refused request, and put a 403 in the Admin API's log.
+- The lookup is now made only when the principal is an owner. That's decided on the server, from
+  `loadPrincipal` (cached per render, so no extra `/admin/me`), with `mayReadStaffNames`
+  (`src/lib/audit/staff.ts`). It's the same rule the customer page's export trail already used, and that page
+  now uses the shared helper.
+- **Non-owners:** a staff actor reads "Staff (<short id>)". No lookup ran, so "Unknown staff" (kept for an
+  owner whose lookup didn't name the id) would be wrong.
+- **REQUEST #891** (names readable below owner) is still open. When it lands, non-owners can get names too.
+- **Tests:**
+  - `activity-staff-lookup` (18): `listUsers` call counts on the product, order, customer and promotion
+    pages, for an owner and for store admin, store staff and support. The owner makes 1 call, 2 on the order
+    page (its history and its payments); the others make 0.
+  - The non-owner label.
+  - Mutation-checked: an unconditional lookup fails 13 tests.
+  - `customers-export` now pins 0 lookups for a store admin (it pinned the refused one).
+  - `audit-screens` reads as an owner.
+
+### Added — #870 wave 1 item 4 (follow-up): handing a GDPR bundle over
+
+- **`GET /{storeId}/customers/{customerId}/exports/{exportId}`** downloads one ready export bundle.
+  #962 shipped the trail and deliberately did not wrap `getCustomerExport`, because that operation's
+  200 **is** the bundle; the decision afterwards was that a subject-access request cannot be
+  answered without it, so this is the route that hands it over.
+- **Gated in the handler, before anything is fetched.** `loadPrincipal()` + `store_admin` on that
+  store — a route handler is reachable by typing a URL, which a section guard cannot stop (the #896
+  review's finding on `/audit/export`). No session is 401; a failed `/admin/me` forwards its own
+  status, so a fail-closed 503 stays 503; a reader without the relation, **including a store admin
+  of a different store**, is 403; and a path that is not three uuids is 400. Every refusal is
+  asserted to happen with the fetch never called.
+- **Streamed, never read.** `src/lib/customers/bundle.ts` reads the response as text and the handler
+  passes it through with `content-disposition: attachment` and `cache-control: no-store` — it is
+  never parsed, rendered or logged, and the admin is a conduit rather than a reader. It does not go
+  through `adminCall`, which parses every payload; same raw-fetch shape as the BI CSV export. The
+  session token is attached **server-side**, so nothing authenticating is in a URL — the only thing
+  in the path is the export's own uuid, which is not a credential.
+- **410 is a state, not a failure:** forwarded as `export_expired` with "request a new export",
+  because a purged bundle is the normal end of its life.
+- **A second bundle is not queued by accident** (#962 review nit): a pending export replaces the
+  request button with the reason, read from the **trail's** status rather than the control's own
+  state — before this, a reload re-armed the button while the core was still building one.
+- `mayAdministerCustomer` moved into `src/lib/customers/permissions.ts` and is now the one predicate
+  the page and the route share: the screen and the handler cannot drift about who may do this.
+- The download is audited by the core, verified rather than assumed:
+  `apps/core/src/modules/customers/export-delivery.ts` writes `customer_export.download` (ids and a
+  byte count) on the single path behind both the customer's own download and this one.
+- Tests: `test/customer-export-download.test.ts` (14) for the route; the panel's tests now pin
+  **where** a bundle may be reached from — a link on a ready row only, none while pending or after a
+  purge — replacing #962's "no download anywhere", which was true of that PR and is not of this one.
+
+- #965 review (Fable):
+  - **The route no longer echoes the Admin API's failure body.** Every non-410 failure becomes one
+    of our own messages — 404 `not_found`, 401/403 `forbidden` with the status kept, everything else
+    502 `unavailable` — instead of forwarding `bundle.body` with its upstream `content-type`. On a
+    route whose success case is one person's whole record, handing back bytes this handler never
+    looked at (an upstream proxy's HTML error page, say) is not something to do for convenience. A
+    test feeds it an HTML 404 and asserts none of that text, and no `text/html`, reaches the caller.
+  - **`fetchExportBundle` has its own tests** (9): the URL built from the three encoded ids, the
+    token in an **Authorization header and never in the URL**, `cache: 'no-store'`, the body read as
+    text and handed back unparsed, and a thrown fetch becoming a 503 rather than an exception.
+  - **The route's `status === 0` branch was dead** — the module answers 503 when it cannot reach the
+    API — so it is gone, and 503 now lands in the same 502 `unavailable` as any other unexpected
+    status. Tested for 500, 503 and an unexpected 418.
+  - `redirect: 'error'` on the fetch: a 3xx would otherwise be followed **with the Authorization
+    header attached**, to wherever it pointed.
+  - `x-content-type-options: nosniff` on the bundle and on every error response.
+  - `getCustomerExport` added to `CUSTOMER_PERMISSIONS`, so the download's relation is pinned
+    against the yaml like the rest. It is the one entry guarding a **route** rather than a server
+    action, which the exhaustiveness test now names explicitly rather than being loosened.
+  - A `support` reader has no way to reach a bundle from anywhere on the page: asserted by href, not
+    only by the panel being absent.
+
+### Fixed — #946 / #970: the production build, and a check that would have caught it
+
+- `search-lists.ts` is a `'use server'` file and exported a constant (`MAX_SEARCH_TERM`). Next refuses any
+  non-async export there, so `next build` failed and the e2e web server never started. The constant now lives in
+  `src/lib/table/search-term.ts`.
+- `test/use-server-exports.test.ts` reads every `'use server'` file in the admin with the TypeScript parser and
+  fails on any export that is not an async function or a type. Vitest, tsc and eslint do not enforce this rule.
+- `term-search`: the selection-reset assertion waits for the effect that does it (it failed about one run in four).

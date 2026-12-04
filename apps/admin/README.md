@@ -420,14 +420,22 @@ why the reveal carries a warning and a copy button rather than a "show again" co
 (`q`, `status`) and sort; `/{storeId}/catalog/new` and `/{storeId}/catalog/{id}` are the same form,
 which previews the variant matrix as options are typed — `variantMatrix` is a pure function with its
 own tests, because 3 sizes × 2 colours must be 6 variants and quietly producing 3 would corrupt a
-catalog. Media is an ordered list of URLs (row 1 is the thumbnail) with move up / move down; the
-server action renumbers `position` from the array order, so the form never sets one. Publish and
+catalog. On the create page, media is an ordered list of URLs (row 1 is the thumbnail) with move up /
+move down; the server action renumbers `position` from the array order. On the product page the
+**Images** card owns the images instead (#870 item 5): upload through a server action that checks the
+type from the file's bytes and signs the Cloudinary upload server-side, alt text required, reorder,
+variant, delete — and the Details form there never sends `media`, because `updateProduct` replaces
+the whole set. Publish and
 archive each sit behind an inline confirmation — publish because it emits `product.published` and
 makes the product visible to shoppers, archive because `DELETE` is the verb even though the
 contract archives rather than hard-deletes — and both render what the server returned (`status`,
 `published_at`). Variants are created deliberately from the gap between the option matrix and what
 exists (one button per row, or "Create all N"), and edited inline (SKU, title, price per currency).
-`/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
+`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / bury per category or
+search query) with URL filters over the full list the API returns, an editor that picks products
+by name, bulk enable / disable / delete, a CSV, and "Publish to search", which reports each rule
+from the list read back afterwards (the API answers with counts only) and says when its counts
+disagree. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
 rather than dropping it, and is the source of the category picker.
 
 Every catalog mutation is a server action that calls the Admin API, which re-checks the operation's
@@ -528,6 +536,52 @@ read-only. Addresses, a GDPR **export** and a customer-groups picker wait on CON
 **401** for the unmounted route (Medusa's admin auth catches unmatched `/admin/*` paths — #265),
 so the screen shows the session-ended panel (`docs/customers/core-unimplemented.png`); once the
 core answers the contract's 404, task 2.6 turns that into a "not implemented yet" panel.
+
+### Customers as a specialist's tool (#870 wave 1 item 4)
+
+**The list** has a group picker over `listCustomerGroups` (`viewer`, against the list's `support`,
+so it cannot widen anything) and shows each group's name rather than a uuid fragment. There is
+**no CSV export**, deliberately: a customer-list export is a bulk extraction of emails, phones and
+addresses and needs its own decision (store_admin, audited, with a stated reason). A test asserts
+the list offers none.
+
+**The orders link carries `customer_id`, never the email.** A URL reaches browser history, the
+referrer of whatever loads next, and any log that records paths. `listOrders` has taken an exact
+`customer_id` since Admin API 0.4.24 (#569). `ORDER_FILTER_KEYS` has to list it or
+`parseTableQuery` drops it and the link shows every order while looking filtered; the orders list
+also states when it is showing one customer.
+
+**The detail page** renders addresses and the consent ledger on the server. `Address` is a record
+`src/lib/client-safe.ts` polices, and these panels need no interactivity, so no projection of an
+address exists at all. The consent ledger (`listCustomerConsents`) sits beside the current-state
+table: the embedded `Customer.consent` is what is true now, the ledger is who decided what, when,
+from where, and under which policy version.
+
+**Cross-brand identity is HQ-only and ids-only.** `getCustomerIdentity` needs `support` on
+`organization:hq`; a store admin with every relation on their own stores is refused by design, so
+the page tells them that in a sentence and never makes the call. The answer carries store and
+customer ids, so the panel names the stores, links to each record, and says that the other
+records' names are not shown — reading one would be a second `getCustomer` behind a gate the
+reader may not hold on that store.
+
+**The GDPR export trail, and handing a bundle over.** `exportCustomer` and `listCustomerExports`
+are both `store_admin`, so a `support` reader is told as much and the trail is not fetched for
+them. The trail says who asked (a customer's self-service request is labelled, never named), what
+became of the bundle, and how often it was downloaded. The staff-name lookup is `owner` on
+`organization:hq`, so it is skipped for a store admin instead of fetching a certain 403.
+
+A ready bundle is downloaded through `GET /{storeId}/customers/{customerId}/exports/{exportId}`,
+which gates on `store_admin` **in the handler** before fetching anything — a route is reachable by
+typing a URL, which a section guard cannot stop. `src/lib/customers/bundle.ts` reads the response
+as text and the handler streams it as an attachment: it is never parsed, rendered or logged, and
+the session token is attached server-side so nothing authenticating reaches a URL. A 410 becomes
+`export_expired` ("request a new export"), because a purged bundle is the normal end of its life.
+`mayAdministerCustomer` in `src/lib/customers/permissions.ts` is the single predicate the page and
+the route share, so the screen and the handler cannot disagree about who may do this.
+
+**A group is assigned by name**, through the same schema and the same action; the action's own
+`refuseUnlessPermitted('updateCustomer', storeId)` is the server-side check, and the core writes
+the audit row that then appears in the customer's Activity panel.
 
 ## Promotions and price lists (task 2.4, issue #116)
 
@@ -646,6 +700,73 @@ prefix; choosing `paused` asked first (cancelled — the store stays active). As
 forms at all, every card read-only with the relation named, keys card the store_admin panel.
 No core defects found. Screenshots in [`docs/settings/`](./docs/settings/) — the revealed key is
 redacted in the DOM before capture; no key value is committed.
+
+### Store settings (#870 wave 1 item 7)
+
+`Store.settings` is `additionalProperties: true` in the contract: the paths the core reads live in
+`apps/core/src/modules/registry/settings-schema.ts` (`STORE_SETTINGS_SHAPES`), and its 422 names
+each offending path in `details.settings`. `src/lib/settings/fields.ts` mirrors that list per card,
+and `test/store-settings-drift.test.ts` reads the core's file as text and fails if either side moves
+— including when the core gains a path nobody has decided about. CONTRACT CHANGE #967 asks for the
+paths to be described in the yaml; the guard then reads that.
+
+**`updateStore` replaces the whole settings column**, so every save is a read-modify-write:
+re-read, deep-set only that card's paths into the settings as the core has them now, send the lot.
+A card that sent only its own group would delete every other module's keys. The form submits the
+`updated_at` it rendered and the action refuses a stale one, so a tab left open cannot undo another
+admin's change; one request's worth of window remains between the re-read and the PATCH, because
+the contract has no `If-Match`.
+
+**Only the fields someone changed are sent.** An absent path is not "off" or "empty" — the core
+has a default for it, and for `fraud.providers` that default is **both checks run**. A card that
+submitted every field would write `[]` for an absent `providers` the moment anyone pressed Save,
+switching fraud checking off on a store nobody had configured. So each field carries a
+`defaultLabel` (traced from the owning module's reader, not guessed), an absent value is shown as
+**"not set (default: …)"** rather than as a value, clearing a field **deletes the path**, and the
+request contains only the paths that differ from what the page rendered. The footer says how many.
+
+A **list** field (`shipping.carrier_account_ids`) is one entry per line and a **country map**
+(`fulfillment.routing.countries`) is `NL = wh-eu` per line; a line that parses as neither names
+itself rather than being dropped, and two lines for the same country are refused by name (the
+action upper-cases the keys and refuses an `nl` / `NL` collision too, because the core's own check
+accepts either case). An emptied list or map **clears the path** like every other kind: an empty
+`carrier_account_ids` would be stored as "no accounts", while absent means the carrier's own
+default. `fulfillment.routing.default` is a typed warehouse **code**, not a picker, because listing
+warehouses needs `operations` on the organization and a store admin would get a 403.
+
+**`shipping.services` is deliberately not editable.** The core parses it
+(`carrierConfigFor` → `StoreCarrierConfig.services`) and then reads it **nowhere**: the service list
+a carrier is asked for comes from the store's `shipping_option` rows (`rate-shopping.ts`), and
+`manual-provider.ts`'s `config.services` is its own `ManualCarrierConfig`. A stored value is shown
+read-only on the card, labelled as having no effect, with a pointer to issue #972; the drift guard
+pins the line that builds the real list, so the card can offer the field the day the core reads it.
+
+**The loose shapes are not the semantics, so the guard reads the owning module.**
+`settings-schema.ts` says `shipping.label_format` is a non-empty string and each parcel dimension a
+positive integer. What the core DOES with them is in `shipping/config.ts`: `labelFormatOf` accepts
+only `pdf` / `png` / `zpl` and silently falls back to `pdf` (so the field is an enum, not a text
+box), and `parcelOf` returns `null` unless **all four** dimensions are set, falling back to
+30×20×10 cm / 1000 g (so three of four is a silent no-op, and the action refuses a partial parcel
+while still allowing the one field that completes one). Every `defaultLabel` is a claim about
+another module, so `test/store-settings-drift.test.ts` pins those readers too —
+`shipping/config.ts`, `easypost-provider.ts` and `fulfillment/registry.ts` — and fails when one
+moves.
+
+**Consequential changes are confirmed against a diff**: money (`support_refund_limit_minor`,
+`tax.prices_include_tax`), `tax.shipping_taxable`, the fraud rules and
+`shipping.carrier_account_ids`. The dialog is in the form, but the **action** refuses an
+unconfirmed change to those paths — the check is not the UI. The confirmation is the
+`[{path, to}]` list the dialog showed, and the action refuses unless it matches the changes it
+recomputes from the store it just re-read, so a confirmation cannot be reused for a different
+value; editing any field withdraws it.
+
+Money is minor units on the wire and an amount on screen, in the store's currency. The refund
+ceiling is the exception worth knowing: the core compares it against the refund amount as a plain
+integer **without converting** (`apps/core/src/modules/payments/refunds.ts`), so on an order in
+another currency it means that many minor units of _that_ currency. The card says so; issue #969
+asks for the comparison to carry a currency.
+
+Below `store_admin` every value is still shown, read-only, with the relation needed to change it.
 
 ## HQ › Finance (issue #851; Accounting API 0.1.0)
 
@@ -1028,10 +1149,33 @@ API call — 401 without a session, the status of a failed `/admin/me` forwarded
 without the relation. Whenever a screen's data is also reachable as a route handler, the handler
 needs the screen's gate written out again; the guard component cannot reach it.
 
-**There are two audit writers.** `apps/core/src/lib/audit.ts` (`writeAudit`, 54 call sites, 23
-entity types) and `packages/auth-sdk/src/audit/write.ts` (`audit`), which is where
-`role_assignment` and `staff_user` come from — the role grants and revokes. 25 entity types in
-total, and the first version of this screen offered 22.
+**The order has two panels** (#921). #920 writes nine `order` actions, so the order page shows its
+own Activity next to Payment activity rather than one merged list: `listAuditLog` takes a single
+entity id, and merging two paged queries would mean inventing an ordering. The `order` allow-list
+was read off the four writers (`checkout/service.ts`, `orders/service.ts`, `orders/edits.ts`,
+`returns/service.ts`), not off the issue that asked for it.
+
+**`order.cancel_reason` is never shown.** It is free text somebody typed — the one field on an
+order where a customer's name or a complaint lands — so it stays a field NAME until #922 decides.
+
+**Two array fields are summarised, not printed.** `SHAPES` in `redaction.ts` holds a renderer per
+reviewed `(entity_type, field)` whose value is not a scalar: `lines` reads "2 lines, 3 units",
+`refund_ids` reads "2 refunds". `formatValue` still refuses every object and array by default; a
+renderer fails closed on anything that is not the shape the core writes, and it cannot put a field
+past the allow-list.
+
+**"Not recorded" is not "none".** `order.ship` writes `before: {}`. A field the body does not
+record shows only the value the row does carry; the word "none" is reserved for a value that is
+explicitly null.
+
+**There are two audit writers.** `apps/core/src/lib/audit.ts` (`writeAudit`, 58 call sites, 24
+entity types since #920 added `order`) and `packages/auth-sdk/src/audit/write.ts` (`audit`), which
+is where `role_assignment` and `staff_user` come from — the role grants and revokes. **26** entity
+types in total; the first version of this screen offered 22, having found only the first writer.
+
+The filter list is checked against the writers rather than remembered: grep
+`entityType: '…'` across `apps/core/src` and `packages/auth-sdk/src` (excluding tests) and the two
+sets are equal, 26 each way.
 
 ## Security headers (Phase 6 D4, #731)
 
@@ -1168,3 +1312,107 @@ Owner: window 4 (admin). `src/app/(hq)/bi/**` is window 12 (embed only), and
 `src/app/(hq)/marketing/**` plus `src/app/(store)/[storeId]/marketing/**` are window 17 from
 Phase 2 — they hold a placeholder each today, deliberately self-contained (one file, no shared
 components inside them, no API calls) so window 17 inherits a clean folder. See CLAUDE.md.
+
+## Server-side checks on every action and route (#903, #900)
+
+**Every server action and every `route.ts` refuses before the Admin API.** A server action or route handler is a
+public endpoint: a section guard or a hidden button does nothing for a crafted POST or a typed URL.
+
+- **Server actions** start with `refuseUnlessPermitted(operation, storeId)` (`src/lib/permissions/guard.ts`)
+  or reach it through `runStoreBulkAction` / `precheck` (orders) / `exportStoreList` (section check). Each
+  relation comes from a `*_PERMISSIONS` table pinned to `admin-api.yaml` by a unit test. #903 added
+  `CUSTOMER_PERMISSIONS` (`updateCustomer` support, `eraseCustomer` store_admin), `PRICING_PERMISSIONS`
+  (`createPriceList`, `upsertPrices`: store_admin) and `PROMOTION_PERMISSIONS` (`createPromotion`,
+  `updatePromotion`: store_admin). Erasure is irreversible, so it never leaves the admin for a principal
+  without store_admin on that store.
+- **BI routes** (`(hq)/bi/*` and `(store)/[storeId]/bi/*`: export, query, ask, ask feedback, live) start with
+  `refuseUnlessBi(storeId?)` (`src/app/(hq)/bi/_lib/gate.ts`): the principal, then the **same**
+  `visibleHqSections` / `visibleStoreSections` predicate as the pages, from the same `bi` catalogue entry.
+  No session → the failed `/admin/me` status (401; a fail-closed 503 stays 503); without the section → 403
+  (`analyst` on organization:hq for HQ, `viewer` on the URL's store); a store id that is not a uuid → 404.
+  None of them reaches the API, so HQ Ask spends no AI tokens for a non-analyst. The audit export (#896)
+  works the same way.
+- **Not gated on purpose:** `api/auth/{login,callback,logout}` (the sign-in flow itself) and `health`.
+- **Marketing** (`(store)/[storeId]/marketing/_actions.ts`, window 17's files, landed on an integration branch):
+  all nine actions refuse first through `MARKETING_PERMISSIONS` (`src/lib/marketing/permissions.ts`, pinned to
+  the yaml; `previewSegment` is store_staff, the rest store_admin) since #925.
+
+## Readiness for an ACTIVE store (#910)
+
+ACTIVE is not "fine". A store can go live and later lose a prerequisite: its tax rate, its shipping option or
+its payment method. The readiness page (`/onboarding/<storeId>`) reads `getStoreReadiness` for every
+status, not only for drafts.
+
+- **`canSell` honours `missing`.** An active store with anything missing is not selling, however many
+  products it has.
+- **The panel says so.** An active store with something missing reads "Customers cannot currently order:
+  … missing", in words and with countries where the core gave them (`missingLabels`), with a link to where
+  each gap is fixed. It does not say "the store is live", and it changes nothing: the store stays active.
+- **A failed readiness read is said.** "Could not check whether this store can sell (status)": unknown, not
+  fine. Before, the box just disappeared.
+- **Unknown warnings are tolerated.** A warning the contract does not declare yet goes to `other_warnings`
+  and is listed generically. Before, it was a 502 that hid the whole box, including what is missing.
+  Everything else in the body is still parsed strictly, and the contract shape stays pinned with
+  `satisfies`.
+- **Not done here** (the specialist version in #910, for later):
+  - a readiness column and filter on the stores list;
+  - an alert when an active store loses a prerequisite;
+  - card and key status;
+  - drill-down from "0 purchasable";
+  - readiness history.
+
+## What the session gate covers (#949)
+
+`src/middleware.ts` is the session gate, and it is the CSP. Its `matcher` decides which paths it runs on,
+and each exclusion is **anchored**:
+
+- `/api/auth/…` (login, callback, logout);
+- `/health` (an optional trailing slash);
+- `/_next/static/…` and `/_next/image`;
+- `/favicon.ico`.
+
+Every other path goes through the gate, look-alikes included (`/healthx`, `/health/anything`, `/api/auth`,
+`/api/authx`). Before #949 the exclusions were prefixes, so those skipped it. `test/middleware.test.ts` pins
+the matcher with Next's own compiler (`getMiddlewareMatchers`), not a hand-built regex, and checks that a
+look-alike without a session is redirected to sign in, a `Next-Action` POST included.
+
+## Test runs on a loaded machine
+
+- **Per-test timeout:** the unit suite's is 15 s (`vitest.config.ts`), not vitest's 5 s default.
+  - With a stack booting or other windows' suites running, user-event screen tests missed 5 s across
+    unrelated files.
+  - The same runs passed with `--maxWorkers=2`.
+- **Before believing a red run:** a run made only of timeouts is a load signature. Rerun the failing files
+  alone, or the suite with `--maxWorkers=2`.
+- **Contract suites:** each starts its own Prism on its own port. `test/contract-ports.test.ts` fails when two
+  suites share one; bi and settings both took :4217 and failed with EADDRINUSE together. It also fails on
+  :4011 (`pnpm mock`) or :4013 (the accounting e2e mock).
+
+## Searching customers and orders without the address (#946)
+
+A search term on Customers ("Email or name") or Orders ("Order number or email") is usually personal data.
+It is **never written to the URL**, so it doesn't land in browser history or in a same-origin `Referer`.
+
+- **POST-backed:** the search box submits to a server action (`searchCustomersAction` / `searchOrdersAction`,
+  `src/app/actions/search-lists.ts`).
+  - It refuses first (`refuseUnlessPermitted`: `listCustomers` support, `listOrders` viewer, pinned to the
+    yaml in `LIST_SEARCH_PERMISSIONS`).
+  - It whitelists the filters, clamps page and limit, and answers the same row projections as the page.
+- **Everything else stays in the URL:** group, statuses, dates, page size and sort, as before. Changing one of
+  them while a term is active re-runs the search from page 1.
+- **Within a search:** paging, page size and sorting re-run the action (`useTermSearch`), never `router.push`.
+- **Bulk Cancel and CSV export get the term** in their POST bodies, so "all matching" and the file mean the
+  searched set, not the whole list.
+- **A reload drops the term.** The page says so: "Search terms aren't kept in the address, so they don't land
+  in browser history."
+- **Ignored on purpose:** a `q` in an old bookmark (`CUSTOMER_URL_FILTER_KEYS` / `ORDER_URL_FILTER_KEYS`
+  exclude it).
+- **Out of scope:** Catalog and the price-list editor still keep `q` in the URL. Their terms are product titles
+  and SKUs, not personal data.
+- **Who logs request paths with query strings (checked for #946): nothing today.**
+  - The admin has no Next `logging` option, and the middleware and API clients log no URLs.
+  - There's no server telemetry, and the CSP has no `report-uri` / `report-to`.
+  - In `infra/`, the admin sits behind an AWS ALB, and no ALB access logs, WAF logging, CloudFront or flow
+    logs are configured.
+  - If ALB access logs are ever turned on, they record full request lines. That is one more reason to keep
+    personal data out of URLs.
