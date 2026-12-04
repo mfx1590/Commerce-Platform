@@ -557,6 +557,18 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     the `redirect_uri` matched the registered one — the only simulated hop is the browser itself.
 
 ## In progress
+- **STOPPED 2026-12-04 on the owner's order (via the manager). Start nothing until the manager writes.** State:
+  - **#1004** (audit screen) head `2a463d90` and **#1005** (audit export, stacked on it) head `613632f7`: in Fable
+    re-review. No push to either unless asked. CI's e2e against the real core is still to pass. After #1004 merges,
+    #1005 is pointed at main.
+  - **#1006** (term-search) head `bb9d249a`: in the merge queue. One failure in 100 under full CPU load is unexplained
+    (output not kept; 320 more runs passed). If it fails in CI, read that log first.
+  - **Merged:** #970, #996, #997, #998. Issues open: #985 to #991 (merchandising), #1001, #1002, #1003 (audit).
+  - This entry is on the local branch `admin/memory-4-state-1204` (cut from #1005's head, not pushed): carry it into
+    the next PR.
+  - **Trying a screen while the stack is down:** build the app, run `next start` on :3210 against a small local
+    stand-in for the realm and the Admin API, and run the real e2e spec with a temporary Playwright config. It is not
+    the core: CI stays the proof. Stop both processes and delete the config afterwards.
 - **HQ › Audit usability (#896 follow-ups, #870), plan approved 2026-12-04, two PRs, Fable review on both.** Issues:
   #1001 CONTRACT CHANGE (action / actor_type), #1002 index, #1003 security (record the export); #889 corrected in a
   comment. **1** `admin/phase6-audit-usability` (screen): PR #1004, head 147a1b0d. **2**
