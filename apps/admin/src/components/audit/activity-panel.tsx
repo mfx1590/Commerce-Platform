@@ -145,9 +145,9 @@ export function ActivityRows({
               )}
             </td>
             {hq !== undefined && (
-              <td className="pr-3 text-xs">{row.store_label ?? 'organization'}</td>
+              <td className="py-2 pr-3 text-xs">{row.store_label ?? 'organization'}</td>
             )}
-            <td className="pr-3">
+            <td className="py-2 pr-3">
               <span>{row.actor.name}</span>
               {row.actor.kind !== 'staff' && (
                 <Badge className="ml-2" tone={ACTOR_TONE[row.actor.kind]}>
