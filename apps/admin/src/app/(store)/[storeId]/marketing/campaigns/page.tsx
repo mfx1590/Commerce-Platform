@@ -3,6 +3,9 @@ import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
+import { MARKETING_PERMISSIONS } from '@/lib/marketing/permissions';
+import { holds } from '@/lib/permissions/rules';
+import { loadPrincipal } from '@/lib/principal';
 import { listCampaigns } from '../_api';
 import { MarketingNav } from '../section-nav';
 import { CampaignsTable } from './campaigns-table';
@@ -27,7 +30,12 @@ export default async function CampaignsPage({
   }
 
   const query = parseTableQuery(search, CAMPAIGN_FILTER_KEYS, CAMPAIGNS_TABLE_DEFAULTS);
-  const result = await listCampaigns(storeId, toContractQuery(query, { sortable: true }));
+  const [result, principal] = await Promise.all([
+    listCampaigns(storeId, toContractQuery(query, { sortable: true })),
+    loadPrincipal(),
+  ]);
+  const canAdmin =
+    principal.ok && holds(principal.data, MARKETING_PERMISSIONS.launchCampaign, storeId);
 
   return (
     <StoreSectionGuard storeId={storeId} id="marketing">
@@ -36,7 +44,7 @@ export default async function CampaignsPage({
         <Card>
           <CardHeader
             title="Campaigns"
-            description="Reading needs store_staff; creating, launching and ending need store_admin."
+            description="Reading needs store_staff; creating, editing, launching, ending and deleting need store_admin. Spend is not reported by the API: the budget is the planned one."
             action={
               <Link href={`/${storeId}/marketing/campaigns/new`}>
                 <Button size="sm">New campaign</Button>
@@ -46,6 +54,7 @@ export default async function CampaignsPage({
           <CardBody>
             <CampaignsTable
               storeId={storeId}
+              canAdmin={canAdmin}
               rows={result.ok ? result.data.items : []}
               total={result.ok ? result.data.total : 0}
               query={query}

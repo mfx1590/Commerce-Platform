@@ -701,6 +701,90 @@ forms at all, every card read-only with the relation named, keys card the store_
 No core defects found. Screenshots in [`docs/settings/`](./docs/settings/) — the revealed key is
 redacted in the DOM before capture; no key value is committed.
 
+### Shipping options: the fields, and the `rules` jsonb (#870 item 7, B2)
+
+Carrier, carrier service and sales channel are edited per option on Store › Settings (the channel
+is a picker over the store's own channels). The four keys in `rules` are the ones the core reads,
+and they come from `parseRules` in `apps/core/src/modules/shipping/rate-shopping.ts`, not from the
+contract — which says only `{ type: object, additionalProperties: true }`:
+
+| Input                  | Key                        | Absent means            |
+| ---------------------- | -------------------------- | ----------------------- |
+| Offered from subtotal  | `min_subtotal_minor`       | offered at any subtotal |
+| Up to weight (g)       | `max_weight_g`             | no weight limit         |
+| Free over subtotal     | `free_over_subtotal_minor` | never free              |
+| Price from the carrier | `live`                     | the flat price          |
+
+Three things that are easy to get wrong, so they are enforced rather than documented:
+
+- **`live` needs a `service`.** The core's `wantsLive` is `live && row.service`, so live pricing
+  with no service calls no carrier at all and the option quietly charges its flat price. The
+  **action** refuses it; the form is the convenience.
+- **Empty is not `0`.** Absent is "no rule"; `min_subtotal_minor: 0` is a threshold every cart
+  meets, and `free_over_subtotal_minor: 0` makes every cart ship free. Clearing an input deletes
+  the key.
+- **The numbers are money in the option's own currency** and re-parsed server-side from the
+  **stored** currency. A cart only ever sees options in its own currency
+  (`loadOptions` filters `AND currency = $2`), so unlike the refund limit (#969) there is no
+  ambiguity about which currency a threshold is in.
+
+**`rules` is a read-modify-write.** `updateShippingOption` replaces the whole jsonb
+(`rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END`) and the column is free-form, so a
+patch sets the four keys over the option's current rules and keeps anything else. A caller that does
+not edit rules — the readiness quick create — passes none, and the jsonb is left alone.
+
+**Nothing is written that the reader did not type, and nothing at all by (de)activating.** This went
+wrong twice before it was right (#977 review):
+
+1. the deactivate payload left the rules out, so switching an option off **wiped** its
+   free-shipping threshold;
+2. then it carried the rules — read when the page was rendered — so switching an option off wrote a
+   **stale snapshot** back over whatever another admin had changed since. A lost update instead of a
+   wipe.
+
+So `is_active` has its own action (`setShippingOptionActiveAction`) that sends `is_active` and
+nothing else. It cannot overwrite a field it never read, and it works on a legacy row whose stored
+values would not pass the form's schema today — such a row could otherwise never be switched off.
+
+The edit form submits **the baseline it was rendered with** alongside what was typed. The action
+re-reads the option, refuses with "this option changed since you opened it" when its own copy no
+longer matches that baseline, and then patches only the fields where typed ≠ baseline. That is
+#968's `updated_at` check done field-wise, and it is field-wise because `ShippingOption` carries no
+version token in the contract at all (noted on #870).
+
+**Two changes are confirmed against a diff first:** a free-shipping threshold that is **set** or
+**lowered** (always when it is 0, which is every cart), and `live` toggled either way. The
+confirmation is the `{ path, to }` list the dialog showed, and the action recomputes it from the
+baseline it just validated, so a dialog that said "free over ¥0" cannot authorise anything else. A
+higher threshold, a cleared one, a minimum subtotal and a weight limit need no confirmation: each
+can only make the option apply less often or cost more.
+
+**Live pricing is shopped from the STORE's integration**, not from the option's carrier:
+`rate-shopping.ts` resolves the provider with `carrierConfigFor(store.settings).provider` and then
+matches each rate to an option on **service and carrier**. So the hint names the integration that
+will be asked and warns when the option's carrier could not match a rate from it. It is a warning
+and not a refusal on purpose: the built-in `manual` provider does quote (its own table, a base plus
+a charge per started kilogram) and its rates carry `carrier: 'manual'`, so `live` with carrier
+`manual` is a real configuration — weight-based pricing instead of a flat amount.
+
+Three things the live hints say, each **only when it is true** (#977 review):
+
+- **which integration will be asked.** For `manual` the service codes are knowable, so they are
+  named — `manual_standard`, `manual_express`, `manual_international` — along with the fact that it
+  quotes only in EUR, GBP and USD, so an option in another currency never gets a live rate from it.
+  For anything else the admin cannot know the catalogue and asks for the carrier's own code.
+- **that the provider is unknown, when the store read failed.** The card then says so instead of
+  asserting `manual`: that default is the _core's_, not a fact about this store, and no match
+  warning is shown either, because there is nothing to match against.
+- **what happens when no usable rate comes back.** No matching service, a carrier outage, a
+  provider name nothing is registered under, no warehouse with an address, or a cart with no
+  destination yet all leave the option at its **flat price**, and a free-over threshold still
+  applies on top (`rate-shopping.ts`: `shop()` returns null in each of those cases, `priceOf` keeps
+  the flat amount when nothing matches, and the threshold is applied afterwards either way).
+
+`test/shipping-option-rules-drift.test.ts` pins each of those readers, so the form cannot keep
+claiming behaviour the core has stopped having.
+
 ### Store settings (#870 wave 1 item 7)
 
 `Store.settings` is `additionalProperties: true` in the contract: the paths the core reads live in
@@ -1387,6 +1471,35 @@ look-alike without a session is redirected to sign in, a `Next-Action` POST incl
 - **Contract suites:** each starts its own Prism on its own port. `test/contract-ports.test.ts` fails when two
   suites share one; bi and settings both took :4217 and failed with EADDRINUSE together. It also fails on
   :4011 (`pnpm mock`) or :4013 (the accounting e2e mock).
+
+## Searching customers and orders without the address (#946)
+
+A search term on Customers ("Email or name") or Orders ("Order number or email") is usually personal data.
+It is **never written to the URL**, so it doesn't land in browser history or in a same-origin `Referer`.
+
+- **POST-backed:** the search box submits to a server action (`searchCustomersAction` / `searchOrdersAction`,
+  `src/app/actions/search-lists.ts`).
+  - It refuses first (`refuseUnlessPermitted`: `listCustomers` support, `listOrders` viewer, pinned to the
+    yaml in `LIST_SEARCH_PERMISSIONS`).
+  - It whitelists the filters, clamps page and limit, and answers the same row projections as the page.
+- **Everything else stays in the URL:** group, statuses, dates, page size and sort, as before. Changing one of
+  them while a term is active re-runs the search from page 1.
+- **Within a search:** paging, page size and sorting re-run the action (`useTermSearch`), never `router.push`.
+- **Bulk Cancel and CSV export get the term** in their POST bodies, so "all matching" and the file mean the
+  searched set, not the whole list.
+- **A reload drops the term.** The page says so: "Search terms aren't kept in the address, so they don't land
+  in browser history."
+- **Ignored on purpose:** a `q` in an old bookmark (`CUSTOMER_URL_FILTER_KEYS` / `ORDER_URL_FILTER_KEYS`
+  exclude it).
+- **Out of scope:** Catalog and the price-list editor still keep `q` in the URL. Their terms are product titles
+  and SKUs, not personal data.
+- **Who logs request paths with query strings (checked for #946): nothing today.**
+  - The admin has no Next `logging` option, and the middleware and API clients log no URLs.
+  - There's no server telemetry, and the CSP has no `report-uri` / `report-to`.
+  - In `infra/`, the admin sits behind an AWS ALB, and no ALB access logs, WAF logging, CloudFront or flow
+    logs are configured.
+  - If ALB access logs are ever turned on, they record full request lines. That is one more reason to keep
+    personal data out of URLs.
 
 ## Merchandising rules: what they do (follow-up to #963)
 
