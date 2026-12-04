@@ -7,12 +7,14 @@ import type { ActionRefusalInfo } from '@/lib/forms/action-result';
 import {
   CONSENT_CHANNELS,
   SEGMENT_FIELDS,
+  fieldHint,
   predicateFor,
   predicateProblem,
   specFor,
   toRules,
   type DraftGroup,
   type SegmentRules,
+  type StoreCurrency,
 } from './_rules';
 
 /**
@@ -32,7 +34,13 @@ export function RuleBuilder({
   save,
   countUnavailable,
   saveLabel = 'Save rules',
+  currency,
+  onEdit,
 }: {
+  /** The store's default currency; null = not read, and an amount is neither shown nor saved. */
+  currency: StoreCurrency;
+  /** Every change of the rows, so the page knows whether the form is dirty. */
+  onEdit?: (groups: readonly DraftGroup[]) => void;
   /** The save button ("Create segment" on the new-segment page). */
   saveLabel?: string;
   /** Said instead of offering a count (the API previews existing segments only). */
@@ -58,11 +66,12 @@ export function RuleBuilder({
   const [message, setMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const rules = toRules(groups);
+  const rules = toRules(groups, currency);
   const complete = rules !== null;
 
   function update(next: DraftGroup[]): void {
     setGroups(next);
+    onEdit?.(next);
     // The count belongs to the rules that produced it; keeping it on screen while the rules change would
     // show a number for a segment that no longer exists.
     setCount(null);
@@ -90,9 +99,8 @@ export function RuleBuilder({
       if (result.status === 'error') {
         if (result.refusal) setRefusal(result.refusal);
         else setMessage(result.formError ?? 'The rules were refused. Check the fields above.');
-      } else {
-        setMessage('Saved.');
       }
+      // "Saved." is the page's to say: a save remounts this form on the saved values.
     });
   }
 
@@ -113,7 +121,7 @@ export function RuleBuilder({
           <div className="space-y-2">
             {group.any.map((row, rowIndex) => {
               const spec = specFor(row.field);
-              const problem = predicateProblem(row);
+              const problem = predicateProblem(row, currency);
               return (
                 <div key={rowIndex} className="flex flex-wrap items-start gap-2">
                   {rowIndex > 0 ? <span className="text-muted py-2 text-xs">or</span> : null}
@@ -175,10 +183,18 @@ export function RuleBuilder({
                     </select>
                   ) : (
                     <input
-                      aria-label="Value"
+                      aria-label={
+                        spec?.value === 'money' && currency !== null
+                          ? `Value in ${currency}`
+                          : 'Value'
+                      }
                       type={spec?.value === 'timestamp' ? 'date' : 'text'}
                       inputMode={
-                        spec?.value === 'integer' || spec?.value === 'money' ? 'numeric' : undefined
+                        spec?.value === 'integer'
+                          ? 'numeric'
+                          : spec?.value === 'money'
+                            ? 'decimal'
+                            : undefined
                       }
                       className="border-line bg-surface rounded border px-2 py-1 text-sm"
                       value={row.value}
@@ -207,7 +223,9 @@ export function RuleBuilder({
                   ) : null}
 
                   {problem === null ? (
-                    <span className="text-muted py-1 text-xs">{spec?.hint}</span>
+                    <span className="text-muted py-1 text-xs">
+                      {spec === undefined ? null : fieldHint(spec, currency)}
+                    </span>
                   ) : (
                     <span className="text-critical py-1 text-xs">{problem}</span>
                   )}

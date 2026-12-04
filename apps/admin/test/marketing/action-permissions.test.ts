@@ -138,7 +138,14 @@ beforeEach(() => {
   api.getSegment.mockResolvedValue({
     ok: true,
     status: 200,
-    data: { id: ID, name: 'VIP', updated_at: UPDATED, materialised_count: 0, template_id: null },
+    data: {
+      id: ID,
+      name: 'VIP',
+      updated_at: UPDATED,
+      materialised_count: 0,
+      template_id: null,
+      rules: { v: 1, all: [] },
+    },
   });
 });
 

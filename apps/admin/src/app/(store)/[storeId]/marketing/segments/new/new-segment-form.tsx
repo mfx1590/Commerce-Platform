@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import type { ActionResult } from '@/lib/forms/action-result';
-import { emptyDraft, type SegmentRules } from '../_rules';
+import { emptyDraft, type SegmentRules, type StoreCurrency } from '../_rules';
 import { RuleBuilder } from '../rule-builder';
 
 const control = 'border-line bg-surface h-9 rounded-md border px-2 text-sm';
@@ -16,9 +16,12 @@ const control = 'border-line bg-surface h-9 rounded-md border px-2 text-sm';
  */
 export function NewSegmentForm({
   storeId,
+  currency,
   create,
 }: {
   storeId: string;
+  /** The store's default currency; null = the store could not be read. */
+  currency: StoreCurrency;
   create: (
     body: AdminComponents['SegmentInput'],
   ) => Promise<ActionResult<AdminComponents['Segment']>>;
@@ -56,6 +59,7 @@ export function NewSegmentForm({
       </div>
       <RuleBuilder
         initial={emptyDraft()}
+        currency={currency}
         canEdit
         saveLabel="Create segment"
         countUnavailable="The customers are counted on the segment's page once it is created."

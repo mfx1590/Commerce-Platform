@@ -1,7 +1,10 @@
 import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { ApiStatePanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
-import { getMe } from '@/lib/api/admin';
+import { getStore } from '@/lib/api/admin';
+import { MARKETING_PERMISSIONS } from '@/lib/marketing/permissions';
+import { holds } from '@/lib/permissions/rules';
+import { loadPrincipal } from '@/lib/principal';
 import {
   deleteSegmentAction,
   materializeSegmentAction,
@@ -10,7 +13,7 @@ import {
 } from '../../_actions';
 import { getSegment } from '../../_api';
 import { MarketingNav } from '../../section-nav';
-import { DeleteSegment, RefreshSegment, SegmentEditor } from './segment-editor';
+import { SegmentWorkspace } from './segment-editor';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,7 +32,11 @@ export default async function SegmentDetailPage({
   params: Promise<{ storeId: string; segmentId: string }>;
 }) {
   const { storeId, segmentId } = await params;
-  const [result, me] = await Promise.all([getSegment(storeId, segmentId), getMe()]);
+  const [result, store, principal] = await Promise.all([
+    getSegment(storeId, segmentId),
+    getStore(storeId),
+    loadPrincipal(),
+  ]);
 
   if (!result.ok) {
     return (
@@ -50,10 +57,8 @@ export default async function SegmentDetailPage({
   }
 
   const segment = result.data;
-  const relations = me.ok
-    ? (me.data.stores.find((store) => store.store_id === storeId)?.relations ?? [])
-    : [];
-  const canWrite = relations.includes('store_admin') || relations.includes('owner');
+  const canWrite =
+    principal.ok && holds(principal.data, MARKETING_PERMISSIONS.updateSegment, storeId);
 
   // Bound on the server — an arrow wrapper does not cross the boundary (global gotcha).
   const preview = previewSegmentAction.bind(null, storeId, segmentId);
@@ -81,17 +86,15 @@ export default async function SegmentDetailPage({
             }
           />
           <CardBody className="space-y-4">
-            {canWrite && (
-              <div className="border-line flex flex-wrap items-start justify-between gap-3 border-b pb-3">
-                <RefreshSegment refresh={refresh} />
-                <DeleteSegment name={segment.name} storeId={storeId} remove={remove} />
-              </div>
-            )}
-            <SegmentEditor
+            <SegmentWorkspace
               segment={segment}
+              storeId={storeId}
               canWrite={canWrite}
+              currency={store.ok ? store.data.default_currency : null}
               preview={preview}
               update={update}
+              refresh={refresh}
+              remove={remove}
             />
           </CardBody>
         </Card>

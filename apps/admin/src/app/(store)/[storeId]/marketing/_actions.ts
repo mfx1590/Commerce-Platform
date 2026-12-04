@@ -19,6 +19,8 @@ import { actionError, toActionResult, type ActionResult } from '@/lib/forms/acti
 import { mapServerError } from '@/lib/forms/server-errors';
 import {
   describeRefresh,
+  rulesAreExplicit,
+  selectedCount,
   SEGMENT_STALE_MESSAGE,
   segmentInUseMessage,
   segmentIsStale,
@@ -153,27 +155,40 @@ function readFailure(result: {
  * Saves the segment's name, description and rules (#870 item 6, D2). `updateSegment` takes the
  * whole input, so the segment is read again first and nothing is written when its `updated_at`
  * is not the one the form was rendered with; its `template_id` is kept as it is.
+ *
+ * What the caller leaves out is KEPT (#976 review): the core replaces the whole segment, and reads
+ * absent, null or `{}` rules as "every customer", so a name-only save would put the whole store in
+ * the segment at its next refresh. A `description` of null clears it.
  */
 export async function updateSegmentAction(
   storeId: string,
   segmentId: string,
   renderedUpdatedAt: string,
-  body: Pick<AdminComponents['SegmentInput'], 'name' | 'description' | 'rules'>,
+  body: Pick<AdminComponents['SegmentInput'], 'name' | 'description' | 'rules'> | null,
 ): Promise<ActionResult<Segment>> {
   const refused = await refuseUnlessPermitted('updateSegment', storeId);
   if (refused) return refused;
   if (!UUID.test(segmentId)) return refuse('That segment is not valid.');
+  if (body === null || typeof body !== 'object') return refuse('There is nothing to save.');
   if (typeof body.name !== 'string' || body.name.trim() === '') {
     return refuse('A name is needed.', 'name');
+  }
+  if (body.rules !== undefined && !rulesAreExplicit(body.rules)) {
+    return refuse('Those rules are not valid, so nothing was saved.', 'rules');
   }
   const current = await getSegment(storeId, segmentId);
   if (!current.ok) return readFailure(current);
   if (segmentIsStale(renderedUpdatedAt, current.data.updated_at))
     return refuse(SEGMENT_STALE_MESSAGE);
+  const rules = body.rules ?? current.data.rules;
+  if (!rulesAreExplicit(rules)) {
+    return refuse('The segment’s stored rules could not be read, so nothing was saved.');
+  }
   const result = await updateSegment(storeId, segmentId, {
     name: body.name.trim(),
-    description: body.description ?? null,
-    ...(body.rules === undefined ? {} : { rules: body.rules }),
+    description:
+      body.description === undefined ? (current.data.description ?? null) : body.description,
+    rules,
     template_id: current.data.template_id ?? null,
   });
   if (result.ok) {
@@ -273,14 +288,23 @@ export async function deleteSegmentAction(
 /**
  * Refresh or delete the ticked segments (or every one on the list; the API has no segment
  * filters). Per row: the permission again, then one call; a refresh reports before → after, a
- * segment a live campaign uses is "skipped" with the campaigns named, never a failure.
+ * segment a live campaign uses is "skipped" with the campaigns named, never a failure. A delete
+ * needs the number of segments typed, checked here too: the button alone is not a confirmation.
  */
 export async function bulkSegmentsAction(
   storeId: string,
   selection: BulkSelection,
   kind: 'refresh' | 'delete',
+  typedCount?: string,
 ): Promise<ActionResult<BulkReport>> {
   if (kind !== 'refresh' && kind !== 'delete') return refuse('Unknown action.');
+  if (kind === 'delete') {
+    const refused = await refuseUnlessPermitted('deleteSegment', storeId);
+    if (refused) return refused;
+    if (typedCount !== String(selectedCount(selection))) {
+      return refuse('Type the number of segments to delete them. Nothing was deleted.');
+    }
+  }
   return runStoreBulkAction<Segment>({
     operation: kind === 'refresh' ? 'materializeSegment' : 'deleteSegment',
     storeId,

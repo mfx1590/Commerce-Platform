@@ -8,6 +8,9 @@
  * precondition; until then a change between the re-read and the PATCH is not caught).
  */
 
+import type { AdminComponents } from '../api/admin-client';
+import type { BulkSelection } from '../table/bulk';
+
 /** True when the segment changed since the form was rendered (compared as instants). */
 export function segmentIsStale(renderedUpdatedAt: string, currentUpdatedAt: string): boolean {
   const rendered = Date.parse(renderedUpdatedAt);
@@ -18,7 +21,7 @@ export function segmentIsStale(renderedUpdatedAt: string, currentUpdatedAt: stri
 }
 
 export const SEGMENT_STALE_MESSAGE =
-  'This segment was changed since you opened it, so nothing was saved. Reload to see its current rules, then make your change again.';
+  'This segment was changed since you opened it, so nothing was saved. A refresh of its members counts as a change too. Reload to see its current rules, then make your change again.';
 
 /** A typed confirmation: the segment's name exactly (spaces at the ends ignored). */
 export function segmentNameMatches(typed: string, name: string): boolean {
@@ -53,4 +56,22 @@ export function segmentInUseMessage(campaignNames: readonly string[], complete: 
     .join(', ');
   const more = campaignNames.length > 5 ? ` and ${campaignNames.length - 5} more` : '';
   return `Not deleted: used by ${listed}${more}${complete ? '' : ' (and possibly others not read)'}, which ${campaignNames.length === 1 ? 'has' : 'have'} not ended. End ${campaignNames.length === 1 ? 'it' : 'them'} or move ${campaignNames.length === 1 ? 'it' : 'them'} to another segment first.`;
+}
+
+/**
+ * Whether these rules say what they match. The core reads absent, null and `{}` rules as "no
+ * constraints" — EVERY customer of the store — and replaces the stored ones with them (#976 review).
+ * Every customer is a legal segment, but only as an explicit `{ v: 1, all: [] }`.
+ */
+export function rulesAreExplicit(rules: unknown): rules is AdminComponents['SegmentRules'] {
+  return (
+    typeof rules === 'object' && rules !== null && Array.isArray((rules as { all?: unknown }).all)
+  );
+}
+
+/** How many segments a bulk selection names: what the person typed to confirm a delete. */
+export function selectedCount(selection: BulkSelection): number {
+  return selection.mode === 'rows'
+    ? new Set(selection.ids).size
+    : selection.total - new Set(selection.excluded).size;
 }

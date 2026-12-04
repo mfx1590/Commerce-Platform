@@ -110,7 +110,9 @@ export function SegmentsTable({
                   noun={{ one: 'segment', many: 'segments' }}
                   selection={selection}
                   filters={{}}
-                  run={(sent) => bulkSegmentsAction(storeId, sent, 'delete')}
+                  run={(sent, _reason, typedCount) =>
+                    bulkSegmentsAction(storeId, sent, 'delete', typedCount)
+                  }
                   onClose={clear}
                   destructive
                   question={(_, words) =>

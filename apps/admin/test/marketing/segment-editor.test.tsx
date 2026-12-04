@@ -7,11 +7,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  DeleteSegment,
-  RefreshSegment,
-  SegmentEditor,
-} from '@/app/(store)/[storeId]/marketing/segments/[segmentId]/segment-editor';
+import { SegmentWorkspace } from '@/app/(store)/[storeId]/marketing/segments/[segmentId]/segment-editor';
 import { NewSegmentForm } from '@/app/(store)/[storeId]/marketing/segments/new/new-segment-form';
 import type { AdminComponents } from '@/lib/api/admin-client';
 
@@ -37,11 +33,35 @@ const SEGMENT = {
 
 beforeEach(() => vi.clearAllMocks());
 
+const STORED_RULES = {
+  v: 1,
+  all: [
+    { any: [{ field: 'total_spent_minor', op: 'gte', value: 10000 }] },
+    { any: [{ field: 'last_order_at', op: 'after', value: '2026-01-15T13:45:10Z' }] },
+  ],
+};
+
+function workspace(over: Partial<Parameters<typeof SegmentWorkspace>[0]> = {}) {
+  return (
+    <SegmentWorkspace
+      segment={SEGMENT}
+      storeId="s1"
+      canWrite
+      currency="EUR"
+      preview={vi.fn()}
+      update={vi.fn().mockResolvedValue({ status: 'success', data: SEGMENT })}
+      refresh={vi.fn()}
+      remove={vi.fn()}
+      {...over}
+    />
+  );
+}
+
 describe('the segment editor', () => {
   it('saves name, description and rules together, from their current values', async () => {
     const user = userEvent.setup();
     const update = vi.fn().mockResolvedValue({ status: 'success', data: SEGMENT });
-    render(<SegmentEditor segment={SEGMENT} canWrite preview={vi.fn()} update={update} />);
+    render(workspace({ update }));
     expect(screen.getByLabelText('Name')).toHaveValue('VIP');
     await user.clear(screen.getByLabelText('Name'));
     await user.type(screen.getByLabelText('Name'), 'Loyal');
@@ -57,59 +77,124 @@ describe('the segment editor', () => {
   it("shows the server's own refusal — the stale save — not a generic one", async () => {
     const user = userEvent.setup();
     render(
-      <SegmentEditor
-        segment={SEGMENT}
-        canWrite
-        preview={vi.fn()}
-        update={vi.fn().mockResolvedValue({
+      workspace({
+        update: vi.fn().mockResolvedValue({
           status: 'error',
           fieldErrors: {},
           formError: 'This segment was changed since you opened it, so nothing was saved.',
-        })}
-      />,
+        }),
+      }),
     );
     await user.click(screen.getByRole('button', { name: 'Save rules' }));
     expect(await screen.findByText(/nothing was saved/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Saved\./)).not.toBeInTheDocument();
   });
 
-  it('without store_admin: no name field, no save', () => {
-    render(<SegmentEditor segment={SEGMENT} canWrite={false} preview={vi.fn()} update={vi.fn()} />);
+  it('without store_admin: no name field, no save, no refresh, no delete', () => {
+    render(workspace({ canWrite: false }));
     expect(screen.queryByLabelText('Name')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save rules' })).not.toBeInTheDocument();
+    for (const name of ['Save rules', 'Refresh members', 'Delete segment…']) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
   });
 });
 
-describe('refresh and delete', () => {
-  it('refresh says before → after and that who changed is not reported', async () => {
+describe('#976 review: amounts and dates in the form', () => {
+  const segment = { ...SEGMENT, rules: STORED_RULES } as unknown as typeof SEGMENT;
+
+  it('shows 10 000 minor units as 100.00 EUR and a saved instant as its day; an untouched save is exact', async () => {
+    const user = userEvent.setup();
+    const update = vi.fn().mockResolvedValue({ status: 'success', data: segment });
+    render(workspace({ segment, update }));
+    expect(screen.getByLabelText('Value in EUR')).toHaveValue('100.00');
+    // A date input given a full ISO string is blank: this is the value the browser shows.
+    expect(screen.getByLabelText('Value')).toHaveValue('2026-01-15');
+    await user.click(screen.getByRole('button', { name: 'Save rules' }));
+    expect(update.mock.calls[0]![0].rules).toEqual(STORED_RULES);
+  });
+
+  it('the store’s currency not read: the amount is not shown, and nothing can be saved or counted', () => {
+    render(workspace({ segment, currency: null }));
+    expect(screen.getByText(/currency could not be read/)).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('10000')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save rules' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Count customers' })).toBeDisabled();
+  });
+});
+
+describe('refresh', () => {
+  it('says it runs the saved rules, then before → after and that who changed is not reported', async () => {
     const user = userEvent.setup();
     render(
-      <RefreshSegment
-        refresh={vi
+      workspace({
+        refresh: vi
           .fn()
-          .mockResolvedValue({ status: 'success', data: { before: 120, after: 134, at: null } })}
-      />,
+          .mockResolvedValue({ status: 'success', data: { before: 120, after: 134, at: null } }),
+      }),
     );
+    expect(screen.getByText('Runs the saved rules.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Refresh members' }));
     expect(await screen.findByRole('status')).toHaveTextContent(
       'Refreshed: 120 → 134 members (+14). Who joined or left is not reported.',
     );
   });
 
-  it('delete waits for the exact name, and shows a 409 naming the campaign', async () => {
+  it('is held while the form has unsaved changes — a name or a rule — and back when they are undone', async () => {
+    const user = userEvent.setup();
+    render(workspace());
+    const button = screen.getByRole('button', { name: 'Refresh members' });
+    await user.type(screen.getByLabelText('Name'), 's');
+    expect(button).toBeDisabled();
+    expect(screen.getByText(/Save your changes first/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Name'), '{Backspace}');
+    expect(button).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: '+ and group' }));
+    expect(button).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(button).toBeEnabled();
+  });
+});
+
+describe('the page refreshes under an open form', () => {
+  it('the form shows the new record, so old values never travel with a new updated_at', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(workspace());
+    await user.type(screen.getByLabelText('Name'), ' (mine)');
+    // `update` is bound to the page's CURRENT updated_at, so what it sends must be current too.
+    const update = vi.fn().mockResolvedValue({ status: 'success', data: SEGMENT });
+    const renamed = { ...SEGMENT, name: 'By a colleague', updated_at: '2026-11-20T10:05:00Z' };
+    rerender(workspace({ segment: renamed, update }));
+    expect(screen.getByLabelText('Name')).toHaveValue('By a colleague');
+    expect(screen.getByRole('button', { name: 'Refresh members' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Save rules' }));
+    expect(update.mock.calls[0]![0]).toMatchObject({ name: 'By a colleague' });
+    // "Saved." survives the remount the save causes, and goes at the next edit.
+    rerender(workspace({ segment: { ...renamed, updated_at: '2026-11-20T10:06:00Z' }, update }));
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Saved. The members change at the next refresh.',
+    );
+    await user.type(screen.getByLabelText('Name'), '!');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+});
+
+describe('delete', () => {
+  it('waits for the exact name, and shows a 409 naming the campaign', async () => {
     const user = userEvent.setup();
     const remove = vi.fn().mockResolvedValue({
       status: 'error',
       fieldErrors: {},
       formError: 'Not deleted: used by “Autumn”, which has not ended.',
     });
-    render(<DeleteSegment name="VIP" storeId="s1" remove={remove} />);
+    render(workspace({ remove }));
     await user.click(screen.getByRole('button', { name: 'Delete segment…' }));
     const dialog = screen.getByRole('alertdialog', { name: 'Delete this segment?' });
     const go = within(dialog).getByRole('button', { name: 'Delete segment' });
-    await user.type(within(dialog).getByLabelText('Type the segment name to confirm'), 'vip');
+    const typed = within(dialog).getByLabelText('Type the segment name to confirm');
+    await user.type(typed, 'vip');
     expect(go).toBeDisabled();
-    await user.clear(within(dialog).getByLabelText('Type the segment name to confirm'));
-    await user.type(within(dialog).getByLabelText('Type the segment name to confirm'), 'VIP');
+    await user.clear(typed);
+    await user.type(typed, 'VIP');
     await user.click(go);
     expect(remove).toHaveBeenCalledWith('VIP');
     expect(await within(dialog).findByText(/used by “Autumn”/)).toBeInTheDocument();
@@ -121,7 +206,7 @@ describe('a new segment', () => {
   it('says the count comes after creating, and creates with the rules', async () => {
     const user = userEvent.setup();
     const create = vi.fn().mockResolvedValue({ status: 'success', data: { id: 'new-id' } });
-    render(<NewSegmentForm storeId="s1" create={create} />);
+    render(<NewSegmentForm storeId="s1" currency="EUR" create={create} />);
     expect(screen.queryByRole('button', { name: 'Count customers' })).not.toBeInTheDocument();
     expect(
       screen.getByText(/counted on the segment's page once it is created/),

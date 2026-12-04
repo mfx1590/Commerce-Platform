@@ -36,6 +36,11 @@ const ID = (n: number) => `81000000-0000-4000-8000-${String(n).padStart(12, '0')
 const TEMPLATE = '82000000-0000-4000-8000-000000000001';
 const RENDERED = '2026-11-20T10:00:00Z';
 const RULES = { v: 1, all: [] };
+/** A segment that is NOT "every customer", so losing its rules shows. */
+const STORED = {
+  v: 1,
+  all: [{ any: [{ field: 'orders_count', op: 'gte', value: 3 }] }],
+};
 const ok = <T>(data: T, status = 200) => ({ ok: true as const, status, data });
 const segment = (n: number, over: Record<string, unknown> = {}) => ({
   id: ID(n),
@@ -101,6 +106,72 @@ describe('edit', () => {
       fieldErrors: { name: 'A name is needed.' },
     });
     expect(api.getSegment).not.toHaveBeenCalled();
+  });
+});
+
+describe('#976 review: what the caller leaves out is kept (the core replaces the whole segment)', () => {
+  beforeEach(() => {
+    api.getSegment.mockResolvedValue(
+      ok(segment(1, { rules: STORED, description: 'Bought three times' })),
+    );
+    api.updateSegment.mockResolvedValue(ok(segment(1)));
+  });
+
+  it('a name-only save sends the STORED rules and description, never "every customer"', async () => {
+    expect(
+      (await actions.updateSegmentAction(STORE, ID(1), RENDERED, { name: 'VIP' })).status,
+    ).toBe('success');
+    expect(api.updateSegment).toHaveBeenCalledWith(STORE, ID(1), {
+      name: 'VIP',
+      description: 'Bought three times',
+      rules: STORED,
+      template_id: TEMPLATE,
+    });
+  });
+
+  it('an explicit null description clears it', async () => {
+    await actions.updateSegmentAction(STORE, ID(1), RENDERED, { name: 'VIP', description: null });
+    expect(api.updateSegment.mock.calls[0]![2]).toMatchObject({ description: null, rules: STORED });
+  });
+
+  it('null or {} rules — "every customer" to the core — are refused; an explicit empty set is saved', async () => {
+    for (const rules of [null, {}, { v: 1 }, 'all']) {
+      expect(
+        await actions.updateSegmentAction(STORE, ID(1), RENDERED, {
+          name: 'VIP',
+          rules: rules as never,
+        }),
+        JSON.stringify(rules),
+      ).toMatchObject({ status: 'error', fieldErrors: { rules: expect.any(String) } });
+    }
+    expect(api.updateSegment).not.toHaveBeenCalled();
+    await actions.updateSegmentAction(STORE, ID(1), RENDERED, {
+      name: 'All',
+      rules: RULES as never,
+    });
+    expect(api.updateSegment.mock.calls[0]![2]).toMatchObject({ rules: RULES });
+  });
+
+  it('stored rules that could not be read: nothing is saved', async () => {
+    api.getSegment.mockResolvedValue(ok(segment(1, { rules: undefined })));
+    expect(
+      await actions.updateSegmentAction(STORE, ID(1), RENDERED, { name: 'VIP' }),
+    ).toMatchObject({
+      formError: expect.stringContaining('nothing was saved'),
+    });
+    expect(api.updateSegment).not.toHaveBeenCalled();
+  });
+
+  it('a null body is a refusal, not a throw', async () => {
+    expect(await actions.updateSegmentAction(STORE, ID(1), RENDERED, null)).toMatchObject({
+      status: 'error',
+      formError: 'There is nothing to save.',
+    });
+    expect(api.getSegment).not.toHaveBeenCalled();
+  });
+
+  it('the stale message says a refresh counts as a change', () => {
+    expect(lib.SEGMENT_STALE_MESSAGE).toContain('A refresh of its members counts as a change too.');
   });
 });
 
@@ -204,6 +275,7 @@ describe('bulk', () => {
       STORE,
       { mode: 'rows', ids: [ID(1), ID(2)] },
       'delete',
+      '2',
     );
     if (result.status !== 'success') throw new Error('bulk failed');
     expect(result.data.results.map((r) => [r.label, r.outcome])).toEqual([
@@ -212,6 +284,28 @@ describe('bulk', () => {
     ]);
     expect(result.data.results[0]!.message).toContain('“Autumn”');
     expect(result.data.counts.failed).toBe(0);
+  });
+
+  it('delete: the number of segments must be typed, checked on the server for both selections', async () => {
+    const two = { mode: 'rows' as const, ids: [ID(1), ID(2), ID(2)] };
+    const matching = { mode: 'all-matching' as const, excluded: [ID(1)], total: 4, filters: {} };
+    for (const [selection, typed] of [
+      [two, undefined],
+      [two, ''],
+      [two, '3'],
+      [matching, '4'],
+    ] as const) {
+      expect(
+        await actions.bulkSegmentsAction(STORE, selection, 'delete', typed),
+        String(typed),
+      ).toMatchObject({ formError: expect.stringContaining('Nothing was deleted') });
+    }
+    expect(api.getSegment).not.toHaveBeenCalled();
+    expect(api.listSegments).not.toHaveBeenCalled();
+    expect(api.deleteSegment).not.toHaveBeenCalled();
+    // Duplicates counted once; the excluded row not counted.
+    expect(lib.selectedCount(two)).toBe(2);
+    expect(lib.selectedCount(matching)).toBe(3);
   });
 
   it('refused up front without store_admin', async () => {
