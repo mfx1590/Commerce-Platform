@@ -1909,6 +1909,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - CSV: `buries` is now `hidden`; `unpublished_change` is now `never_published`.
 - Tests: `merchandising-drift` (7, new) pins every claim to the core's source; the actions, screen and time-zone suites
   updated. `catalog-attributes`: the one import left inside a test is at module top (#947).
+
 ### Added — #870 wave 1 item 2: bulk customer-group assignment and bulk promotion enable / disable
 
 - **Assign a customer group to a selection** on Store › Customers, and **enable or disable
