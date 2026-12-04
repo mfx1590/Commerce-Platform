@@ -1275,12 +1275,25 @@ same helpers, so "export what I am looking at" is true rather than nearly true.
 - **Links to the record** (`links.ts`) are built on the server and only from ids that pass the uuid check. A
   `product_media` entry carries the **product's** id.
 
-**The export route gates itself** (#896 review). A route handler is not a screen: the section guard
-does nothing for a typed URL, and `listAuditLog` is only `viewer` on a store, so the handler
-resolves the principal and applies the same `visibleHqSections` predicate the page uses before any
-API call — 401 without a session, the status of a failed `/admin/me` forwarded as it is, 403
-without the relation. Whenever a screen's data is also reachable as a route handler, the handler
-needs the screen's gate written out again; the guard component cannot reach it.
+**The export** (`/audit/export`, `src/lib/audit/export.ts`) is the most sensitive file this app makes, so it is
+stricter than the screen.
+
+- **One line per changed field**, in 17 fixed columns (`EXPORT_COLUMNS`). `value_state` is `shown` or `withheld`; an
+  empty before / after beside `shown` means the entry did not record it, and the word "none" is a recorded null.
+- **Its own list of values** (`EXPORT_VALUE_FIELDS`), pinned exactly by `test/audit-export.test.ts`. Showing one more
+  field on the screen never adds it to the file. Left out although the screen shows them: promotion codes, and text
+  staff typed (names of campaigns, segments, price lists and feeds; a product's subtitle). Staff names are in it; a
+  customer who acted is neither named nor identified.
+- **Whole or refused.** It reads every entry the filters cover, at most 5,000. Over that, or when the
+  end was not reached, or when a page fails, there is no file. **Only a short page is the end.** A count is not: `created_at`
+  can be the start of a slow transaction, so new entries can land in the middle of the read and make up the number. For action and actor kind the 5,000 counts entries read.
+- **The route checks for itself, in this order,** before any Admin API call: started here, allowed, understood. A
+  route handler is not a screen: the section guard does nothing for a typed address (#896 review), so a handler that
+  serves a screen's data needs the screen's gate written out again.
+- **"Started here"** (`src/lib/security/same-origin.ts`): `Sec-Fetch-Site` must be `same-origin` or `none`.
+  `same-site` is refused, because a shop on the same domain is not the admin. When the header is absent, `Referer` must
+  name this app's own origin. The session cookie is `SameSite=Lax`, so without this any site could start the download.
+- **Nothing records the download yet** (#1003), and the control says so.
 
 **The order has two panels** (#921). #920 writes nine `order` actions, so the order page shows its
 own Activity next to Payment activity rather than one merged list: `listAuditLog` takes a single

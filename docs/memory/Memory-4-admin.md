@@ -559,6 +559,9 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
 ## In progress
 - **HQ › Audit usability (#896 follow-ups, #870), plan approved 2026-12-04, two PRs, Fable review on both.** Issues:
   #1001 CONTRACT CHANGE (action / actor_type), #1002 index, #1003 security (record the export); #889 corrected in a
+  comment. **1** `admin/phase6-audit-usability` (screen): PR #1004, head 147a1b0d. **2**
+  `admin/phase6-audit-export`, stacked on it (the export): done, see the PR. When #1001 lands: delete `search.ts`
+  and send `action` / `actor_type`. When #1003 lands: drop the sentence on the control. Rules are in the README.
   comment. **1** `admin/phase6-audit-usability` (screen): done, see the PR. **2** the export, next: one line per changed
   field; own allow-list pinned exactly (no promotion code, no segment / campaign / price list / feed names); 5,000
   entries READ, complete or refused; `Sec-Fetch-Site` rule written down and tested for cross-site, same-site, none and

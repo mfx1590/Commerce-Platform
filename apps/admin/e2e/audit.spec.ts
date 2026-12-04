@@ -35,6 +35,12 @@ test.describe('audit', () => {
     // Whatever the database holds, the search says what it covered.
     await expect(page.getByRole('status').filter({ hasText: /^Looked at / })).toBeVisible();
 
+    // The export: a file, or the sentence that says why not (a database with more than 5,000 entries).
+    await page.getByRole('button', { name: 'Export CSV' }).click();
+    await expect(
+      page.getByText(/^Downloaded audit-filtered-|^These filters cover [0-9,]+ entries/),
+    ).toBeVisible();
+
     // An id that is not one is said, and nothing is listed in its place.
     await filters.getByLabel('Entity id').fill('not-an-id');
     await filters.getByRole('button', { name: 'Apply' }).click();

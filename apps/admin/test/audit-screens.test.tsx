@@ -6,9 +6,9 @@
  * (actor names need `owner` on `organization:hq`, which a store admin does not have), a calendar
  * day becomes the whole day in the API call, and the CSV link carries the filters on screen.
  */
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { principals, type PrincipalKey } from './fixtures/principals';
 
 vi.mock('server-only', () => ({}));
@@ -60,6 +60,7 @@ const { ActivityPanel, OrderActivityPanel, loadActivity, loadOrderPaymentActivit
     return { ...panel, ...order, ...load };
   })();
 const AuditPage = (await import('@/app/(hq)/audit/page')).default;
+const { ExportButton } = await import('@/app/(hq)/audit/export-button');
 const { ZoneField } = await import('@/app/(hq)/audit/zone-field');
 
 const STORE = '00000000-0000-4000-8000-000000000031';
@@ -384,7 +385,7 @@ describe('HQ · Audit', () => {
     expect(api.listAuditLog).not.toHaveBeenCalled();
     expect(screen.getByRole('alert').textContent).toContain('the store, entity id in the address');
     expect(screen.queryByRole('table')).toBeNull();
-    expect(screen.queryByRole('link', { name: /Export/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
     expect(screen.getByRole('link', { name: 'Clear filters' })).toBeTruthy();
   });
 
@@ -505,6 +506,26 @@ describe('HQ · Audit', () => {
     expect(within(screen.getByRole('table')).getByText('Ada Lovelace')).toBeTruthy();
   });
 
+  it('a staff list that failed, or is longer than is read, is "Name not read": nobody is called unknown', async () => {
+    api.listAuditLog.mockResolvedValue(pageOf([auditEntry({ actor_id: SERVICE })]));
+    api.listUsers.mockResolvedValueOnce(fail(503));
+    const { unmount } = render(await AuditPage({ searchParams: searchParams() }));
+    expect(screen.getByText('Name not read (00000000)')).toBeTruthy();
+    unmount();
+
+    api.listUsers.mockImplementation(async ({ page }: { page: number }) =>
+      pageOf(
+        Array.from({ length: 100 }, (_, index) =>
+          user(`00000000-0000-4000-8000-${page}${String(index).padStart(11, '0')}`, 'Somebody'),
+        ),
+        800,
+      ),
+    );
+    render(await AuditPage({ searchParams: searchParams() }));
+    expect(api.listUsers).toHaveBeenCalledTimes(1 + 5);
+    expect(screen.getByText('Name not read (00000000)')).toBeTruthy();
+  });
+
   describe('a search by action or actor kind', () => {
     const many = (total: number, action: (index: number) => string) =>
       api.listAuditLog.mockImplementation(
@@ -553,7 +574,7 @@ describe('HQ · Audit', () => {
       );
     });
 
-    it('pages through what it found, oldest first when asked, and offers no export of it', async () => {
+    it('pages through what it found, oldest first when asked', async () => {
       many(130, (index) => (index % 2 === 0 ? 'product.archive' : 'product.update'));
       render(
         await AuditPage({
@@ -572,7 +593,6 @@ describe('HQ · Audit', () => {
       const times = [...document.querySelectorAll('time')].map((time) => time.dateTime);
       expect(times).toEqual([...times].sort());
       expect(times.at(-1)).toBe('2026-11-13T12:00:00.000Z');
-      expect(screen.queryByRole('link', { name: /Export/ })).toBeNull();
     });
 
     it('a failed read is an error, not the part that was read', async () => {
@@ -587,6 +607,72 @@ describe('HQ · Audit', () => {
       render(await AuditPage({ searchParams: searchParams({ actor_kind: 'staff' }) }));
       expect(screen.queryByRole('table')).toBeNull();
       expect(screen.getByText(/503/)).toBeTruthy();
+    });
+  });
+
+  describe('the export button', () => {
+    const answer = (status: number, body: string, headers: Record<string, string>) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(body, { status, headers })),
+      );
+    const saved: string[] = [];
+    beforeEach(() => {
+      saved.length = 0;
+      URL.createObjectURL = vi.fn(() => 'blob:x');
+      URL.revokeObjectURL = vi.fn();
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        saved.push(this.download);
+      });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it('exports the whole filtered range: not the page, not where a search continued', async () => {
+      answer(200, 'x', {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': 'attachment; filename="audit-filtered-2026-11-13T12-00.csv"',
+      });
+      api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
+      render(
+        await AuditPage({
+          searchParams: searchParams({
+            action: 'product.update',
+            before: '2026-11-20T00:00:00.000Z',
+            page: '1',
+            tz: 'UTC',
+          }),
+        }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+      await waitFor(() => expect(saved).toEqual(['audit-filtered-2026-11-13T12-00.csv']));
+      expect(fetch).toHaveBeenCalledWith('/audit/export?action=product.update&tz=UTC', {
+        cache: 'no-store',
+      });
+    });
+
+    it('a refusal is its sentence, and nothing is saved', async () => {
+      answer(422, JSON.stringify({ code: 'x', message: 'These filters cover 14,310 entries.' }), {
+        'content-type': 'application/json',
+      });
+      render(<ExportButton href="/audit/export?" />);
+      fireEvent.click(screen.getByRole('button'));
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'These filters cover 14,310 entries.',
+      );
+      expect(saved).toEqual([]);
+    });
+
+    it('a sign-in page in place of the file is not saved as one', async () => {
+      answer(200, '<html>sign in</html>', { 'content-type': 'text/html' });
+      render(<ExportButton href="/audit/export?" />);
+      fireEvent.click(screen.getByRole('button'));
+      expect((await screen.findByRole('alert')).textContent).toContain('nothing was downloaded');
+      expect(saved).toEqual([]);
     });
   });
 
@@ -617,8 +703,11 @@ describe('HQ · Audit', () => {
 
     const table = screen.getByRole('table', { name: 'Audit entries' });
     expect(within(table).getByText('Brand A (brand-a)')).toBeTruthy();
-    expect(screen.getByRole('link', { name: /Export this page as CSV/ }).getAttribute('href')).toBe(
-      '/audit/export?entity_type=product',
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeTruthy();
+    // What the file is, and what does not happen, said on the control.
+    expect(document.body.textContent).toContain('This download is not itself recorded yet (#1003)');
+    expect(screen.getByRole('link', { name: '#1003' }).getAttribute('href')).toMatch(
+      /\/issues\/1003$/,
     );
   });
 

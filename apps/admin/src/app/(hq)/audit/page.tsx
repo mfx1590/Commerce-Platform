@@ -6,6 +6,7 @@ import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { listAuditLog } from '@/lib/api/admin';
 import type { AdminComponents, AdminError } from '@/lib/api/admin-client';
 import { ACTOR_KIND_LABELS, ACTOR_KINDS, AUDITED_ACTIONS } from '@/lib/audit/actions';
+import { EXPORT_ENTRY_CAP } from '@/lib/audit/export';
 import { mayReadAudit } from '@/lib/audit/gate';
 import { loadAuditLookups } from '@/lib/audit/lookups';
 import { toAuditRows } from '@/lib/audit/projection';
@@ -27,6 +28,7 @@ import { formatInZone } from '@/lib/audit/zone';
 import { loadPrincipal } from '@/lib/principal';
 import { isServiceAccount } from '@/lib/roles';
 import { PAGE_SIZES } from '@/lib/table/page-size';
+import { ExportButton } from './export-button';
 import { ZoneField } from './zone-field';
 
 type AuditEntry = AdminComponents['AuditEntry'];
@@ -35,6 +37,9 @@ export const dynamic = 'force-dynamic';
 
 const INPUT =
   'border-line bg-canvas rounded-md border px-2 py-1 text-sm focus:outline-accent min-w-40';
+
+/** Nothing records that the log was downloaded. Said on the control until the core does. */
+const EXPORT_RECORD_ISSUE = 'https://github.com/mfx1590/Commerce-Platform/issues/1003';
 
 const count = (value: number) => value.toLocaleString('en');
 
@@ -381,14 +386,29 @@ export default async function AuditPage({
                       {next}
                     </Link>
                   )}
-                  {shown > 0 && search === null && (
+                </div>
+                <div className="border-line flex flex-wrap items-start gap-3 border-t pt-3 text-xs">
+                  <p className="text-muted max-w-prose">
+                    The file holds every entry these filters match, not only this page or this
+                    search&rsquo;s reach: one line per changed field. It carries staff names, and
+                    fewer values than this screen. The filters besides action and actor kind may
+                    cover at most {count(EXPORT_ENTRY_CAP)} entries; above that nothing is exported.
+                    This download is not itself recorded yet (
                     <a
-                      className="text-accent ml-auto hover:underline"
-                      href={`/audit/export?${toSearch(query)}`}
+                      className="text-accent hover:underline"
+                      href={EXPORT_RECORD_ISSUE}
+                      target="_blank"
+                      rel="noreferrer"
                     >
-                      Export this page as CSV
+                      #1003
                     </a>
-                  )}
+                    ).
+                  </p>
+                  <div className="ml-auto">
+                    <ExportButton
+                      href={`/audit/export?${toSearch({ ...query, page: 1, before: null })}`}
+                    />
+                  </div>
                 </div>
               </div>
             )}
