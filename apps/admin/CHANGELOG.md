@@ -1917,6 +1917,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - `publishRulesAction` takes that list, reads the rules again and publishes nothing when a rule was added, deleted or
   changed, or started or ended, since. It compares fields and states, never `updated_at` (#986).
 - After a refusal the list is read again, so the next confirmation is about what is there.
+
 ### Added — #870 wave 1 item 6 (D1): campaigns and feeds — edit, delete, bulk; attribution any range (window 3; Opus review)
 
 - **Campaign edit** on the campaign page (store_admin): every field at its current value — name, type, start / end (typed in local time, sent as instants made in the browser; untouched ones byte for byte, #963), budget (major units typed, minor units sent, in one of the store's currencies), utm fields, landing path, external ref, promotion and segment chosen by name. The whole campaign is sent (`updateCampaign` replaces every column; metadata kept). An ended campaign is not edited.
