@@ -7,12 +7,14 @@ import type { ActionRefusalInfo } from '@/lib/forms/action-result';
 import {
   CONSENT_CHANNELS,
   SEGMENT_FIELDS,
+  fieldHint,
   predicateFor,
   predicateProblem,
   specFor,
   toRules,
   type DraftGroup,
   type SegmentRules,
+  type StoreCurrency,
 } from './_rules';
 
 /**
@@ -30,7 +32,19 @@ export function RuleBuilder({
   canEdit,
   preview,
   save,
+  countUnavailable,
+  saveLabel = 'Save rules',
+  currency,
+  onEdit,
 }: {
+  /** The store's default currency; null = not read, and an amount is neither shown nor saved. */
+  currency: StoreCurrency;
+  /** Every change of the rows, so the page knows whether the form is dirty. */
+  onEdit?: (groups: readonly DraftGroup[]) => void;
+  /** The save button ("Create segment" on the new-segment page). */
+  saveLabel?: string;
+  /** Said instead of offering a count (the API previews existing segments only). */
+  countUnavailable?: string;
   initial: DraftGroup[];
   canEdit: boolean;
   /** Bound on the server: `(rules) => previewSegmentAction(storeId, segmentId, rules)`. */
@@ -40,9 +54,11 @@ export function RuleBuilder({
     refusal?: ActionRefusalInfo;
   }>;
   /** Bound on the server; omitted when the principal may not write. */
-  save?: (
-    rules: SegmentRules,
-  ) => Promise<{ status: 'success' | 'error'; refusal?: ActionRefusalInfo }>;
+  save?: (rules: SegmentRules) => Promise<{
+    status: 'success' | 'error';
+    formError?: string | null;
+    refusal?: ActionRefusalInfo | undefined;
+  }>;
 }) {
   const [groups, setGroups] = useState<DraftGroup[]>(initial);
   const [count, setCount] = useState<number | null>(null);
@@ -50,11 +66,12 @@ export function RuleBuilder({
   const [message, setMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const rules = toRules(groups);
+  const rules = toRules(groups, currency);
   const complete = rules !== null;
 
   function update(next: DraftGroup[]): void {
     setGroups(next);
+    onEdit?.(next);
     // The count belongs to the rules that produced it; keeping it on screen while the rules change would
     // show a number for a segment that no longer exists.
     setCount(null);
@@ -81,10 +98,9 @@ export function RuleBuilder({
       const result = await save(rules);
       if (result.status === 'error') {
         if (result.refusal) setRefusal(result.refusal);
-        else setMessage('The rules were refused. Check the fields above.');
-      } else {
-        setMessage('Saved.');
+        else setMessage(result.formError ?? 'The rules were refused. Check the fields above.');
       }
+      // "Saved." is the page's to say: a save remounts this form on the saved values.
     });
   }
 
@@ -105,7 +121,7 @@ export function RuleBuilder({
           <div className="space-y-2">
             {group.any.map((row, rowIndex) => {
               const spec = specFor(row.field);
-              const problem = predicateProblem(row);
+              const problem = predicateProblem(row, currency);
               return (
                 <div key={rowIndex} className="flex flex-wrap items-start gap-2">
                   {rowIndex > 0 ? <span className="text-muted py-2 text-xs">or</span> : null}
@@ -167,10 +183,18 @@ export function RuleBuilder({
                     </select>
                   ) : (
                     <input
-                      aria-label="Value"
+                      aria-label={
+                        spec?.value === 'money' && currency !== null
+                          ? `Value in ${currency}`
+                          : 'Value'
+                      }
                       type={spec?.value === 'timestamp' ? 'date' : 'text'}
                       inputMode={
-                        spec?.value === 'integer' || spec?.value === 'money' ? 'numeric' : undefined
+                        spec?.value === 'integer'
+                          ? 'numeric'
+                          : spec?.value === 'money'
+                            ? 'decimal'
+                            : undefined
                       }
                       className="border-line bg-surface rounded border px-2 py-1 text-sm"
                       value={row.value}
@@ -199,7 +223,9 @@ export function RuleBuilder({
                   ) : null}
 
                   {problem === null ? (
-                    <span className="text-muted py-1 text-xs">{spec?.hint}</span>
+                    <span className="text-muted py-1 text-xs">
+                      {spec === undefined ? null : fieldHint(spec, currency)}
+                    </span>
                   ) : (
                     <span className="text-critical py-1 text-xs">{problem}</span>
                   )}
@@ -235,20 +261,24 @@ export function RuleBuilder({
       ) : null}
 
       <div className="border-line flex flex-wrap items-center gap-3 border-t pt-3">
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={runPreview}
-          disabled={!complete || isPending}
-        >
-          {isPending ? 'Counting…' : 'Count customers'}
-        </Button>
-        {save === undefined ? null : (
-          <Button size="sm" onClick={runSave} disabled={!complete || isPending}>
-            Save rules
+        {countUnavailable === undefined && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={runPreview}
+            disabled={!complete || isPending}
+          >
+            {isPending ? 'Counting…' : 'Count customers'}
           </Button>
         )}
-        {count === null ? (
+        {save === undefined ? null : (
+          <Button size="sm" onClick={runSave} disabled={!complete || isPending}>
+            {saveLabel}
+          </Button>
+        )}
+        {countUnavailable !== undefined ? (
+          <span className="text-muted text-sm">{countUnavailable}</span>
+        ) : count === null ? (
           <span className="text-muted text-sm">
             {complete
               ? 'The count is taken live and writes nothing.'
