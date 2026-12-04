@@ -3,7 +3,14 @@ import { ApiStatePanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { formatMoney } from '@/lib/forms/money';
-import { getAbandonedCartReport, getAttributionReport, getPromotionReport } from './_api';
+import { attributionWindow } from '@/lib/marketing/edit';
+import {
+  getAbandonedCartReport,
+  getAttributionReport,
+  getPromotionReport,
+  listCampaigns,
+} from './_api';
+import { AttributionControls, AttributionCsvButton } from './attribution-controls';
 import { MarketingNav } from './section-nav';
 import { reportWindow } from './_sections';
 
@@ -22,17 +29,35 @@ export const dynamic = 'force-dynamic';
  */
 export default async function MarketingOverviewPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ storeId: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const { storeId } = await params;
+  const raw = await searchParams;
   const window = reportWindow(30);
+  // #870 item 6 (D1): the attribution report takes any range and first or last touch, from the URL.
+  const asked = attributionWindow(
+    {
+      ...(typeof raw['from'] === 'string' ? { from: raw['from'] } : {}),
+      ...(typeof raw['to'] === 'string' ? { to: raw['to'] } : {}),
+      ...(typeof raw['touch'] === 'string' ? { touch: raw['touch'] } : {}),
+    },
+    new Date(),
+  );
 
-  const [attribution, promotions, recovery] = await Promise.all([
-    getAttributionReport(storeId, { ...window, touch: 'last' }),
+  const [attribution, promotions, recovery, campaigns] = await Promise.all([
+    getAttributionReport(storeId, { from: asked.from, to: asked.to, touch: asked.touch }),
     getPromotionReport(storeId, window),
     getAbandonedCartReport(storeId, window),
+    // Names for the CSV's campaign column.
+    listCampaigns(storeId, { limit: 100, page: 1 }),
   ]);
+  const campaignNames = campaigns.ok
+    ? Object.fromEntries(campaigns.data.items.map((c) => [c.id, c.name]))
+    : {};
+  const range = `${asked.fromDay} – ${asked.toDay} (UTC days)`;
 
   return (
     <StoreSectionGuard storeId={storeId} id="marketing">
@@ -42,10 +67,34 @@ export default async function MarketingOverviewPage({
         <Card>
           <CardHeader
             title="Revenue by channel"
-            description="Last-touch attribution over the last 30 days, from orders — not from a pixel."
-            action={<Badge tone="neutral">last touch</Badge>}
+            description={`${asked.touch === 'first' ? 'First' : 'Last'}-touch attribution, ${range}, from orders — not from a pixel. Revenue is in the store's default currency only.`}
+            action={
+              <div className="flex items-center gap-2">
+                <Badge tone="neutral">{asked.touch} touch</Badge>
+                {attribution.ok && (
+                  <AttributionCsvButton report={attribution.data} campaignNames={campaignNames} />
+                )}
+              </div>
+            }
           />
-          <CardBody>
+          <CardBody className="space-y-3">
+            <AttributionControls
+              search={Object.fromEntries(
+                Object.entries(raw).filter((e): e is [string, string] => typeof e[1] === 'string'),
+              )}
+              fromDay={asked.fromDay}
+              toDay={asked.toDay}
+              touch={asked.touch}
+            />
+            {asked.problem !== null && (
+              <p role="alert" className="text-warning text-sm">
+                {asked.problem}
+              </p>
+            )}
+            <p className="text-muted text-xs">
+              The range applies to this report; the promotion and recovery tiles below show the last
+              30 days.
+            </p>
             {!attribution.ok ? (
               <ApiStatePanel
                 status={attribution.status}
@@ -56,7 +105,7 @@ export default async function MarketingOverviewPage({
               />
             ) : attribution.data.items.length === 0 ? (
               <p className="text-muted text-sm">
-                No orders in the last 30 days, so there is nothing to attribute yet.
+                No orders in {range}, so there is nothing to attribute.
               </p>
             ) : (
               <table className="w-full text-sm">
