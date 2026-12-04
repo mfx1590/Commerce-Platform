@@ -1134,6 +1134,12 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
   - No audit rows for rules or publishes; no drift test; no ranked preview operation.
   - #947 test imports: the editor test's are already at module top (#963 said so); one is left inside a test
     (catalog-attributes.test.ts:225).
+- **Merchandising follow-up, 2026-12-04, plan approved.** Issues: #985 storefront ignores rules, #986 publish moves
+  updated_at, #987 future rules never start, #988 no audit, CONTRACT CHANGE #989 (describe bury) / #990 (preview) / #991
+  (list filters). Over ~900 lines, so two PRs: **1** `admin/phase6-merchandising-truth` (wording, banner, baseline check,
+  hide confirmation, change summary, bulk, overlaps, q out of the URL, drift test); **2**
+  `admin/phase6-merchandising-publish-binding`, stacked on 1 (the publish is bound to the rules shown). Held until
+  shoppers see rules: product / needs-publishing / trouble filters, copy to another scope, conflict flags.
 ## Brand D pre-flight (admin side; input for window 10's wave-3 D8 task — brand D = Japan)
 
 Written 2026-11-10 and extended 2026-11-11 for **brand D = Japan** (JPY, ja-JP, ships to JP). Read-only, on
