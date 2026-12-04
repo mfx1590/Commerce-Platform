@@ -1522,6 +1522,10 @@ It is **never written to the URL**, so it doesn't land in browser history or in 
 - **Everything else stays in the URL:** group, statuses, dates, page size and sort, as before. Changing one of
   them while a term is active re-runs the search from page 1.
 - **Within a search:** paging, page size and sorting re-run the action (`useTermSearch`), never `router.push`.
+- **A filter that changes while a search is in flight** is searched for, and only its rows stay. The search box is a
+  form action, so React commits the term together with the first answer: `useTermSearch` goes by the search last
+  **asked for** (a ref), not by `term`. While a search runs the rows are dimmed and can't be ticked.
+  `test/use-term-search.test.tsx` holds every answer and releases it by hand; don't test this with timing.
 - **Bulk Cancel and CSV export get the term** in their POST bodies, so "all matching" and the file mean the
   searched set, not the whole list.
 - **A reload drops the term.** The page says so: "Search terms aren't kept in the address, so they don't land

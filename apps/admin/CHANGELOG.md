@@ -2053,6 +2053,14 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   fails on any export that is not an async function or a type. Vitest, tsc and eslint do not enforce this rule.
 - `term-search`: the selection-reset assertion waits for the effect that does it (it failed about one run in four).
 
+### Fixed — #946 follow-up: a filter changed during the first search could be ignored
+
+- On Customers and Orders, a URL filter that changed before the first search had answered could be marked as seen and
+  never searched for: the old filter's rows stayed, with nothing pending. It is searched for now.
+- Rows are dimmed while a search runs.
+- Tests: `use-term-search` (new, 5) fixes the order of the answers by hand. This was the random failure of "a URL filter
+  that changes while searching" in `term-search`.
+
 ### Added — #870 wave 1 item 6 (D2): segments — create, edit, refresh, delete, bulk (window 3; Fable review)
 
 - **Only counts leave the server:** the rules, the live count and the stored count; never who the members are (no members operation). No action returns a customer (tested on the bulk report).
