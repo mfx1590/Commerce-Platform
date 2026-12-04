@@ -383,7 +383,7 @@ export function publishPreview(
   return { live, skipped: rules.length - live };
 }
 
-// ------------------------------------------------------- the six fields, and what an edit changes
+// ------------------------------------------------------- the six fields, and what was confirmed
 
 /** Everything an edit can change. The scope is fixed once the rule exists. */
 export type RuleFields = Pick<
@@ -512,4 +512,26 @@ export function ruleChanges(
   if (changed.has('ends_at'))
     out.push(`Ends: ${utcLabel(before.ends_at)} → ${utcLabel(after.ends_at)}`);
   return out;
+}
+
+/** One rule as the publish dialog showed it: its six fields and whether it goes out. */
+export interface PublishShown {
+  id: string;
+  state: RuleState;
+  fields: string;
+}
+
+export const publishShown = (rules: readonly MerchandisingRule[], now: Date): PublishShown[] =>
+  rules.map((rule) => ({
+    id: rule.id,
+    state: ruleState(rule, now),
+    fields: JSON.stringify(RULE_FIELD_KEYS.map((key) => fieldKey(rule, key))),
+  }));
+
+/** Whether what was confirmed is what is there now: the same rules, fields and states. */
+export function samePublish(shown: unknown, current: readonly PublishShown[]): boolean {
+  if (!Array.isArray(shown) || shown.length !== current.length) return false;
+  const key = (row: PublishShown | null) => JSON.stringify([row?.id, row?.state, row?.fields]);
+  const agreed = new Set((shown as (PublishShown | null)[]).map(key));
+  return agreed.size === current.length && current.every((row) => agreed.has(key(row)));
 }

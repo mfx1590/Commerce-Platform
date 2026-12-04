@@ -1410,3 +1410,7 @@ the core was fixed: change the screen's words too.
 - **No ranked preview** (#990) and no history (#988): the core has neither. "What this save changes" is a diff of the
   rule.
 - **"Query contains" is never in the address** (as #946); a reload clears it.
+- **A publish is bound to what was shown.** The dialog names every rule that goes out, the products each one hides,
+  and every rule that does NOT go out with the reason. It sends that list (per rule the six fields and the state);
+  the action reads the rules again and publishes nothing when the set, a field or a state differs, for example because
+  a rule started meanwhile. A change between that read and the publish is not caught: the API takes no list.

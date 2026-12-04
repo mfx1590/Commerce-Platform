@@ -8,7 +8,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { RulesScreen } from '@/app/(store)/[storeId]/catalog/merchandising/rules-screen';
-import { ruleFields, type MerchandisingRule } from '@/lib/catalog/merchandising';
+import { publishShown, ruleFields, type MerchandisingRule } from '@/lib/catalog/merchandising';
 
 const replace = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
@@ -271,14 +271,28 @@ describe('what the screen claims (follow-up to #963)', () => {
     expect(container).toHaveTextContent('does not start by itself');
   });
 
-  it('a rule whose start is ahead says it needs another publish', () => {
+  it('the publish dialog names what goes out, what it hides and what does NOT go out, and sends that', async () => {
+    const user = userEvent.setup();
+    const hiding = { ...KITCHEN, buries: [P1], pins: [] };
+    const later: MerchandisingRule = {
+      ...TOWEL,
+      id: '30000000-0000-4000-8000-000000000503',
+      scope: { type: 'query', category_id: null, query: 'advent' },
+      enabled: true,
+      starts_at: '2026-12-10T09:00:00Z',
+    };
+    actions.publishRulesAction.mockResolvedValue({
+      status: 'error',
+      fieldErrors: {},
+      formError: 'no',
+    });
     render(
       <RulesScreen
         storeId="s1"
-        rules={[{ ...KITCHEN, starts_at: '2026-12-10T09:00:00Z' }]}
+        rules={[hiding, later, TOWEL]}
         categories={[{ id: CAT, name: 'Kitchen' }]}
         categoriesError={null}
-        products={{}}
+        products={{ [P1]: { title: 'Linen tea towel', status: 'published' } }}
         unreadNames={0}
         filters={{}}
         canAdmin
@@ -286,6 +300,21 @@ describe('what the screen claims (follow-up to #963)', () => {
       />,
     );
     expect(screen.getByText('Publish again after 2026-12-10 09:00 UTC')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Publish to search…' }));
+    expect(
+      within(screen.getByRole('list', { name: 'Goes out' })).getByRole('listitem'),
+    ).toHaveTextContent('Category Kitchen — hidden from this search: Linen tea towel');
+    const stays = within(screen.getByRole('list', { name: 'Not in this publish' }));
+    expect(stays.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Search “advent”: starts 2026-12-10 09:00 UTC: NOT in this publish. Publish again after it starts.',
+      'Search “towel”: disabled',
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Yes, publish' }));
+    expect(actions.publishRulesAction).toHaveBeenCalledWith(
+      's1',
+      publishShown([hiding, later, TOWEL], new Date(NOW)),
+    );
+    expect(refresh).toHaveBeenCalled(); // refused: the list is read again
   });
 
   it('the query filter works without the address ever holding it', async () => {
