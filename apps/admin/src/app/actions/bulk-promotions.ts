@@ -13,6 +13,15 @@ import { windowNote } from '@/lib/promotions/window';
 
 type Promotion = AdminComponents['Promotion'];
 
+/**
+ * How a promotion is named in the report. A promotion without a `code` is legal in the contract
+ * (`code` is nullable), and "Summer sale (null)" is nobody's idea of a label (#999 review).
+ */
+const labelOf = (promotion: { name: string; code?: string | null }): string =>
+  promotion.code === null || promotion.code === undefined
+    ? promotion.name
+    : `${promotion.name} (${promotion.code})`;
+
 /** The two states this action sets. `draft` is never a target: nothing un-publishes to a draft. */
 export type PromotionBulkStatus = 'active' | 'disabled';
 
@@ -50,7 +59,7 @@ export async function bulkSetPromotionStatusAction(
     selection,
     filterKeys: PROMOTION_FILTER_KEYS,
     idOf: (promotion) => promotion.id,
-    labelOf: (promotion) => `${promotion.name} (${promotion.code})`,
+    labelOf: (promotion) => labelOf(promotion),
     listPage: (filters) => (page, limit) => listPromotions(storeId, { ...filters, page, limit }),
     perRow: async (promotionId, row) => {
       let before: Promotion | null = row;
@@ -59,13 +68,17 @@ export async function bulkSetPromotionStatusAction(
         if (!read.ok) return outcomeOf(read, 'Changed.');
         before = read.data;
       }
-      const label = `${before.name} (${before.code})`;
+      const label = labelOf(before);
       const wasDraft = before.status === 'draft';
 
       if (before.status === status) {
         return {
           outcome: 'skipped',
-          message: status === 'active' ? 'Already active.' : 'Already disabled.',
+          // An already-active promotion whose window has passed is exactly as inert as one this
+          // run just enabled, so it gets the same sentence (#999 review). "Already active." on its
+          // own would read like "nothing to do here".
+          message:
+            status === 'active' ? `Already active.${windowNote(before)}` : 'Already disabled.',
           label,
         };
       }

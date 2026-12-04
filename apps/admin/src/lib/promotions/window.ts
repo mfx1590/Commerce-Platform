@@ -18,7 +18,10 @@ export function windowNote(promotion: {
   starts_at?: string | null;
   ends_at?: string | null;
 }): string {
-  const day = (iso: string): string => iso.slice(0, 10);
+  // The stored instant is ISO-8601 in UTC and the date is taken from it unchanged, so the day
+  // shown is the UTC one — said out loud, because "it ended on the 31st" is a different sentence
+  // in Auckland (#999 review).
+  const day = (iso: string): string => `${iso.slice(0, 10)} (UTC)`;
   const ends = promotion.ends_at ?? null;
   const starts = promotion.starts_at ?? null;
   const now = Date.now();

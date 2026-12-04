@@ -389,6 +389,27 @@ That is only honest if it is **visible and pinned**, so:
    branded `ClientSafe` types). Rebuilt with the **real projections** — which is the #977 lesson
    about fixtures that cannot drift, arriving from the other direction.
 
+### The #999 review, and the pattern in all four findings (2026-12-04)
+
+BLOCK, fixed in one push. Not one of them was a type error or a crash — **every one was something a
+merchant would have discovered and a test would not**:
+
+- the draft count read the current page while ticks survive paging, so a draft ticked on page 1 went
+  live from page 2 silently;
+- the group picker **defaulted to the removal**, so a mis-click was 500 customers losing their group;
+- a wrong group id was 500 refused core calls instead of one refusal before any row;
+- the erased skip existed on the "all matching" path and not on the ticked one — and my comment
+  claimed no record is ever opened, which was true of one path only.
+
+**The lesson: for a bulk action, enumerate the paths (ticked vs all-matching, on-page vs
+off-page) and ask of each one separately what it writes and what it says.** My tests covered each
+rule once, on whichever path was convenient, and that is how three of these four survived 30 green
+tests. The fourth, the picker default, is the same shape in the UI: the dangerous value was the one
+you got by doing nothing.
+
+Also recorded: a test that asserts inside `if (result.status === 'success')` is green when the
+action FAILED. Use a helper that narrows and throws.
+
 Mutation-checked (each reddens): the already-in-group skip, the erased skip, loosening the bulk rule
 to `support`, the already-in-status skip, the window note, and "Draft → active." flattened.
 

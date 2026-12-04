@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { BulkAction } from '@/components/table/bulk-action';
 import { DataTable } from '@/components/table/data-table';
 import { bulkSetPromotionStatusAction } from '@/app/actions/bulk-promotions';
-import { isRowSelected, type Selection } from '@/lib/table/selection';
+import { draftNote } from '@/lib/promotions/draft-note';
 import type { AdminError } from '@/lib/api/admin-client';
 import type { PromotionRow } from '@/lib/promotions/projection';
 import type { TableQuery } from '@/lib/table/query-state';
@@ -42,23 +42,6 @@ export function PromotionsTable({
   emptyState?: ReactNode;
   error?: { status: number; error: AdminError } | undefined;
 }) {
-  /**
-   * How many of the ticked rows are drafts, for the confirmation.
-   *
-   * Only the rows on this page are knowable here: with "all matching" the server resolves the
-   * selection, so the dialog says "some may be drafts" rather than inventing a number. Enabling a
-   * draft publishes it, which is what a merchant means — but they should be told it happened.
-   */
-  const draftsAmong = (selection: Selection): number =>
-    rows.filter((row) => row.status === 'draft' && isRowSelected(selection, row.id)).length;
-  const draftNote = (selection: Selection): string => {
-    if (selection.mode === 'all-matching') return ' Any drafts among them are published too.';
-    const drafts = draftsAmong(selection);
-    if (drafts === 0) return '';
-    return drafts === 1
-      ? ' One of them is a draft and will be published.'
-      : ` ${drafts} of them are drafts and will be published.`;
-  };
   const columns: ColumnDef<PromotionRow, unknown>[] = [
     {
       id: 'name',
@@ -160,9 +143,7 @@ export function PromotionsTable({
                   run={(sent) => bulkSetPromotionStatusAction(storeId, 'active', sent)}
                   onClose={clear}
                   question={(_, words) =>
-                    `Enable ${words}? Each starts discounting in the store as soon as it is saved.${draftNote(
-                      selection,
-                    )} Promotions already active are skipped, and one whose dates have passed is reported as not discounting.`
+                    `Enable ${words}? Each starts discounting in the store as soon as it is saved.${draftNote(rows, selection)} Promotions already active are skipped, and one whose dates have passed is reported as not discounting.`
                   }
                 />
                 <BulkAction

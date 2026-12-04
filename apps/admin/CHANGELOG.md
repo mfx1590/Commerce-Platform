@@ -1823,13 +1823,38 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   "It ended on 2026-01-31, so it discounts nothing until that date is changed", or "It starts on …"
   for one not yet in its window. Disabling warns that a shopper holding the discount loses it at the
   next price calculation.
-- Tests: `test/bulk-group-promotions.test.ts` (22) — the stricter-rule pin, support refused before
+- **Fixed in review (#999):** four things, each of which would have been found by a merchant rather
+  than by a test:
+  - **The draft count missed ticks on other pages.** Selection is a set of ids and survives paging,
+    so a draft ticked on page 1 went live from page 2 with nothing said about it. The confirmation
+    now counts the drafts it can see and adds "N more are ticked on other pages — any drafts among
+    them go live too". The logic moved to `src/lib/promotions/draft-note.ts` so it is a pure
+    function with its own test.
+  - **The group picker defaulted to "no group (remove)"**, so one mis-click could take 500
+    customers out of their group — and their price list with it. There is no default now: the
+    action does not appear until a group, or the removal, has been chosen explicitly, and the bar
+    says so.
+  - **A wrong group id was up to 500 refused calls to the core.** The action reads this store's
+    groups **once, before any row**, refuses an id that is not one of them, and uses that same read
+    to name the group in the report ("Assigned to Wholesale." rather than a uuid).
+  - **An erased customer was only skipped on the "all matching" path.** The ticked path reads the
+    record (there is no list row to read from), and the skip now happens there too — with a test,
+    and with the comment corrected: it claimed no record is ever opened, which was true of one path
+    and not the other.
+  - Smaller: a promotion without a `code` is named by its name alone rather than "Summer sale
+    (null)"; an **already-active** promotion whose window has passed gets the same "it ended on …"
+    sentence as one this run enabled, because it is just as inert; the window day says **(UTC)**;
+    and the test helper now **fails** when an action did not succeed instead of skipping its
+    assertions inside `if (result.status === 'success')`.
+- Tests: `test/bulk-group-promotions.test.ts` (28) — the stricter-rule pin, support refused before
   any read, the per-id read versus the list row, already-in-state skipped with its words, the erased
   skip without a record read, `null` removing a group, the moved-list refusal, a 5xx reported unknown
   and called once, a 409 in the API's words, the draft wording and both window notes;
-  `test/bulk-group-promotions-ui.test.tsx` (8) — the store-admin explanation, the group options with
+  `test/bulk-group-promotions-ui.test.tsx` (10) — the store-admin explanation, the group options with
   "no group (remove)", the price-list sentence appearing only for a group that has one, the draft
   count, and the disable warning.
   **Mutation-checked** (each reddens the suite): removing the already-in-group skip, removing the
   erased skip, loosening the bulk rule to `support`, removing the already-in-status skip, dropping
-  the window note, and flattening "Draft → active." to "Enabled.".
+  the window note, flattening "Draft → active." to "Enabled.", dropping the off-page tick sentence,
+  accepting a group that is not this store's, and skipping an erased customer on only one of the two
+  paths.

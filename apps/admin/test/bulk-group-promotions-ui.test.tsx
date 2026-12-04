@@ -107,17 +107,34 @@ describe('the customers bulk bar', () => {
     expect(screen.queryByRole('button', { name: /Assign group/ })).toBeNull();
   });
 
-  it('offers the groups by name, with "no group" meaning removal', async () => {
+  it('offers no default: nothing is assignable until a group or the removal is chosen', async () => {
+    // The picker used to default to "no group (remove)", so one mis-click took 500 customers out
+    // of their group and their price list with it (#999 review).
     const user = userEvent.setup();
     render(table());
     await tick(user, '20000000-0000-4000-8000-000000000001');
 
     const select = screen.getByLabelText('Group to assign');
+    expect(select).toHaveValue('');
     expect(
       within(select)
         .getAllByRole('option')
         .map((option) => option.textContent),
-    ).toEqual(['no group (remove)', 'VIP', 'Wholesale']);
+    ).toEqual(['choose a group…', 'VIP', 'Wholesale', 'no group (remove them from theirs)']);
+    // No action at all until a choice is made, and the bar says why.
+    expect(screen.queryByRole('button', { name: /Assign group/ })).toBeNull();
+    expect(screen.getByText(/Choose a group first/)).toBeInTheDocument();
+  });
+
+  it('removal is explicit, and then says what the customers keep', async () => {
+    const user = userEvent.setup();
+    render(table());
+    await tick(user, '20000000-0000-4000-8000-000000000001');
+    await user.selectOptions(screen.getByLabelText('Group to assign'), 'remove');
+    await user.click(screen.getByRole('button', { name: /Assign group/ }));
+
+    const question = screen.getByText(/Assign 1 customer to no group\?/);
+    expect(question).toHaveTextContent(/keep any price list that is not scoped to a group/);
   });
 
   it('says in the confirmation that a group with a price list changes what they pay', async () => {
@@ -176,6 +193,29 @@ describe('the promotions bulk bar', () => {
     const question = screen.getByText(/Enable 2 promotions\?/);
     expect(question).toHaveTextContent(/2 of them are drafts and will be published/);
     expect(question).toHaveTextContent(/dates have passed is reported as not discounting/);
+  });
+
+  it('counts the drafts it can see AND says how many are ticked elsewhere', async () => {
+    /*
+     * Ticks survive paging — the selection is a set of ids, not a page — so a draft ticked on page
+     * 1 used to go live from page 2 with no mention of it at all (#999 review). The dialog now says
+     * what it knows and then says plainly that there are more.
+     */
+    const user = userEvent.setup();
+    const { rerender } = render(table([promotionRow(1, 'draft'), promotionRow(2, 'draft')]));
+    await tick(user, '30000000-0000-4000-8000-000000000001');
+    await tick(user, '30000000-0000-4000-8000-000000000002');
+
+    // Page two: the same two ids are still ticked, and neither row is on screen.
+    rerender(table([promotionRow(3, 'draft'), promotionRow(4, 'active')]));
+    await tick(user, '30000000-0000-4000-8000-000000000003');
+    await user.click(screen.getByRole('button', { name: 'Enable' }));
+
+    const question = screen.getByText(/Enable 3 promotions\?/);
+    expect(question).toHaveTextContent(/One of them is a draft and will be published\./);
+    expect(question).toHaveTextContent(
+      /2 more are ticked on other pages — any drafts among them go live too\./,
+    );
   });
 
   it('says nothing about drafts when none are ticked', async () => {

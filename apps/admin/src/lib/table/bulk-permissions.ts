@@ -11,7 +11,7 @@
  * The rule that keeps this honest rather than a lie: **a bulk rule may be stricter than the
  * operation it calls, never looser.** Anyone who passes the bulk gate also passes the API's own
  * gate, so the admin never promises something the server would refuse — and the server still
- * decides, per row. `test/action-permissions.test.ts` asserts exactly that, from the yaml.
+ * decides, per row. `test/bulk-group-promotions.test.ts` asserts exactly that, reading the yaml.
  */
 
 import type { PermissionRule } from '../permissions/rules';

@@ -791,8 +791,18 @@ Two things the screens say because the core cannot:
   `expired`: the per-row result names the date its window ended or begins.
 
 Rows already in the target state are **skipped, not rewritten** — a no-op write is still an audit
-row saying somebody changed the record. An **erased** customer is skipped from `Customer.status` on
-the list row, without opening the record.
+row saying somebody changed the record. An **erased** customer is skipped on both paths: from
+`Customer.status` on the list row for "all matching" (no record is opened), and from the read the
+ticked path does anyway, since there is no row to read from.
+
+The group id is checked against this store's groups **once, before any row** — otherwise a wrong id
+is up to 500 refused calls to the core — and that same read names the group in the report. The
+picker has **no default**: it used to default to the removal, so a mis-click could take 500
+customers out of their group, and now the action does not appear until a group or the removal is
+chosen.
+
+**Ticks survive paging**, so the Enable confirmation counts the drafts on screen and then says how
+many more are ticked elsewhere rather than under-reporting (`src/lib/promotions/draft-note.ts`).
 
 ## HQ › Finance (issue #851; Accounting API 0.1.0)
 

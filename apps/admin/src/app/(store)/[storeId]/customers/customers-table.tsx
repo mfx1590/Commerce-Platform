@@ -18,6 +18,9 @@ import {
   displayName,
 } from './customers-table.config';
 
+/** The picker's value for "take them out of their group" — never the empty default. */
+const REMOVE = 'remove';
+
 function formatDate(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toISOString().slice(0, 10);
@@ -59,10 +62,18 @@ export function CustomersTable({
   emptyState?: ReactNode;
   error?: { status: number; error: AdminError } | undefined;
 }) {
+  /**
+   * `''` is **nothing chosen**, not "no group" (#999 review). The picker used to default to the
+   * removal, so one mis-click could take 500 customers out of their group — and their price list
+   * with it. Removal is now its own explicit option, and the action does not appear until either
+   * a group or the removal has been picked.
+   */
   const [groupId, setGroupId] = useState('');
+  const chosen = groupId !== '';
+  const removing = groupId === REMOVE;
   const groupOptions = Object.entries(groupNames).sort(([, a], [, b]) => a.localeCompare(b));
-  const chosenName = groupId === '' ? 'no group' : (groupNames[groupId] ?? 'that group');
-  const pricesChange = groupId !== '' && groupsWithPriceList.includes(groupId);
+  const chosenName = removing ? 'no group' : (groupNames[groupId] ?? 'the group you picked');
+  const pricesChange = chosen && !removing && groupsWithPriceList.includes(groupId);
   const filterNames: FilterNames = {
     q: { label: 'Search' },
     group_id: { label: 'Group', value: (id) => groupNames[id] ?? id },
@@ -148,37 +159,44 @@ export function CustomersTable({
                 value={groupId}
                 onChange={(event) => setGroupId(event.currentTarget.value)}
               >
-                <option value="">no group (remove)</option>
+                <option value="">choose a group…</option>
                 {groupOptions.map(([id, name]) => (
                   <option key={id} value={id}>
                     {name}
                   </option>
                 ))}
+                <option value={REMOVE}>no group (remove them from theirs)</option>
               </select>
             </label>
-            <BulkAction
-              label="Assign group…"
-              noun={{ one: 'customer', many: 'customers' }}
-              selection={selection}
-              filters={query.filters}
-              filterNames={filterNames}
-              run={(sent) =>
-                bulkAssignCustomerGroupAction(storeId, groupId === '' ? null : groupId, sent)
-              }
-              onClose={clear}
-              // The count has to be typed: this rewrites customer records, and a group decides
-              // which price lists and promotions apply to them.
-              destructive
-              question={(_, words) =>
-                `Assign ${words} to ${chosenName}?${
-                  pricesChange
-                    ? ' That group has a price list, so what these customers pay changes.'
-                    : ''
-                }${
-                  groupId === '' ? ' They keep any price list that is not scoped to a group.' : ''
-                } Customers already in that group are skipped, and an erased customer has no group.`
-              }
-            />
+            {!chosen ? (
+              <p className="text-muted text-sm">
+                Choose a group first, or choose to remove them from theirs.
+              </p>
+            ) : (
+              <BulkAction
+                label="Assign group…"
+                noun={{ one: 'customer', many: 'customers' }}
+                selection={selection}
+                filters={query.filters}
+                filterNames={filterNames}
+                run={(sent) =>
+                  bulkAssignCustomerGroupAction(storeId, removing ? null : groupId, sent)
+                }
+                onClose={clear}
+                // The count has to be typed: this rewrites customer records, and a group decides
+                // which price lists and promotions apply to them.
+                destructive
+                question={(_, words) =>
+                  `Assign ${words} to ${chosenName}?${
+                    pricesChange
+                      ? ' That group has a price list, so what these customers pay changes.'
+                      : ''
+                  }${
+                    removing ? ' They keep any price list that is not scoped to a group.' : ''
+                  } Customers already in that group are skipped, and an erased customer has no group.`
+                }
+              />
+            )}
           </div>
         ) : (
           <p className="text-muted text-sm">

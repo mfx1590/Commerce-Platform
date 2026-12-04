@@ -1,10 +1,11 @@
 'use server';
 
-import { getCustomer, listCustomers, updateCustomer } from '@/lib/api/admin';
+import { getCustomer, listCustomerGroups, listCustomers, updateCustomer } from '@/lib/api/admin';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import type { ActionResult } from '@/lib/forms/action-result';
 import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk';
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
+import { refuseUnlessPermitted } from '@/lib/permissions/guard';
 import {
   CUSTOMER_FILTER_KEYS,
   displayName,
@@ -34,8 +35,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * - **already in that group** — read from the row the list returned for "all matching", or with
  *   `getCustomer` for a ticked id. A no-op write would still be an audit row saying somebody
  *   changed this customer, which is worse than useless when reading the trail later.
- * - **erased** — `Customer.status` carries `erased` (contract 0.4.x), so the list already says so
- *   and nothing has to read the record to find out. An erased customer has no group to be in.
+ * - **erased** — `Customer.status` carries `erased` (contract 0.4.x). On the "all matching" path
+ *   the list row already says so, so no record is opened to find out; on the ticked path the row
+ *   is read anyway (there is no row to read from), and the status comes from that same read. An
+ *   erased customer has no group to be in. Either way `updateCustomer` is never called for one.
+ *
+ * The group id is checked against this store's groups **once, before any row** — a wrong id would
+ * otherwise be up to 500 refused calls to the core — and the group's name comes from that same
+ * read, so the report says "Assigned to Wholesale." rather than a uuid (#999 review).
  */
 export async function bulkAssignCustomerGroupAction(
   storeId: string,
@@ -44,6 +51,33 @@ export async function bulkAssignCustomerGroupAction(
 ): Promise<ActionResult<BulkReport>> {
   if (groupId !== null && !UUID.test(groupId)) {
     return { status: 'error', fieldErrors: {}, formError: 'That customer group is not valid.' };
+  }
+
+  // The permission first — nothing is read before the principal is allowed to do this. The shared
+  // runner checks it again (and per row); this one is so the group read below cannot precede it.
+  const refused = await refuseUnlessPermitted('bulkAssignCustomerGroup', storeId);
+  if (refused !== null) return refused;
+
+  let groupName = 'no group';
+  if (groupId !== null) {
+    const groups = await listCustomerGroups(storeId);
+    if (!groups.ok) {
+      return {
+        status: 'error',
+        fieldErrors: {},
+        formError: 'The customer groups could not be read, so nothing was assigned. Try again.',
+      };
+    }
+    const group = groups.data.items.find((candidate) => candidate.id === groupId);
+    if (group === undefined) {
+      return {
+        status: 'error',
+        fieldErrors: {},
+        formError:
+          'That group does not belong to this store, so nothing was assigned. Reload the page — it may have been renamed or removed.',
+      };
+    }
+    groupName = group.name;
   }
 
   return runStoreBulkAction<Customer>({
@@ -70,14 +104,17 @@ export async function bulkAssignCustomerGroupAction(
       if ((before.customer_group_id ?? null) === groupId) {
         return {
           outcome: 'skipped',
-          message: groupId === null ? 'Already in no group.' : 'Already in that group.',
+          message: groupId === null ? 'Already in no group.' : `Already in ${groupName}.`,
           label,
         };
       }
 
       const result = await updateCustomer(storeId, customerId, { customer_group_id: groupId });
       return {
-        ...outcomeOf(result, groupId === null ? 'Removed from its group.' : 'Assigned.'),
+        ...outcomeOf(
+          result,
+          groupId === null ? 'Removed from its group.' : `Assigned to ${groupName}.`,
+        ),
         label,
       };
     },
