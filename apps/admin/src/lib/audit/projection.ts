@@ -60,6 +60,11 @@ export interface AuditLookups {
   staff?: ReadonlyMap<string, StaffUser>;
   stores?: ReadonlyMap<string, string>;
   isServiceAccount?: (userId: string) => boolean;
+  /**
+   * The reader may not read staff names, so none were looked up (#964): a staff actor is "Staff (<short
+   * id>)", not "Unknown staff", which would claim a lookup that never ran.
+   */
+  namesWithheld?: boolean;
 }
 
 const shortId = (id: string) => id.slice(0, 8);
@@ -79,7 +84,11 @@ export function actorLabel(entry: AuditEntry, lookups: AuditLookups = {}): Actor
   if (id === null) return { name: 'Unknown', kind: 'unknown' };
   const user = lookups.staff?.get(id);
   const service = lookups.isServiceAccount?.(id) === true;
-  if (user === undefined) return { name: `Unknown staff (${shortId(id)})`, kind: 'unknown' };
+  if (user === undefined) {
+    return lookups.namesWithheld === true
+      ? { name: `Staff (${shortId(id)})`, kind: 'unknown' }
+      : { name: `Unknown staff (${shortId(id)})`, kind: 'unknown' };
+  }
   return { name: user.display_name, kind: service ? 'service' : 'staff' };
 }
 

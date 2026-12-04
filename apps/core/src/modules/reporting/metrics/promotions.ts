@@ -46,7 +46,8 @@ export function promotionsSql(
   }
   if (currencyKey) {
     select.push('o.currency::text AS out_currency');
-    group.push(String(++n));
+    // The last grouped column: its ordinal is n + 1, and nothing reads n after it (no-useless-assignment).
+    group.push(String(n + 1));
   }
   for (const m of metrics) select.push(`${AGGREGATE[m]!}::text AS m_${m}`);
   const where = [

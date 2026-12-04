@@ -29,6 +29,15 @@ const api = vi.hoisted(() => ({
   listStores: vi.fn(),
 }));
 vi.mock('@/lib/api/admin', () => api);
+// An owner: `loadActivity` looks staff names up only for one (#964; the non-owner case is in
+// test/activity-staff-lookup.test.tsx).
+vi.mock('@/lib/principal', () => ({
+  loadPrincipal: async () => ({
+    ok: true,
+    status: 200,
+    data: (await import('./fixtures/principals')).principals.owner,
+  }),
+}));
 
 const { ActivityPanel, OrderActivityPanel, loadActivity, loadOrderPaymentActivity, activityPage } =
   await (async () => {
