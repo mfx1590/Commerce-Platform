@@ -1908,6 +1908,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - **#974 review:** a NEWLY chosen budget currency must be one of the store's — `updateCampaignAction` reads the store (only when the currency changed) and refuses on the budget field otherwise, or when the store cannot be read; an UNCHANGED legacy currency is kept (the manager's decision) and labelled "kept as it is: no longer a store currency". The editor invents no default (the EUR fallback is gone) and offers no budget input when the store's currencies could not be read — saving sends the budget back exactly. A feed in `error` shows that status (not "draft"). Bulk refuses an unknown kind with `Object.hasOwn` (not `in`). Tests both ways; mutation-checked.
 - **#974 re-review:** an errored feed cannot be saved until a status is chosen. The core refuses `error` in a save and writes `draft` when the status is left out, so no save keeps it; the status field says so, and the option reads "error — the last publish failed; choose a status to save" (the core side is on #870).
 - **The stale check now covers a page refresh:** the campaign and feed forms remount on a new `updated_at` (as the product form does, #675). Before, a launch, publish or save refreshed the page under an open form, and its old values were sent with the new `updated_at`, past the check. Tests for both; mutation-checked.
+
 ### Fixed — #870 wave 1 item 7 (B2), the re-review of #977: Save wrote nothing
 
 - **Every Save silently did nothing, and the suite stayed green.** When the (de)activate button got
