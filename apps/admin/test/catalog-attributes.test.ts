@@ -20,7 +20,9 @@ import {
   normalizeHsCode,
   parseTags,
   parseWhole,
+  pricesToSend,
   productDataGaps,
+  splitPrices,
 } from '@/lib/catalog/attributes';
 import { variantCreateSchema } from '@/lib/forms/schemas';
 
@@ -222,7 +224,6 @@ describe('the server refuses what the form would', () => {
 
 describe('#947 review', () => {
   it('splitPrices: default list at qty 1 editable (one per currency); tiers, other lists, unknown lists read-only', async () => {
-    const { splitPrices, pricesToSend } = await import('@/lib/catalog/attributes');
     const rows = [
       {
         price_list_id: 'd',
