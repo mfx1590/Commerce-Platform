@@ -1975,6 +1975,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   the window note, flattening "Draft → active." to "Enabled.", dropping the off-page tick sentence,
   accepting a group that is not this store's, and skipping an erased customer on only one of the two
   paths.
+
 ### Added — #870 wave 1 item 6 (D1): campaigns and feeds — edit, delete, bulk; attribution any range (window 3; Opus review)
 
 - **Campaign edit** on the campaign page (store_admin): every field at its current value — name, type, start / end (typed in local time, sent as instants made in the browser; untouched ones byte for byte, #963), budget (major units typed, minor units sent, in one of the store's currencies), utm fields, landing path, external ref, promotion and segment chosen by name. The whole campaign is sent (`updateCampaign` replaces every column; metadata kept). An ended campaign is not edited.
