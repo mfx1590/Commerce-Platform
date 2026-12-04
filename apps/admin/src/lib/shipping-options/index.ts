@@ -201,6 +201,58 @@ export function carrierCanMatch(carrier: string, provider: string): boolean {
   return a === b || a.startsWith(b) || b.startsWith(a);
 }
 
+/**
+ * What the page could learn about the integration live rates would come from.
+ *
+ * Three states, and they are different things to say (#977 review): the store's settings name a
+ * provider; the settings were read and name none, so the core's own default (`manual`) applies; or
+ * **the store could not be read at all**, in which case the card must say so rather than assert a
+ * provider it does not know.
+ */
+export type StoreProviderInfo = { read: true; name: string } | { read: false };
+
+/** The services the built-in `manual` provider actually quotes, and the currencies it quotes in. */
+export const MANUAL_SERVICES = [
+  'manual_standard',
+  'manual_express',
+  'manual_international',
+] as const;
+export const MANUAL_CURRENCIES = ['EUR', 'GBP', 'USD'] as const;
+
+/**
+ * The hint for the carrier-service box, which depends on the provider.
+ *
+ * For `manual` the real service codes are knowable, so they are named instead of a made-up example
+ * (`DEFAULT_MANUAL_CONFIG` in the core's `manual-provider.ts`) — and so is the fact that it quotes
+ * only in EUR, GBP and USD, which is why an option in another currency never gets a live rate from
+ * it. For anything else the admin cannot know the catalogue, so it asks for the carrier's own code.
+ */
+export function serviceHint(provider: StoreProviderInfo, currency: string): string {
+  if (!provider.read) {
+    return 'The carrier’s own service code. Needed for live pricing; empty means this option always charges its flat price.';
+  }
+  if (provider.name === 'manual') {
+    const quotes = (MANUAL_CURRENCIES as readonly string[]).includes(currency.toUpperCase())
+      ? ''
+      : ` The manual provider quotes only in ${MANUAL_CURRENCIES.join(', ')}, so an option in ${currency.toUpperCase()} never gets a live rate from it.`;
+    return `With the manual provider the services are ${MANUAL_SERVICES.join(', ')}. Empty means this option always charges its flat price.${quotes}`;
+  }
+  return `The service code ${provider.name} itself returns, e.g. UPSGround. Needed for live pricing; empty means this option always charges its flat price.`;
+}
+
+/**
+ * The one sentence that has to be said wherever `live` is on: what happens when the carrier does
+ * not answer with a usable rate.
+ *
+ * Traced to `rate-shopping.ts`: `shop()` returns null — so the flat price is used — when the
+ * provider is not registered, when there is no warehouse with a usable address, when the cart has
+ * no destination yet, and when the provider throws or times out; `priceOf` keeps the flat price
+ * when no returned rate matches on service and carrier; and the free-over threshold is applied
+ * afterwards either way.
+ */
+export const LIVE_FALLBACK_NOTE =
+  'If no returned rate matches this carrier and service — or the carrier is down, the provider name is not registered, there is no warehouse with an address, or the cart has no destination yet — the option charges this flat price. A free-over threshold still applies on top.';
+
 // ------------------------------------------------- the form's values, and the lost-update guard
 
 /** Every field of the edit form, as strings, exactly as the form holds them. */
@@ -382,7 +434,10 @@ export const shippingOptionCreateSchema = z
   })
   .transform(withPrice);
 
-/** An edit: `code` and `currency` are fixed (the currency only decides how the price is read). */
+/**
+ * An edit: `code` and `currency` are fixed (the currency only decides how the price is read), and
+ * `is_active` is not here — see the note at the end of the object.
+ */
 export const shippingOptionUpdateSchema = z
   .object({
     name,
@@ -411,9 +466,39 @@ export const shippingOptionUpdateSchema = z
         'Pick a sales channel, or leave it empty for all of them.',
       ),
     countries,
-    is_active: z.boolean(),
+    // NOT `is_active`: since the #977 review the edit form does not carry it at all — activating
+    // and deactivating is its own action, which sends `is_active` alone. Leaving it required here
+    // meant every Save failed zod on a field no input renders, so nothing saved and nothing was
+    // said. The form's own tests could not see it: the fixture carried `is_active: true`, and the
+    // screen tests mock the action. The fixture is `satisfies OptionFormValues` now, and a test
+    // puts `optionFormValues(row)` through the real action.
   })
   .transform(withPrice);
+
+/**
+ * What the action accepts as `baseline` and `typed` (#977 review).
+ *
+ * A server action is a public endpoint: these arrive as JSON from the browser and may be anything
+ * at all. Without this, a crafted payload reaches `changedFields` and the money parser as
+ * `undefined` and the action answers 500 instead of refusing.
+ */
+export const optionFormValuesSchema = z.object({
+  name: z.string(),
+  price: z.string(),
+  countries: z.string(),
+  carrier: z.string(),
+  service: z.string(),
+  sales_channel_id: z.string(),
+  min_subtotal: z.string(),
+  max_weight_g: z.string(),
+  free_over_subtotal: z.string(),
+  live: z.boolean(),
+}) satisfies z.ZodType<OptionFormValues>;
+
+/** The `{ path, to }` entries a confirmation may carry. */
+export const confirmedChangesSchema = z.array(
+  z.object({ path: z.string(), to: z.string() }).strict(),
+);
 
 export type ShippingOptionCreateValues = z.input<typeof shippingOptionCreateSchema>;
 export type ShippingOptionUpdateValues = z.input<typeof shippingOptionUpdateSchema>;

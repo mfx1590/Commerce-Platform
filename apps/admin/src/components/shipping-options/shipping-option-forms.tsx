@@ -21,6 +21,9 @@ import {
   optionNeedsConfirmation,
   type OptionFormValues,
   carrierCanMatch,
+  LIVE_FALLBACK_NOTE,
+  serviceHint,
+  type StoreProviderInfo,
 } from '@/lib/shipping-options';
 
 type ShippingOption = AdminComponents['ShippingOption'];
@@ -141,15 +144,15 @@ function OptionRow({
   storeId,
   option,
   channels,
-  storeProvider,
+  provider,
   canManage,
   locale,
 }: {
   storeId: string;
   option: ShippingOption;
   channels: readonly SalesChannel[];
-  /** `settings.shipping.provider`: the integration live rates are actually shopped from. */
-  storeProvider?: string | undefined;
+  /** What the page could learn about the integration live rates are shopped from. */
+  provider: StoreProviderInfo;
   canManage: boolean;
   locale: string;
 }) {
@@ -273,14 +276,14 @@ function OptionRow({
             />
             <TextField
               label="Carrier"
-              hint="manual = this flat price. A name nothing is registered under also falls back to it."
+              hint="Which carrier a live rate must come from, e.g. manual or easypost. It has to match what the store’s integration returns, or this option keeps its flat price."
               value={carrier}
               onChange={(event) => setCarrier(event.currentTarget.value)}
               error={failure?.fieldErrors?.['carrier']}
             />
             <TextField
               label="Carrier service"
-              hint="The carrier's own service code, e.g. UPSGround. Needed for live pricing; empty means this option always charges its flat price."
+              hint={serviceHint(provider, currency)}
               value={service}
               onChange={(event) => setService(event.currentTarget.value)}
               error={failure?.fieldErrors?.['service']}
@@ -341,17 +344,28 @@ function OptionRow({
               {live && service.trim() !== '' ? (
                 <p className="text-muted mt-1 text-xs">
                   {/*
-                    Rates are shopped from the STORE's integration (`settings.shipping.provider`),
-                    not from this option's carrier — the two have to agree or the option silently
-                    keeps its flat price. So say which one will be asked, instead of guessing that
-                    some carrier value is wrong: `manual` IS live-capable (its own weight-based
-                    price table), which is why this is a warning and not a refusal.
+                    Three separate things, and each is only said when it is true (#977 review):
+                    WHICH integration is asked (rates come from the store's
+                    `settings.shipping.provider`, not from this option's carrier); whether the
+                    carrier could match one of its rates at all; and what happens when no usable
+                    rate comes back. When the store could not be read we say that, rather than
+                    asserting `manual` — the default is the CORE's, not a fact about this store.
                   */}
-                  Rates come from this store’s <strong>{storeProvider ?? 'manual'}</strong>{' '}
-                  integration, matched on carrier and service.
-                  {carrierCanMatch(carrier, storeProvider ?? 'manual')
-                    ? ''
-                    : ` A rate from ${storeProvider ?? 'manual'} will not match carrier “${carrier}”, so this option would keep its flat price.`}
+                  {provider.read ? (
+                    <>
+                      Rates come from this store’s <strong>{provider.name}</strong> integration,
+                      matched on carrier and service.
+                      {carrierCanMatch(carrier, provider.name)
+                        ? ''
+                        : ` A rate from ${provider.name} will not match carrier “${carrier}”, so this option would keep its flat price.`}{' '}
+                    </>
+                  ) : (
+                    <>
+                      This store’s shipping settings could not be read, so which integration would
+                      be asked is unknown.{' '}
+                    </>
+                  )}
+                  {LIVE_FALLBACK_NOTE}
                 </p>
               ) : null}
             </div>
@@ -452,7 +466,8 @@ export function ShippingOptionsTable({
   storeId,
   options,
   channels = [],
-  storeProvider,
+  // A table rendered without the store read tells the truth about not knowing.
+  provider = { read: false },
   canManage,
   locale,
 }: {
@@ -460,8 +475,8 @@ export function ShippingOptionsTable({
   options: readonly ShippingOption[];
   /** The store's sales channels, so the channel is picked rather than typed as a uuid. */
   channels?: readonly SalesChannel[];
-  /** `settings.shipping.provider`, named on the live-pricing hint. */
-  storeProvider?: string | undefined;
+  /** What the page could learn about the store's shipping integration, for the live hints. */
+  provider?: StoreProviderInfo;
   canManage: boolean;
   locale: string;
 }) {
@@ -492,7 +507,7 @@ export function ShippingOptionsTable({
               storeId={storeId}
               option={option}
               channels={channels}
-              storeProvider={storeProvider}
+              provider={provider}
               canManage={canManage}
               locale={locale}
             />

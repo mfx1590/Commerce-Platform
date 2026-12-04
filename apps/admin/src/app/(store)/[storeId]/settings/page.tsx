@@ -30,7 +30,11 @@ import {
   type SettingsPermissions,
 } from '@/lib/settings';
 import { mayManageTaxRates } from '@/lib/tax-rates';
-import { mayManageShippingOptions, storeShippingProvider } from '@/lib/shipping-options';
+import {
+  mayManageShippingOptions,
+  storeShippingProvider,
+  type StoreProviderInfo,
+} from '@/lib/shipping-options';
 import {
   CreateShippingOptionForm,
   ShippingOptionsTable,
@@ -120,8 +124,14 @@ export default async function SettingsPage({ params }: { params: Promise<{ store
       listShippingOptions(storeId),
     ],
   );
-  // Which integration live shipping rates would actually come from, for the option hints.
-  const storeProvider = store.ok ? storeShippingProvider(store.data.settings) : undefined;
+  /*
+   * Which integration live shipping rates would actually come from, for the option hints. Three
+   * states, not two (#977 review): a provider the settings name, the core's own default when they
+   * name none, and "the store could not be read" — which must be SAID rather than guessed at.
+   */
+  const storeProvider: StoreProviderInfo = store.ok
+    ? { read: true, name: storeShippingProvider(store.data.settings) ?? 'manual' }
+    : { read: false };
   const categoryOptions = categories.ok
     ? categories.data.items.map((c) => ({ id: c.id, name: c.name }))
     : [];
@@ -227,7 +237,7 @@ export default async function SettingsPage({ params }: { params: Promise<{ store
                 storeId={storeId}
                 options={shippingOptions.data.items}
                 channels={channels.ok ? channels.data.items : []}
-                {...(storeProvider === undefined ? {} : { storeProvider })}
+                provider={storeProvider}
                 canManage={canManageShipping}
                 locale={store.ok ? store.data.default_locale : 'en-GB'}
               />

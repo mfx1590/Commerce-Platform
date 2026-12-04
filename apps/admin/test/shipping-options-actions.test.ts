@@ -4,6 +4,7 @@
  * (JPY whole yen, #810's parser); an edit sends only what changed; every refusal is said in words; the
  * activation 409 carries the countries without a sellable option.
  */
+import type { OptionFormValues } from '@/lib/shipping-options';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -38,6 +39,7 @@ const {
   parseRuleValues,
   ruleFormValues,
   toShippingOptionPatch,
+  optionFormValues,
 } = await import('@/lib/shipping-options');
 const { activationMessage, MISSING_LABELS } = await import('@/lib/onboarding');
 const { moneyErrorMessage } = await import('@/lib/forms/money');
@@ -85,7 +87,20 @@ const create = {
   is_active: true,
   ...plain,
 };
-const edit = { name: 'Standard', price: '1980', countries: 'JP', is_active: true, ...plain };
+/**
+ * The edit form's values, and `satisfies OptionFormValues` ON PURPOSE (#977 review).
+ *
+ * This fixture used to carry `is_active: true`, which the form does not send at all — so every
+ * test passed while the real Save failed zod on a missing field no input renders, and nothing was
+ * saved and nothing said. A fixture that is merely *compatible* with the real payload hides
+ * exactly this; one that must match it cannot.
+ */
+const edit = {
+  name: 'Standard',
+  price: '1980',
+  countries: 'JP',
+  ...plain,
+} satisfies OptionFormValues;
 
 const ok = (data: unknown, status = 200) => ({ ok: true as const, status, data });
 const fail = (status: number, code: string, message: string, details?: unknown) => ({
@@ -614,6 +629,51 @@ describe('a zero-decimal amount typed with separators (#815 review)', () => {
 });
 
 describe('the lost update, and the confirmation (#977 review)', () => {
+  it('a save built from optionFormValues really reaches the API (#977 review)', async () => {
+    /*
+     * The regression test for the whole class: the form's baseline comes from `optionFormValues`,
+     * so this builds it the same way, changes one box, and asserts the CORE call. Nothing here is
+     * hand-written, so a field the form does not send cannot be smuggled in by the fixture — which
+     * is how a Save that never wrote once passed every test in this file.
+     */
+    const baseline = optionFormValues(row);
+    const result = await actions.updateShippingOptionAction(STORE, OPTION, baseline, {
+      ...baseline,
+      name: 'Express',
+    });
+    expect(result.status).toBe('success');
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, { name: 'Express' });
+  });
+
+  it('and the same for a rule, in the option’s own currency', async () => {
+    const baseline = optionFormValues(row);
+    const result = await actions.updateShippingOptionAction(
+      STORE,
+      OPTION,
+      baseline,
+      { ...baseline, free_over_subtotal: '10000' },
+      [{ path: 'free_over_subtotal', to: '10000' }],
+    );
+    expect(result.status).toBe('success');
+    // JPY: 10000 is ¥10,000, and the jsonb keeps every key it already had.
+    expect(api.updateShippingOption).toHaveBeenCalledWith(STORE, OPTION, {
+      rules: { free_over_subtotal_minor: 10_000 },
+    });
+  });
+
+  it('refuses a payload that is not a form at all, instead of throwing', async () => {
+    const result = await actions.updateShippingOptionAction(
+      STORE,
+      OPTION,
+      // A crafted request: the money parser would have been handed `undefined`.
+      { name: 'x' } as never,
+      { name: 'x' } as never,
+    );
+    expect(result.status).toBe('error');
+    if (result.status === 'error') expect(result.formError).toMatch(/could not be read/);
+    expect(api.updateShippingOption).not.toHaveBeenCalled();
+  });
+
   it('deactivating sends is_active and NOTHING else', async () => {
     const result = await actions.setShippingOptionActiveAction(STORE, OPTION, false);
     expect(result.status).toBe('success');
@@ -694,6 +754,8 @@ describe('the lost update, and the confirmation (#977 review)', () => {
       free_over_subtotal: '2000',
     });
     expect(lowered.status).toBe('error');
+    // The point of a confirmation is that nothing is written without it.
+    expect(api.updateShippingOption).not.toHaveBeenCalled();
 
     const raised = await actions.updateShippingOptionAction(STORE, OPTION, base, {
       ...base,

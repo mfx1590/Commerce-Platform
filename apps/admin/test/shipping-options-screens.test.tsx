@@ -302,7 +302,7 @@ describe('Store settings › Shipping options', () => {
       <ShippingOptionsTable
         storeId={STORE}
         options={[{ ...option(), service: 'UPSGround' }]}
-        storeProvider="easypost"
+        provider={{ read: true, name: 'easypost' }}
         canManage
         locale="en-GB"
       />,
@@ -314,6 +314,71 @@ describe('Store settings › Shipping options', () => {
     // Rates are shopped from the STORE's integration, not from the option's carrier, and the two
     // have to agree or the option silently keeps its flat price.
     expect(within(form).getByText(/Rates come from this store/)).toHaveTextContent(/easypost/);
+  });
+
+  it('says the provider is unknown when the store could not be read', async () => {
+    // The table's default. Asserting "manual" here would be stating the CORE's default as a fact
+    // about this store, which is exactly what the #977 review called out.
+    const user = userEvent.setup();
+    render(
+      <ShippingOptionsTable
+        storeId={STORE}
+        options={[{ ...option(), service: 'UPSGround' }]}
+        canManage
+        locale="en-GB"
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Edit Standard (standard)' }));
+    const form = screen.getByRole('form', { name: 'Edit Standard (standard)' });
+    await user.click(within(form).getByLabelText(/Price from the carrier/));
+
+    expect(within(form).getByText(/could not be read/)).toBeInTheDocument();
+    expect(within(form).queryByText(/Rates come from this store/)).toBeNull();
+    // No claim about matching either, since there is nothing to match against.
+    expect(within(form).queryByText(/will not match carrier/)).toBeNull();
+  });
+
+  it('names the manual provider’s real services, and its currencies when they do not fit', async () => {
+    const user = userEvent.setup();
+    render(
+      <ShippingOptionsTable
+        storeId={STORE}
+        options={[option()]}
+        provider={{ read: true, name: 'manual' }}
+        canManage
+        locale="en-GB"
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Edit Standard (standard)' }));
+    const form = screen.getByRole('form', { name: 'Edit Standard (standard)' });
+
+    // Knowable, so named instead of a made-up "e.g. UPSGround".
+    expect(
+      within(form).getByText(/manual_standard, manual_express, manual_international/),
+    ).toBeInTheDocument();
+    // The fixture option is JPY, which the manual provider does not quote in at all.
+    expect(within(form).getByText(/quotes only in EUR, GBP, USD/)).toBeInTheDocument();
+  });
+
+  it('says what happens when no usable rate comes back, wherever live is on', async () => {
+    const user = userEvent.setup();
+    render(
+      <ShippingOptionsTable
+        storeId={STORE}
+        options={[{ ...option(), service: 'UPSGround' }]}
+        provider={{ read: true, name: 'easypost' }}
+        canManage
+        locale="en-GB"
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Edit Standard (standard)' }));
+    const form = screen.getByRole('form', { name: 'Edit Standard (standard)' });
+    await user.click(within(form).getByLabelText(/Price from the carrier/));
+
+    const note = within(form).getByText(/charges this flat price/);
+    expect(note).toHaveTextContent(/carrier is down/);
+    expect(note).toHaveTextContent(/no warehouse with an address/);
+    expect(note).toHaveTextContent(/free-over threshold still applies/i);
   });
 
   it('offers the store’s channels as a picker, not a uuid box', async () => {

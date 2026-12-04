@@ -20,6 +20,8 @@ import {
   consequentialOptionChanges,
   optionFormValues,
   type OptionFormValues,
+  confirmedChangesSchema,
+  optionFormValuesSchema,
 } from '@/lib/shipping-options';
 
 /**
@@ -136,6 +138,18 @@ export async function updateShippingOptionAction(
   const refused = await refuseUnlessPermitted('updateShippingOption', storeId);
   if (refused !== null) return refused;
   if (!UUID.safeParse(optionId).success) return invalid('That shipping option is not valid.');
+  // A server action is a public endpoint: these two arrive as JSON and may be anything at all.
+  // Without this a crafted payload reaches the money parser as `undefined` and the answer is a 500
+  // rather than a refusal (#977 review).
+  const shapes = z
+    .object({
+      baseline: optionFormValuesSchema,
+      typed: optionFormValuesSchema,
+      confirmed: confirmedChangesSchema,
+    })
+    .safeParse({ baseline, typed, confirmed });
+  if (!shapes.success)
+    return invalid('That form could not be read. Reload the page and try again.');
   const read = await currentOptions(storeId);
   if (!read.ok) return read.result;
   const current = read.options.find((option) => option.id === optionId);
@@ -160,6 +174,8 @@ export async function updateShippingOptionAction(
   const edited = changedFields(baseline, typed);
   if (edited.length === 0) return { status: 'success', data: null };
 
+  // `is_active` is deliberately absent from both the form and this schema: switching an option on
+  // or off is `setShippingOptionActiveAction`, which sends that field alone.
   const parsed = shippingOptionUpdateSchema.safeParse({
     ...typed,
     currency: current.price.currency,
