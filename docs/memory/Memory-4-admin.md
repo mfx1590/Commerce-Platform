@@ -563,6 +563,9 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
   field; own allow-list pinned exactly (no promotion code, no segment / campaign / price list / feed names); 5,000
   entries READ, complete or refused; `Sec-Fetch-Site` rule written down and tested for cross-site, same-site, none and
   absent; "This download is not itself recorded yet (#1003)" on the control.
+- **term-search flake (2026-12-04), `admin/phase6-term-search-flake`:** a real bug in `use-term-search`, not test timing
+  (see the README, "Searching customers and orders"). Reproduce such a race by delaying the API mock 20 ms, not by
+  loading the CPU: 100 of 100 against 1 of 100. HQ Audit: #1004 and #1005 are in review.
 - **#839 admin half: ONE commit on `integration/readiness-payment-admin`, cut from 4ecc9354** (contracts
   f4b538cf + window 1's core). Built in a temp worktree (scratchpad/wt-839, removed after) so the demo core's
   tsx watch never saw the integration core. Generated StoreReadiness + getStoreReadiness; parse pinned with

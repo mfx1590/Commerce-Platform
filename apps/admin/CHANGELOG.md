@@ -1910,6 +1910,14 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - Tests: `merchandising-drift` (7, new) pins every claim to the core's source; the actions, screen and time-zone suites
   updated. `catalog-attributes`: the one import left inside a test is at module top (#947).
 
+### Added — #870 item 5, follow-up to #963, part 2: a publish is bound to the rules it showed
+
+- The publish dialog lists the rules that go out by name, with the products each one hides, and the rules that do not
+  go out with the reason ("starts …: NOT in this publish").
+- `publishRulesAction` takes that list, reads the rules again and publishes nothing when a rule was added, deleted or
+  changed, or started or ended, since. It compares fields and states, never `updated_at` (#986).
+- After a refusal the list is read again, so the next confirmation is about what is there.
+
 ### Added — #870 wave 1 item 2: bulk customer-group assignment and bulk promotion enable / disable
 
 - **Assign a customer group to a selection** on Store › Customers, and **enable or disable
@@ -2057,6 +2065,13 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   millisecond of a day is in that day.
 - The export of a page refuses the two new filters until part 2, so it never holds more than was asked for.
 - Tests: `audit-query` and `audit-drift` (new), `audit-screens`, `audit-export-route`; e2e `audit.spec.ts`.
+### Fixed — #946 follow-up: a filter changed during the first search could be ignored
+
+- On Customers and Orders, a URL filter that changed before the first search had answered could be marked as seen and
+  never searched for: the old filter's rows stayed, with nothing pending. It is searched for now.
+- Rows are dimmed while a search runs.
+- Tests: `use-term-search` (new, 5) fixes the order of the answers by hand. This was the random failure of "a URL filter
+  that changes while searching" in `term-search`.
 
 ### Added — #870 wave 1 item 6 (D2): segments — create, edit, refresh, delete, bulk (window 3; Fable review)
 

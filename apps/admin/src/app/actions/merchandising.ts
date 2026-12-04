@@ -19,12 +19,15 @@ import {
   isRuleFields,
   newlyHidden,
   publishOutcomes,
+  publishShown,
   RULE_FILTER_KEYS,
   ruleFields,
   ruleProblems,
+  samePublish,
   scopeLabel,
   type MerchandisingRule,
   type PublishReport,
+  type PublishShown,
   type RuleDraft,
   type RuleFields,
 } from '@/lib/catalog/merchandising';
@@ -246,14 +249,30 @@ export async function bulkRulesAction(
 // --------------------------------------------------------------------------------- publish
 
 /**
- * "Publish to search": replaces the index's rules with every enabled, in-window rule. The API
- * answers with counts only, so the rules are read back and each one is reported — published (its
+ * "Publish to search": replaces the index's rules with every enabled, in-window rule. `shown` is what the
+ * dialog listed, per rule its six fields and whether it goes out; the rules are read again and nothing is
+ * published when the set, a field or a state differs (a rule may have started or ended meanwhile). A change
+ * between that read and the publish is not caught: the API takes no list to publish. It answers with counts only, so the rules are read back and each one is reported — published (its
  * publish time stamped by this run), skipped (and why), or not confirmed.
  */
-export async function publishRulesAction(storeId: string): Promise<ActionResult<PublishReport>> {
+export async function publishRulesAction(
+  storeId: string,
+  shown: readonly PublishShown[],
+): Promise<ActionResult<PublishReport>> {
   const refused = await refuseUnlessPermitted('publishMerchandisingRules', storeId);
   if (refused !== null) return refused;
   const startedAt = new Date();
+  const before = await listMerchandisingRules(storeId);
+  if (!before.ok) {
+    return refuse(
+      `Nothing was published: the rules could not be read to check them (${before.error.message}).`,
+    );
+  }
+  if (!samePublish(shown, publishShown(before.data.items, startedAt))) {
+    return refuse(
+      'Nothing was published: the rules are not the ones you were shown. One was added, changed or deleted, or started or ended, since. Check the list and publish again.',
+    );
+  }
   const answer = await publishMerchandisingRules(storeId);
   if (!answer.ok) {
     if (answer.status === 409) {
