@@ -407,6 +407,13 @@ rule once, on whichever path was convenient, and that is how three of these four
 tests. The fourth, the picker default, is the same shape in the UI: the dangerous value was the one
 you got by doing nothing.
 
+And the merge of main added a fifth: while #946's term search is active the rows come from a
+different action, so the bulk bar had to send `search.query.filters` (which carries the in-memory
+`q`) rather than the page's. The manager caught that the fix had **no test** — nothing stopped
+someone putting the line back — so there are now two UI tests driving the real table, mutation-
+checked by reverting that one line. **A one-line fix found by a merge still needs the test that
+pins it; "it is obviously right" is how it gets undone.**
+
 Also recorded: a test that asserts inside `if (result.status === 'success')` is green when the
 action FAILED. Use a helper that narrows and throws.
 

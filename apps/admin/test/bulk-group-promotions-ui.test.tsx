@@ -7,7 +7,7 @@
  * changed), that a group with a price list changes what those customers pay, and that enabling
  * promotions publishes any drafts among them.
  */
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SEED } from './fixtures/principals';
@@ -25,10 +25,11 @@ vi.mock('@/app/actions/bulk-promotions', () => bulkPromotions);
 // The customers table gained #946's POST-backed search when main merged, and a client component
 // importing a 'use server' module is a `server-only` throw in vitest (there is no boundary to
 // erase). Fifth instance of this in three PRs: mock the action module, do not import it for real.
-vi.mock('@/app/actions/search-lists', () => ({
+const searchLists = vi.hoisted(() => ({
   searchCustomersAction: vi.fn(),
   searchOrdersAction: vi.fn(),
 }));
+vi.mock('@/app/actions/search-lists', () => searchLists);
 
 const { CustomersTable } = await import('@/app/(store)/[storeId]/customers/customers-table');
 const { PromotionsTable } = await import('@/app/(store)/[storeId]/promotions/promotions-table');
@@ -94,7 +95,7 @@ describe('the customers bulk bar', () => {
     <CustomersTable
       storeId={STORE}
       rows={[customerRow(1), customerRow(2)]}
-      total={2}
+      total={40}
       query={QUERY}
       groupNames={{ [WHOLESALE]: 'Wholesale', [VIP]: 'VIP' }}
       canAssignGroup
@@ -142,6 +143,64 @@ describe('the customers bulk bar', () => {
 
     const question = screen.getByText(/Assign 1 customer to no group\?/);
     expect(question).toHaveTextContent(/keep any price list that is not scoped to a group/);
+  });
+
+  it('sends the SEARCH’s filters when a term is active, so "all matching" means what is on screen', async () => {
+    /*
+     * The interaction the main merge surfaced (#999). While a term search is active the rows come
+     * from `searchCustomersAction`, and `use-term-search` puts the in-memory `q` into
+     * `search.query.filters` precisely so bulk actions and exports can use it. Passing the PAGE's
+     * filters instead would make "all matching" resolve every customer matching the GROUP filter
+     * while the reader is looking at a searched subset — more customers than they can see.
+     */
+    bulkCustomers.bulkAssignCustomerGroupAction.mockResolvedValue({
+      status: 'success',
+      data: { results: [], counts: { done: 0, skipped: 0, failed: 0, unknown: 0, refused: 0 } },
+    });
+    searchLists.searchCustomersAction.mockResolvedValue({
+      status: 'success',
+      // The action answers { rows, total } (see TermSearchRun), not the API's page shape.
+      data: { rows: [customerRow(9)], total: 40 },
+    });
+    const user = userEvent.setup();
+    render(table());
+
+    await user.type(screen.getByRole('searchbox'), 'jane');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+    // Wait for the searched row itself, not just the call: the table renders the answer.
+    await waitFor(() => expect(screen.getByText('person9@example.test')).toBeInTheDocument());
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select all 1 rows on this page' }));
+    await user.click(screen.getByRole('button', { name: 'Select all 40 matching' }));
+    await user.selectOptions(screen.getByLabelText('Group to assign'), WHOLESALE);
+    await user.click(screen.getByRole('button', { name: /Assign group/ }));
+    await user.type(screen.getByLabelText('Type 40 to confirm'), '40');
+    await user.click(screen.getByRole('button', { name: 'Yes, assign group 40 customers' }));
+
+    const [, , sent] = bulkCustomers.bulkAssignCustomerGroupAction.mock.calls[0] ?? [];
+    expect(sent).toMatchObject({ mode: 'all-matching' });
+    // The term travels as `q`, which is already one of CUSTOMER_FILTER_KEYS, so the server re-runs
+    // the same search rather than a wider one.
+    expect((sent as { filters: Record<string, string> }).filters).toMatchObject({ q: 'jane' });
+  });
+
+  it('sends no q when no term is active', async () => {
+    bulkCustomers.bulkAssignCustomerGroupAction.mockResolvedValue({
+      status: 'success',
+      data: { results: [], counts: { done: 0, skipped: 0, failed: 0, unknown: 0, refused: 0 } },
+    });
+    const user = userEvent.setup();
+    render(table());
+
+    await user.click(screen.getByRole('checkbox', { name: 'Select all 2 rows on this page' }));
+    await user.click(screen.getByRole('button', { name: 'Select all 40 matching' }));
+    await user.selectOptions(screen.getByLabelText('Group to assign'), WHOLESALE);
+    await user.click(screen.getByRole('button', { name: /Assign group/ }));
+    await user.type(screen.getByLabelText('Type 40 to confirm'), '40');
+    await user.click(screen.getByRole('button', { name: 'Yes, assign group 40 customers' }));
+
+    const [, , sent] = bulkCustomers.bulkAssignCustomerGroupAction.mock.calls[0] ?? [];
+    expect((sent as { filters: Record<string, string> }).filters).not.toHaveProperty('q');
   });
 
   it('says in the confirmation that a group with a price list changes what they pay', async () => {

@@ -1867,6 +1867,14 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
     record (there is no list row to read from), and the skip now happens there too — with a test,
     and with the comment corrected: it claimed no record is ever opened, which was true of one path
     and not the other.
+  - **The bulk bar sends the SEARCH's filters, not the page's.** Found when main merged #946's
+    POST-backed search (#970) into the same table: while a term is active the rows come from
+    `searchCustomersAction`, and `use-term-search` puts the in-memory `q` into
+    `search.query.filters` precisely so bulk actions and exports can use it. Passing the page's
+    filters would make "all matching" resolve every customer matching the **group** filter while
+    the reader looks at a searched subset — more customers than they can see. `q` is already in
+    `CUSTOMER_FILTER_KEYS`, so the server re-runs the same search. Two UI tests drive the real
+    table (term active → `q` is sent; no term → no `q`), and reverting the one line reddens them.
   - Smaller: a promotion without a `code` is named by its name alone rather than "Summer sale
     (null)"; an **already-active** promotion whose window has passed gets the same "it ended on …"
     sentence as one this run enabled, because it is just as inert; the window day says **(UTC)**;
