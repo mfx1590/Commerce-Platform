@@ -15,8 +15,8 @@
  */
 
 import { revalidatePath } from 'next/cache';
-import { actionError, toActionResult, type ActionResult } from '@/lib/forms/action-result';
-import { mapServerError } from '@/lib/forms/server-errors';
+import { toActionResult, type ActionResult } from '@/lib/forms/action-result';
+import { readFailure, refuse, UUID } from '@/lib/marketing/action-helpers';
 import {
   budgetCurrencyProblem,
   campaignBulkSkip,
@@ -31,15 +31,15 @@ import {
   selectedCount,
   SEGMENT_STALE_MESSAGE,
   segmentInUseMessage,
-  segmentIsStale,
   segmentNameMatches,
   type RefreshResult,
 } from '@/lib/marketing/segment-edit';
 import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk';
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
 import { CAMPAIGN_FILTER_KEYS } from './campaigns/campaigns-table.config';
-import type { AdminComponents, AdminError } from '@/lib/api/admin-client';
-import { getStore } from '@/lib/api/admin';
+import type { AdminComponents } from '@/lib/api/admin-client';
+import { getStore, listCustomerGroups } from '@/lib/api/admin';
+import { getSegmentTemplate } from '@/app/(hq)/marketing/_api';
 import { refuseUnlessPermitted } from '@/lib/permissions/guard';
 import {
   createCampaign,
@@ -62,6 +62,12 @@ import {
   updateFeed,
   updateSegment,
 } from './_api';
+import {
+  hasGroupRow,
+  MATCHES_EVERYBODY,
+  rowsMatchingEverybody,
+  summariseTemplate,
+} from './segments/_template';
 
 type Campaign = AdminComponents['Campaign'];
 type Segment = AdminComponents['Segment'];
@@ -140,7 +146,84 @@ export async function createSegmentAction(
 ): Promise<ActionResult<Segment>> {
   const refused = await refuseUnlessPermitted('createSegment', storeId);
   if (refused) return refused;
-  const result = await createSegment(storeId, body);
+  if (body === null || typeof body !== 'object') return refuse('There is nothing to create.');
+  if (typeof body.name !== 'string' || body.name.trim() === '') {
+    return refuse('A name is needed.', 'name');
+  }
+  // From a template only through `createSegmentFromTemplateAction`, which checks what it means here.
+  if (body.template_id !== undefined && body.template_id !== null) {
+    return refuse('A segment is created from a template on its own page. Nothing was created.');
+  }
+  if (!rulesAreExplicit(body.rules)) {
+    return refuse('Those rules are not valid, so nothing was created.', 'rules');
+  }
+  if (hasGroupRow(body.rules)) {
+    const groups = await listCustomerGroups(storeId);
+    if (!groups.ok) return readFailure(groups);
+    if (rowsMatchingEverybody(body.rules, groups.data.items).length > 0) {
+      return refuse(`${MATCHES_EVERYBODY} Nothing was created.`);
+    }
+  }
+  const result = await createSegment(storeId, {
+    name: body.name.trim(),
+    description: body.description ?? null,
+    rules: body.rules,
+  });
+  if (result.ok) revalidateSegments(storeId);
+  return toActionResult(result, SEGMENT_FIELDS);
+}
+
+/**
+ * Creates a segment from an HQ template (#870 item 6, D3): the core copies the template's rules, so
+ * only `template_id` is sent. What they mean HERE is worked out again on the server: nothing is
+ * created when the template changed since the page showed it, when a group row would match
+ * everybody in this store, or when the person did not confirm exactly the amounts this store's
+ * currency gives it. The core reads the template once more, so a change after this check is not
+ * caught (#975).
+ */
+export async function createSegmentFromTemplateAction(
+  storeId: string,
+  templateId: string,
+  renderedUpdatedAt: string,
+  input: { name: string; description: string | null } | null,
+  confirmed: string | null,
+): Promise<ActionResult<Segment>> {
+  const refused = await refuseUnlessPermitted('createSegment', storeId);
+  if (refused) return refused;
+  if (!UUID.test(templateId)) return refuse('That template is not valid.');
+  if (input === null || typeof input !== 'object') return refuse('There is nothing to create.');
+  if (typeof input.name !== 'string' || input.name.trim() === '') {
+    return refuse('A name is needed.', 'name');
+  }
+  const template = await getSegmentTemplate(templateId);
+  if (!template.ok) return readFailure(template);
+  if (isStale(renderedUpdatedAt, template.data.updated_at)) {
+    return refuse(
+      'This template was changed since you opened it, so nothing was created. Reload to see what it means now.',
+    );
+  }
+  const [store, groups] = await Promise.all([
+    getStore(storeId),
+    hasGroupRow(template.data.rules) ? listCustomerGroups(storeId) : null,
+  ]);
+  const summary = summariseTemplate(
+    template.data.rules,
+    store.ok ? store.data.default_currency : null,
+    groups === null || !groups.ok ? null : groups.data.items,
+  );
+  if (summary.blocked.length > 0)
+    return refuse(`${summary.blocked.join(' ')} Nothing was created.`);
+  if (summary.confirmation !== null && confirmed !== summary.confirmation) {
+    return refuse(
+      `Confirm what the template means in this store first: ${summary.confirmation}. Nothing was created.`,
+      'confirm',
+    );
+  }
+  const result = await createSegment(storeId, {
+    name: input.name.trim(),
+    description: input.description ?? null,
+    template_id: templateId,
+  });
   if (result.ok) revalidateSegments(storeId);
   return toActionResult(result, SEGMENT_FIELDS);
 }
@@ -172,8 +255,7 @@ export async function updateSegmentAction(
   }
   const current = await getSegment(storeId, segmentId);
   if (!current.ok) return readFailure(current);
-  if (segmentIsStale(renderedUpdatedAt, current.data.updated_at))
-    return refuse(SEGMENT_STALE_MESSAGE);
+  if (isStale(renderedUpdatedAt, current.data.updated_at)) return refuse(SEGMENT_STALE_MESSAGE);
   const rules = body.rules ?? current.data.rules;
   if (!rulesAreExplicit(rules)) {
     return refuse('The segment’s stored rules could not be read, so nothing was saved.');
@@ -380,28 +462,6 @@ export async function publishFeedAction(
 }
 
 // ------------------------------------------------------------- edit / delete / bulk (#870 item 6, D1)
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function refuse(message: string, field?: string): ActionResult<never> {
-  return actionError(
-    field === undefined
-      ? { fieldErrors: {}, formError: message }
-      : { fieldErrors: { [field]: message }, formError: null },
-  );
-}
-
-function readFailure(result: {
-  ok: false;
-  status: number;
-  error: AdminError;
-}): ActionResult<never> {
-  const failure = { status: result.status, error: result.error };
-  return actionError(
-    mapServerError(failure),
-    failure.status === 401 || failure.status === 403 ? failure : undefined,
-  );
-}
 
 /**
  * Saves the WHOLE campaign (`updateCampaign` replaces every column). The form sends what it was

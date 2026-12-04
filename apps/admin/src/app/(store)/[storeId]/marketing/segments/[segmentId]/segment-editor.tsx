@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { ActionRefusal } from '@/components/states/action-refusal';
 import { Button } from '@/components/ui/button';
 import type { AdminComponents } from '@/lib/api/admin-client';
@@ -11,6 +11,7 @@ import {
   segmentNameMatches,
   type RefreshResult,
 } from '@/lib/marketing/segment-edit';
+import { DISCARDED_MESSAGE, useEditNotice } from '@/lib/marketing/use-edit-notice';
 import { toDraft, type DraftGroup, type SegmentRules, type StoreCurrency } from '../_rules';
 import { RuleBuilder } from '../rule-builder';
 
@@ -33,7 +34,8 @@ interface Failure {
  * The editor is remounted on every new `updated_at` (as #675 does for the product form). `update`
  * is bound to the `updated_at` of the page as it is NOW; if the form kept its values across a
  * refresh of the page, old values would travel with the new `updated_at`, past the stale check.
- * What was said ("Saved.", "120 → 134 members") lives out here, so it survives the remount.
+ * What was said ("Saved.", "120 → 134 members", "your changes were dropped") lives out here, so it
+ * survives the remount.
  */
 export function SegmentWorkspace({
   segment,
@@ -55,15 +57,24 @@ export function SegmentWorkspace({
   refresh: () => Promise<ActionResult<RefreshResult>>;
   remove: (typedName: string) => Promise<ActionResult<null>>;
 }) {
-  const [dirty, setDirty] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const notice = useEditNotice(segment.updated_at);
   return (
     <div className="space-y-4">
       {canWrite && (
         <div className="border-line flex flex-wrap items-start justify-between gap-3 border-b pb-3">
-          <RefreshSegment refresh={refresh} dirty={dirty} />
+          <RefreshSegment
+            refresh={refresh}
+            dirty={notice.dirty}
+            // "The members change at the next refresh" is over once it has run.
+            onRefreshed={() => notice.setSaved(false)}
+          />
           <DeleteSegment name={segment.name} storeId={storeId} remove={remove} />
         </div>
+      )}
+      {notice.discarded && (
+        <p role="alert" className="text-danger text-sm">
+          {DISCARDED_MESSAGE}
+        </p>
       )}
       <SegmentEditor
         key={segment.updated_at}
@@ -72,10 +83,11 @@ export function SegmentWorkspace({
         currency={currency}
         preview={preview}
         update={update}
-        onDirty={setDirty}
-        onSaved={setSaved}
+        onDirty={notice.setDirty}
+        onEdited={notice.edited}
+        onSaved={notice.setSaved}
       />
-      {saved && !dirty && (
+      {notice.saved && (
         <p role="status" className="text-success text-sm">
           Saved. The members change at the next refresh.
         </p>
@@ -97,13 +109,16 @@ function SegmentEditor({
   preview,
   update,
   onDirty,
+  onEdited,
   onSaved,
 }: {
   segment: Segment;
   canWrite: boolean;
   currency: StoreCurrency;
   onDirty: (dirty: boolean) => void;
-  onSaved: (saved: boolean) => void;
+  onEdited: () => void;
+  /** False when the form was edited again while the save was running: those edits are not saved. */
+  onSaved: (clean: boolean) => void;
   preview: (rules: SegmentRules) => Promise<ActionResult<{ count: number }>>;
   update: (body: SegmentBody) => Promise<ActionResult<Segment>>;
 }) {
@@ -113,6 +128,11 @@ function SegmentEditor({
   const [initial] = useState(() => toDraft(segment.rules, currency));
   const [groups, setGroups] = useState<readonly DraftGroup[]>(initial);
   const nameProblem = name.trim() === '' ? 'A name is needed.' : null;
+  const edits = useRef(0);
+  function edited(): void {
+    edits.current += 1;
+    onEdited();
+  }
   const dirty =
     name !== segment.name ||
     description !== (segment.description ?? '') ||
@@ -128,7 +148,10 @@ function SegmentEditor({
               <span>Name</span>
               <input
                 value={name}
-                onChange={(e) => setName(e.currentTarget.value)}
+                onChange={(e) => {
+                  setName(e.currentTarget.value);
+                  edited();
+                }}
                 className={control}
               />
             </label>
@@ -142,7 +165,10 @@ function SegmentEditor({
             <span>Description</span>
             <input
               value={description}
-              onChange={(e) => setDescription(e.currentTarget.value)}
+              onChange={(e) => {
+                setDescription(e.currentTarget.value);
+                edited();
+              }}
               className={control}
             />
           </label>
@@ -151,7 +177,10 @@ function SegmentEditor({
       <RuleBuilder
         initial={initial}
         currency={currency}
-        onEdit={setGroups}
+        onEdit={(next) => {
+          setGroups(next);
+          edited();
+        }}
         canEdit={canWrite}
         preview={preview}
         {...(canWrite
@@ -160,14 +189,14 @@ function SegmentEditor({
                 if (nameProblem !== null) {
                   return { status: 'error' as const, formError: nameProblem };
                 }
-                onSaved(false);
+                const at = edits.current;
                 const result = await update({
                   name: name.trim(),
                   description: description.trim() === '' ? null : description.trim(),
                   rules,
                 });
                 if (result.status === 'success') {
-                  onSaved(true);
+                  onSaved(edits.current === at);
                   router.refresh();
                 }
                 return result;
@@ -186,7 +215,9 @@ function SegmentEditor({
 function RefreshSegment({
   refresh,
   dirty,
+  onRefreshed,
 }: {
+  onRefreshed: () => void;
   dirty: boolean;
   refresh: () => Promise<ActionResult<RefreshResult>>;
 }) {
@@ -206,6 +237,7 @@ function RefreshSegment({
           startTransition(async () => {
             const result = await refresh();
             if (result.status === 'success') {
+              onRefreshed();
               setSaid(
                 `Refreshed: ${describeRefresh(result.data)}. Who joined or left is not reported.`,
               );

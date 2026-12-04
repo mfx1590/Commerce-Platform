@@ -29,7 +29,7 @@ export function isStale(renderedUpdatedAt: string, currentUpdatedAt: string): bo
   return rendered !== current;
 }
 
-export function staleMessage(what: 'campaign' | 'feed'): string {
+export function staleMessage(what: 'campaign' | 'feed' | 'template'): string {
   return `This ${what} was changed since you opened it, so nothing was saved. Reload to see its current values, then make your change again.`;
 }
 
