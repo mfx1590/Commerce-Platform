@@ -148,7 +148,10 @@ describe('the rule builder emits a body the contract accepts', () => {
   it('accepts every field and operator of the closed set as a SegmentInput body', async () => {
     for (const spec of SEGMENT_FIELDS) {
       for (const { op } of spec.ops) {
-        const rules = toRules([{ any: [{ field: spec.field, op, value: SAMPLE[spec.field]! }] }]);
+        const rules = toRules(
+          [{ any: [{ field: spec.field, op, value: SAMPLE[spec.field]! }] }],
+          'EUR',
+        );
         expect(rules, `${spec.field}.${op} produced no rules`).not.toBeNull();
 
         // Prism validates the body against `SegmentInput` → `SegmentRules`. A shape the grammar does not
@@ -163,21 +166,24 @@ describe('the rule builder emits a body the contract accepts', () => {
   }, 60_000);
 
   it('accepts an AND of ORs and an empty rule set', async () => {
-    const both = toRules([
-      {
-        any: [
-          { field: 'total_spent_minor', op: 'gte', value: '50000' },
-          { field: 'orders_count', op: 'gte', value: '3' },
-        ],
-      },
-      { any: [{ field: 'consent', op: 'granted', value: 'email' }] },
-    ]);
+    const both = toRules(
+      [
+        {
+          any: [
+            { field: 'total_spent_minor', op: 'gte', value: '50000' },
+            { field: 'orders_count', op: 'gte', value: '3' },
+          ],
+        },
+        { any: [{ field: 'consent', op: 'granted', value: 'email' }] },
+      ],
+      'EUR',
+    );
     expect(
       (await storeApi.createSegment(SEED_STORE_ID, { name: 'contract-and-or', rules: both! })).ok,
     ).toBe(true);
 
     // `all: []` is the contract's "every customer of the store", not a malformed body.
-    const empty = toRules([]);
+    const empty = toRules([], 'EUR');
     expect(empty).toEqual({ v: 1, all: [] });
     expect(
       (await storeApi.createSegment(SEED_STORE_ID, { name: 'contract-empty', rules: empty! })).ok,

@@ -432,6 +432,15 @@ export async function createMerchandisingRule(
   });
 }
 
+export async function getMerchandisingRule(
+  storeId: string,
+  ruleId: string,
+): Promise<ApiResult<AdminResponse<'getMerchandisingRule'>>> {
+  return adminCall<'getMerchandisingRule'>({
+    path: buildPath('/admin/stores/{storeId}/merchandising/rules/{ruleId}', { storeId, ruleId }),
+  });
+}
+
 /** Scope is immutable; pins/boosts/buries replace the whole list when given. */
 export async function updateMerchandisingRule(
   storeId: string,

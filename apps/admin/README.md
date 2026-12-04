@@ -431,11 +431,11 @@ makes the product visible to shoppers, archive because `DELETE` is the verb even
 contract archives rather than hard-deletes — and both render what the server returned (`status`,
 `published_at`). Variants are created deliberately from the gap between the option matrix and what
 exists (one button per row, or "Create all N"), and edited inline (SKU, title, price per currency).
-`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / bury per category or
-search query) with URL filters over the full list the API returns, an editor that picks products
+`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / hide per category or
+search query) with filters over the full list the API returns, an editor that picks products
 by name, bulk enable / disable / delete, a CSV, and "Publish to search", which reports each rule
 from the list read back afterwards (the API answers with counts only) and says when its counts
-disagree. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
+disagree; see "Merchandising rules: what they do" below. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
 rather than dropping it, and is the source of the category picker.
 
 Every catalog mutation is a server action that calls the Admin API, which re-checks the operation's
@@ -1547,3 +1547,26 @@ It is **never written to the URL**, so it doesn't land in browser history or in 
     logs are configured.
   - If ALB access logs are ever turned on, they record full request lines. That is one more reason to keep
     personal data out of URLs.
+
+## Merchandising rules: what they do (follow-up to #963)
+
+`test/merchandising-drift.test.ts` pins each of these to the core's source. When one of its GAP tests fails,
+the core was fixed: change the screen's words too.
+
+- **The storefront's product list does not read the rules yet** (#985). A publish changes the search index only;
+  the screen says so and links the issue.
+- **Buried means hidden**, not ranked last: the core sends `consequence.hide`. Saving a rule that newly hides a
+  product asks first, by name, and the action recomputes that list and refuses any other.
+- **A rule with a start ahead does not start by itself** (#987): a publish leaves it out, and nothing publishes
+  later. The rule and the editor say to publish again after it starts.
+- **"Changed since the last publish" is not shown** (#986): a publish moves `updated_at` past `published_at`,
+  so the API cannot tell an edit from a publish.
+- **Two people cannot overwrite each other.** An edit sends the six fields it was opened with; the action reads the
+  rule again and refuses when any of them moved, then sends the whole fresh rule with only the edited fields
+  changed. It compares fields and never `updated_at`, because of #986. The API has no conditional write, so a
+  change landing between that read and the PATCH is not caught.
+- **The form refuses only what the core refuses:** a product twice in one list, or both pinned and hidden. Pin +
+  boost and boost + hide are allowed with a warning.
+- **No ranked preview** (#990) and no history (#988): the core has neither. "What this save changes" is a diff of the
+  rule.
+- **"Query contains" is never in the address** (as #946); a reload clears it.

@@ -1134,6 +1134,27 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
   AuditLookups.namesWithheld. #891 still OPEN, so the approach stood. Manager reads the diff.
   - Gotcha: a vi.mock factory returning a catch-all Proxy must not answer `then`, or `await import()` hangs forever.
   - Gotcha: backticks inside a bash double-quoted `node -e` are command substitution: write such edits as script files.
+- **PLAN, waiting for the manager's OK, 2026-12-04: merchandising rules (#870 item 5).** Branch
+  `admin/phase6-catalog-merchandising` from main 28acebe3; no code yet. **PR C already merged as #963** (43cc1f3f), so this
+  is a follow-up, not a build. Read from source (nothing run against a live core):
+  - **No shopper sees a published rule.** `listProductsRoute` → `listStoreProducts` (ILIKE, newest first; "relevance stub
+    until window 9", read-model.ts:168). `searchRelevance` has no caller outside its module and tests.
+  - **"Bury" hides.** algolia-rules.ts maps buries to `consequence.hide`; rule-editor.tsx says "Shown last."
+  - **"Changed since" is true for every rule just published.** `markPublished` stamps `published_at` with a time taken before
+    the push; its UPDATE fires `app.set_updated_at`, so `updated_at` is later.
+  - **A scheduled rule never starts by itself.** Publish drops rules whose start is ahead; no job publishes.
+  - Edit has no re-read / stale refusal; bulk on ticked rows gets `row: null`, so "already enabled" is not skipped and labels
+    are ids when a call fails; the publish confirmation is not bound to what was shown; `q` is in the URL.
+  - The form refuses pin + boost and boost + bury of one product; the core refuses only pin + bury and duplicates in a list.
+  - No audit rows for rules or publishes; no drift test; no ranked preview operation.
+  - #947 test imports: the editor test's are already at module top (#963 said so); one is left inside a test
+    (catalog-attributes.test.ts:225).
+- **Merchandising follow-up, 2026-12-04, plan approved.** Issues: #985 storefront ignores rules, #986 publish moves
+  updated_at, #987 future rules never start, #988 no audit, CONTRACT CHANGE #989 (describe bury) / #990 (preview) / #991
+  (list filters). Over ~900 lines, so two PRs: **1** `admin/phase6-merchandising-truth` (wording, banner, baseline check,
+  hide confirmation, change summary, bulk, overlaps, q out of the URL, drift test); **2**
+  `admin/phase6-merchandising-publish-binding`, stacked on 1 (the publish is bound to the rules shown). Held until
+  shoppers see rules: product / needs-publishing / trouble filters, copy to another scope, conflict flags.
 - **#970 build fix, 2026-12-04 (Manager session fourteen):** `search-lists.ts` ('use server') exported a constant, so
   `next build` failed in CI. Moved to `src/lib/table/search-term.ts`; main merged; new `use-server-exports` test.
   #966, #973: see the manager. End-of-day state of 2026-11-29 is a local commit (f5036b6b), superseded by this.

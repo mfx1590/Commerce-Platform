@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import {
   createMerchandisingRule,
   deleteMerchandisingRule,
+  getMerchandisingRule,
   listCategories,
   listMerchandisingRules,
   listProducts,
@@ -11,16 +12,21 @@ import {
   updateMerchandisingRule,
 } from '@/lib/api/admin';
 import {
+  changedRuleFields,
   draftToInput,
   draftToPatch,
   filterRules,
+  isRuleFields,
+  newlyHidden,
   publishOutcomes,
   RULE_FILTER_KEYS,
+  ruleFields,
   ruleProblems,
   scopeLabel,
   type MerchandisingRule,
   type PublishReport,
   type RuleDraft,
+  type RuleFields,
 } from '@/lib/catalog/merchandising';
 import { actionError, toActionResult, type ActionResult } from '@/lib/forms/action-result';
 import { mapServerError } from '@/lib/forms/server-errors';
@@ -47,6 +53,21 @@ function invalid(problems: Record<string, string>): ActionResult<never> {
   return actionError({ fieldErrors, formError: form ?? 'Fix the fields marked below.' });
 }
 
+const refuse = (formError: string) => actionError({ fieldErrors: {}, formError });
+
+/**
+ * Hiding a product takes it out of customers' results, so it must arrive confirmed, and the
+ * confirmation names the products: the list is recomputed here, never taken as a yes.
+ */
+function unconfirmedHide(needed: readonly string[], confirmed: readonly string[]) {
+  const key = (ids: readonly string[]) => JSON.stringify([...ids].sort());
+  return key(needed) === key(Array.isArray(confirmed) ? confirmed : [])
+    ? null
+    : refuse(
+        'The products this hides are not the ones that were confirmed. Nothing was saved: check the hidden list and save again.',
+      );
+}
+
 /** The product picker: products by title or handle, 20 at a time (catalog readers). */
 export async function searchProductsForRuleAction(
   storeId: string,
@@ -67,11 +88,15 @@ export async function searchProductsForRuleAction(
 export async function createRuleAction(
   storeId: string,
   draft: RuleDraft,
+  /** The products the person was asked about and agreed to hide. */
+  confirmedHidden: readonly string[] = [],
 ): Promise<ActionResult<MerchandisingRule>> {
   const refused = await refuseUnlessPermitted('createMerchandisingRule', storeId);
   if (refused !== null) return refused;
   const problems = ruleProblems(draft);
   if (Object.keys(problems).length > 0) return invalid(problems);
+  const unconfirmed = unconfirmedHide(newlyHidden([], draft.buries), confirmedHidden);
+  if (unconfirmed !== null) return unconfirmed;
   const result = await createMerchandisingRule(storeId, draftToInput(draft));
   if (!result.ok && result.status === 409) {
     return actionError({
@@ -83,11 +108,20 @@ export async function createRuleAction(
   return toActionResult(result, RULE_FIELDS);
 }
 
-/** Everything but the scope (immutable); pins, boosts and buries replace the whole lists. */
+/**
+ * Saves the fields that were edited. `baseline` is the rule as the editor was opened with; the rule is
+ * read again here and refused when any of the six fields moved, so two people cannot overwrite each other
+ * (as #977). `updated_at` is not used: a publish moves it without an edit (#986). What is sent is the whole
+ * rule: the fresh row with the typed changes on it. The scope never changes.
+ *
+ * The API has no conditional write, so a change landing between the read and the PATCH is not caught.
+ */
 export async function updateRuleAction(
   storeId: string,
   ruleId: string,
+  baseline: RuleFields,
   draft: RuleDraft,
+  confirmedHidden: readonly string[] = [],
 ): Promise<ActionResult<MerchandisingRule>> {
   const refused = await refuseUnlessPermitted('updateMerchandisingRule', storeId);
   if (refused !== null) return refused;
@@ -96,7 +130,28 @@ export async function updateRuleAction(
   const problems = ruleProblems(draft);
   delete problems['scope'];
   if (Object.keys(problems).length > 0) return invalid(problems);
-  const result = await updateMerchandisingRule(storeId, ruleId, draftToPatch(draft));
+  if (!isRuleFields(baseline)) return refuse('That rule is not valid. Reload and try again.');
+  const read = await getMerchandisingRule(storeId, ruleId);
+  if (!read.ok) {
+    return read.status === 404
+      ? refuse('This rule was deleted since you opened it. Nothing was saved.')
+      : toActionResult(read, RULE_FIELDS);
+  }
+  const fresh = ruleFields(read.data);
+  if (changedRuleFields(fresh, baseline).length > 0) {
+    return refuse(
+      'This rule changed since you opened it, so nothing was saved. Reload and make the change again.',
+    );
+  }
+  const edited = changedRuleFields(baseline, draft);
+  if (edited.length === 0) return { status: 'success', data: read.data };
+  const unconfirmed = unconfirmedHide(newlyHidden(fresh.buries, draft.buries), confirmedHidden);
+  if (unconfirmed !== null) return unconfirmed;
+  const typed = draftToPatch(draft);
+  const result = await updateMerchandisingRule(storeId, ruleId, {
+    ...fresh,
+    ...Object.fromEntries(edited.map((key) => [key, typed[key]])),
+  });
   if (result.ok) revalidateRules(storeId);
   return toActionResult(result, RULE_FIELDS);
 }
@@ -125,6 +180,19 @@ export async function bulkRulesAction(
   const now = new Date();
   let categoryNames: Record<string, string> = {};
   const labelOf = (rule: MerchandisingRule) => scopeLabel(rule.scope, categoryNames);
+  const readRules = async () => {
+    const [rules, categories] = await Promise.all([
+      listMerchandisingRules(storeId),
+      listCategories(storeId),
+    ]);
+    if (categories.ok) {
+      categoryNames = Object.fromEntries(categories.data.items.map((c) => [c.id, c.name]));
+    }
+    return rules;
+  };
+  // Ticked rows arrive as ids only: the rules are read once, after the permission check, so a rule that is
+  // already there is skipped and every result has its name.
+  let once: ReturnType<typeof readRules> | undefined;
   return runStoreBulkAction<MerchandisingRule>({
     operation: kind === 'delete' ? 'deleteMerchandisingRule' : 'updateMerchandisingRule',
     storeId,
@@ -133,13 +201,7 @@ export async function bulkRulesAction(
     idOf: (rule) => rule.id,
     labelOf,
     listPage: (filters) => async (page, limit) => {
-      const [rules, categories] = await Promise.all([
-        listMerchandisingRules(storeId),
-        listCategories(storeId),
-      ]);
-      if (categories.ok) {
-        categoryNames = Object.fromEntries(categories.data.items.map((c) => [c.id, c.name]));
-      }
+      const rules = await readRules();
       if (!rules.ok) return rules;
       const matching = filterRules(rules.data.items, filters, now);
       return {
@@ -147,19 +209,35 @@ export async function bulkRulesAction(
         data: { items: matching.slice((page - 1) * limit, page * limit), total: matching.length },
       };
     },
-    perRow: async (ruleId, rule) => {
+    perRow: async (ruleId, row) => {
       if (!UUID.test(ruleId)) return { outcome: 'failed', message: 'Not a rule id.' };
-      if (kind === 'delete')
-        return outcomeOf(await deleteMerchandisingRule(storeId, ruleId), DONE.delete);
-      const enabled = kind === 'enable';
-      if (rule !== null && rule.enabled === enabled) {
-        return { outcome: 'skipped', message: `Already ${enabled ? 'enabled' : 'disabled'}.` };
+      let rule = row;
+      if (rule === null) {
+        const rules = await (once ??= readRules());
+        if (!rules.ok) {
+          return {
+            outcome: 'failed',
+            message: `Not changed: the rules could not be read (${rules.error.message}).`,
+          };
+        }
+        rule = rules.data.items.find((candidate) => candidate.id === ruleId) ?? null;
+        if (rule === null) return { outcome: 'skipped', message: 'This rule no longer exists.' };
       }
+      const label = labelOf(rule);
+      if (kind === 'delete') {
+        return { label, ...outcomeOf(await deleteMerchandisingRule(storeId, ruleId), DONE.delete) };
+      }
+      const enabled = kind === 'enable';
+      if (rule.enabled === enabled) {
+        return {
+          label,
+          outcome: 'skipped',
+          message: `Already ${enabled ? 'enabled' : 'disabled'}.`,
+        };
+      }
+      // `enabled` alone: the core merges a patch, so nothing else of the rule can be overwritten.
       const result = await updateMerchandisingRule(storeId, ruleId, { enabled });
-      return {
-        ...outcomeOf(result, DONE[kind]),
-        ...(result.ok ? { label: labelOf(result.data) } : {}),
-      };
+      return { label, ...outcomeOf(result, DONE[kind]) };
     },
     revalidate: [`/${storeId}/catalog/merchandising`],
   });

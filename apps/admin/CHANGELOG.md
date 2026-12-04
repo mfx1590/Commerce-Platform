@@ -1894,6 +1894,22 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - A `support` reader has no way to reach a bundle from anywhere on the page: asserted by href, not
     only by the panel being absent.
 
+### Fixed — #870 item 5, follow-up to #963: merchandising rules say and do what the core does
+
+- **Wording:** a buried product is "Hidden from this search" (it read "Shown last."), and hiding one asks first, by
+  name. A banner says the storefront's product list does not read the rules yet (#985). A future-dated rule says it
+  needs another publish (#987). "Changed since" is gone: it was true of every rule just published (#986).
+- **Lost updates:** an edit is refused when any of the rule's six fields moved since it was opened; what is sent is the
+  fresh rule with the edits on it.
+- **Before saving:** "What this save changes", in product names.
+- **Bulk on ticked rules** reads the rules once: one already enabled or disabled is skipped, one deleted meanwhile is
+  said, and every result has its name.
+- **Overlaps the core accepts** (pin + boost, boost + hide) can be saved, with a warning.
+- **"Query contains"** is held in the page, not in the address.
+- CSV: `buries` is now `hidden`; `unpublished_change` is now `never_published`.
+- Tests: `merchandising-drift` (7, new) pins every claim to the core's source; the actions, screen and time-zone suites
+  updated. `catalog-attributes`: the one import left inside a test is at module top (#947).
+
 ### Added — #870 wave 1 item 2: bulk customer-group assignment and bulk promotion enable / disable
 
 - **Assign a customer group to a selection** on Store › Customers, and **enable or disable
@@ -2041,3 +2057,20 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   millisecond of a day is in that day.
 - The export of a page refuses the two new filters until part 2, so it never holds more than was asked for.
 - Tests: `audit-query` and `audit-drift` (new), `audit-screens`, `audit-export-route`; e2e `audit.spec.ts`.
+### Added — #870 wave 1 item 6 (D2): segments — create, edit, refresh, delete, bulk (window 3; Fable review)
+
+- **Only counts leave the server:** the rules, the live count and the stored count; never who the members are (no members operation). No action returns a customer (tested on the bulk report).
+- **Edit** (store_admin): name, description and rules saved together from their current values. `updateSegmentAction` re-reads the segment and refuses — "changed since you opened it, so nothing was saved; reload" — when its `updated_at` differs from the one the page was rendered with; `template_id` is kept as it is. The rule builder now shows the server's own refusal message instead of a generic one. Fixed on the way: the page passed an inline async arrow as `save` (not a server action; it cannot cross to a client component); it binds the action now.
+- **Refresh members:** the count before → after ("120 → 134 members (+14)"), and that who joined or left is not reported.
+- **Delete** with the name typed (client and server). A 409 — a campaign that has not ended uses the segment — names those campaigns ("possibly others" when not every campaign could be read).
+- **New segment** (`segments/new`): name, description, rules; the count is offered on the segment's page after creating (`previewSegment` needs an existing segment), and said.
+- **Segments list:** bulk **Refresh members** (each row before → after) and **Delete…** (the count typed; a segment a live campaign uses is **skipped** with the campaign named, never failed). The API sorts segments but has no filters; said on the list.
+- Permissions: `deleteSegment` added to `MARKETING_PERMISSIONS`, pinned to the yaml; refused before any call, the read-back included.
+- Tests: `test/marketing/segments-edit.test.ts`, `test/marketing/segment-editor.test.tsx`. Mutation-checked: removing the stale check, dropping the template link, reporting "before" as "after", ignoring the typed name, naming ended campaigns, counting an in-use segment as failed, hiding the server's refusal — each fails a test.
+- The conditional-write gap (a change between the re-read and the PATCH) is #975.
+- **#976 review (Fable):**
+  - **A save keeps what it leaves out.** `updateSegmentAction` falls back to the stored rules and description (an explicit null description clears it). The core replaces the whole segment and reads absent, null or `{}` rules as "every customer", so a name-only save would have put the whole store in the segment. Null and `{}` rules are refused; an explicit empty set is still "every customer".
+  - **"Total spent" is typed in the store's default currency** and sent in minor units (EUR 100 → 10 000, JPY 100 → 100), shown back the same way, with the currency on the field. Before, 100 was sent as 100 minor units: everyone who spent 1.00. When the store's currency cannot be read, the amount is neither shown nor saved. **A segment saved with the old builder keeps its stored amount and now shows what it really means** (100 typed then reads 1.00).
+  - **A saved "Last order" date** is shown in the date input (as its UTC day) and an untouched one goes back exactly.
+  - **"Refresh members" runs the saved rules**: it says so, and waits while the form has unsaved changes.
+  - The editor remounts on a new `updated_at`, so old values never travel with a new one past the stale check (as #974); the stale message says a refresh counts as a change; bulk delete checks the typed count on the server; a null body is a refusal; the page uses `holds()`.

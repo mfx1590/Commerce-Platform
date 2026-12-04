@@ -4,7 +4,7 @@ import { RequestErrorPanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { getProduct, listCategories, listMerchandisingRules } from '@/lib/api/admin';
 import { CATALOG_PERMISSIONS } from '@/lib/catalog/permissions';
-import { RULE_FILTER_KEYS } from '@/lib/catalog/merchandising';
+import { RULE_URL_FILTER_KEYS } from '@/lib/catalog/merchandising';
 import { holds } from '@/lib/permissions/rules';
 import { loadPrincipal } from '@/lib/principal';
 import { RulesScreen, type ProductRef } from './rules-screen';
@@ -45,7 +45,7 @@ export default async function MerchandisingPage({
   const { storeId } = await params;
   const raw = await searchParams;
   const filters: Record<string, string> = {};
-  for (const key of RULE_FILTER_KEYS) {
+  for (const key of RULE_URL_FILTER_KEYS) {
     const value = raw[key];
     if (typeof value === 'string' && value !== '') filters[key] = value;
   }
@@ -75,7 +75,7 @@ export default async function MerchandisingPage({
       <Card>
         <CardHeader
           title="Search merchandising"
-          description="Pin, boost and bury products in search, per category or per search query. Changes reach shoppers only when published. Reading needs store_staff; changing and publishing need store_admin."
+          description="Pin, boost and hide products per category or per search query. A change goes to the search index when the rules are published. Reading needs store_staff; changing and publishing need store_admin."
           action={
             <Link href={`/${storeId}/catalog`} className="text-accent text-sm hover:underline">
               Back to products
