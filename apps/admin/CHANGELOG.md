@@ -1910,6 +1910,14 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - Tests: `merchandising-drift` (7, new) pins every claim to the core's source; the actions, screen and time-zone suites
   updated. `catalog-attributes`: the one import left inside a test is at module top (#947).
 
+### Added — #870 item 5, follow-up to #963, part 2: a publish is bound to the rules it showed
+
+- The publish dialog lists the rules that go out by name, with the products each one hides, and the rules that do not
+  go out with the reason ("starts …: NOT in this publish").
+- `publishRulesAction` takes that list, reads the rules again and publishes nothing when a rule was added, deleted or
+  changed, or started or ended, since. It compares fields and states, never `updated_at` (#986).
+- After a refusal the list is read again, so the next confirmation is about what is there.
+
 ### Added — #870 wave 1 item 2: bulk customer-group assignment and bulk promotion enable / disable
 
 - **Assign a customer group to a selection** on Store › Customers, and **enable or disable
