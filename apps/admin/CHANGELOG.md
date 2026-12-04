@@ -1917,6 +1917,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - `publishRulesAction` takes that list, reads the rules again and publishes nothing when a rule was added, deleted or
   changed, or started or ended, since. It compares fields and states, never `updated_at` (#986).
 - After a refusal the list is read again, so the next confirmation is about what is there.
+
 ### Added — #870 wave 1 item 2: bulk customer-group assignment and bulk promotion enable / disable
 
 - **Assign a customer group to a selection** on Store › Customers, and **enable or disable
