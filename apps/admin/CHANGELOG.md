@@ -1487,6 +1487,32 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   of `Consent history`; no spec reads the group field by label, and none touches addresses or
   identity. Nothing to update.
 
+### Security — #946: customer and order search terms never enter the URL
+
+- **POST-backed search:** the customers ("Email or name") and orders ("Order number or email") search boxes
+  run a server action (`searchCustomersAction` / `searchOrdersAction`).
+  - The action refuses first (support / viewer, pinned to the yaml).
+  - It whitelists the filters, clamps page and limit, and returns row projections.
+  - The rows shown during a search are its answer.
+- **The term stays out of the address:**
+  - The term never reaches the URL, a router push or a rendered link.
+  - Paging, page size and sorting within a search re-run the action.
+  - Other filters stay in the URL and re-run the search when they change.
+  - A reload drops the term, and the page says so.
+- **Bulk and export:** bulk Cancel ("all matching") and the CSV export get the term in their POST bodies, so
+  they act on the searched set.
+- **`PermissionRule.relation`:** it accepts `viewer` (any relation on the store), as `x-permission` writes it.
+- **Tests:** `term-search` (16): the actions, the tables, bulk and export, and the address check.
+- **Mutation-checked:** six ways to put the term back in the URL, or to drop it from bulk or export, each fail.
+- **Logging:** nothing in the admin or in `infra/` logs request paths with query strings today. The README has
+  the evidence.
+
+- **#970 review:**
+  - The search box has `autoComplete="off"`, so the browser keeps no form history of typed emails.
+  - Rows can't be ticked while a search is pending; the answer drops a selection made on the listed rows.
+  - Closing a bulk action's results inside a search runs the search again.
+  - The test comment is corrected.
+
 ### Added — #870 wave 1 item 7 (PR A): the store settings `updateStore` always accepted
 
 - **Four new cards on Settings** — Tax, Fraud, Refunds and Brand voice — each showing every field
@@ -1799,3 +1825,11 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - **#974 review:** a NEWLY chosen budget currency must be one of the store's — `updateCampaignAction` reads the store (only when the currency changed) and refuses on the budget field otherwise, or when the store cannot be read; an UNCHANGED legacy currency is kept (the manager's decision) and labelled "kept as it is: no longer a store currency". The editor invents no default (the EUR fallback is gone) and offers no budget input when the store's currencies could not be read — saving sends the budget back exactly. A feed in `error` shows that status (not "draft"). Bulk refuses an unknown kind with `Object.hasOwn` (not `in`). Tests both ways; mutation-checked.
 - **#974 re-review:** an errored feed cannot be saved until a status is chosen. The core refuses `error` in a save and writes `draft` when the status is left out, so no save keeps it; the status field says so, and the option reads "error — the last publish failed; choose a status to save" (the core side is on #870).
 - **The stale check now covers a page refresh:** the campaign and feed forms remount on a new `updated_at` (as the product form does, #675). Before, a launch, publish or save refreshed the page under an open form, and its old values were sent with the new `updated_at`, past the check. Tests for both; mutation-checked.
+### Fixed — #946 / #970: the production build, and a check that would have caught it
+
+- `search-lists.ts` is a `'use server'` file and exported a constant (`MAX_SEARCH_TERM`). Next refuses any
+  non-async export there, so `next build` failed and the e2e web server never started. The constant now lives in
+  `src/lib/table/search-term.ts`.
+- `test/use-server-exports.test.ts` reads every `'use server'` file in the admin with the TypeScript parser and
+  fails on any export that is not an async function or a type. Vitest, tsc and eslint do not enforce this rule.
+- `term-search`: the selection-reset assertion waits for the effect that does it (it failed about one run in four).
