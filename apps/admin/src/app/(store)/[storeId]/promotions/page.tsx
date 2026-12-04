@@ -81,6 +81,7 @@ export default async function PromotionsPage({
           <CardBody>
             <PromotionsTable
               storeId={storeId}
+              canManage={manage}
               rows={promotions.ok ? forPromotionRows(promotions.data.items, locale) : []}
               total={promotions.ok ? promotions.data.total : 0}
               query={query}

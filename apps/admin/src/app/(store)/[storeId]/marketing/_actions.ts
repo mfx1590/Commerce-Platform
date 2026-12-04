@@ -25,6 +25,16 @@ import {
   staleMessage,
   type CampaignBulkKind,
 } from '@/lib/marketing/edit';
+import {
+  describeRefresh,
+  rulesAreExplicit,
+  selectedCount,
+  SEGMENT_STALE_MESSAGE,
+  segmentInUseMessage,
+  segmentIsStale,
+  segmentNameMatches,
+  type RefreshResult,
+} from '@/lib/marketing/segment-edit';
 import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk';
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
 import { CAMPAIGN_FILTER_KEYS } from './campaigns/campaigns-table.config';
@@ -37,11 +47,14 @@ import {
   createSegment,
   deleteCampaign,
   deleteFeed,
+  deleteSegment,
   endCampaign,
   getCampaign,
   getFeed,
+  getSegment,
   launchCampaign,
   listCampaigns,
+  listSegments,
   materializeSegment,
   previewSegment,
   publishFeed,
@@ -132,15 +145,50 @@ export async function createSegmentAction(
   return toActionResult(result, SEGMENT_FIELDS);
 }
 
+/**
+ * Saves the segment's name, description and rules (#870 item 6, D2). `updateSegment` takes the
+ * whole input, so the segment is read again first and nothing is written when its `updated_at`
+ * is not the one the form was rendered with; its `template_id` is kept as it is.
+ *
+ * What the caller leaves out is KEPT (#976 review): the core replaces the whole segment, and reads
+ * absent, null or `{}` rules as "every customer", so a name-only save would put the whole store in
+ * the segment at its next refresh. A `description` of null clears it.
+ */
 export async function updateSegmentAction(
   storeId: string,
   segmentId: string,
-  body: AdminComponents['SegmentInput'],
+  renderedUpdatedAt: string,
+  body: Pick<AdminComponents['SegmentInput'], 'name' | 'description' | 'rules'> | null,
 ): Promise<ActionResult<Segment>> {
   const refused = await refuseUnlessPermitted('updateSegment', storeId);
   if (refused) return refused;
-  const result = await updateSegment(storeId, segmentId, body);
-  if (result.ok) revalidateSegments(storeId);
+  if (!UUID.test(segmentId)) return refuse('That segment is not valid.');
+  if (body === null || typeof body !== 'object') return refuse('There is nothing to save.');
+  if (typeof body.name !== 'string' || body.name.trim() === '') {
+    return refuse('A name is needed.', 'name');
+  }
+  if (body.rules !== undefined && !rulesAreExplicit(body.rules)) {
+    return refuse('Those rules are not valid, so nothing was saved.', 'rules');
+  }
+  const current = await getSegment(storeId, segmentId);
+  if (!current.ok) return readFailure(current);
+  if (segmentIsStale(renderedUpdatedAt, current.data.updated_at))
+    return refuse(SEGMENT_STALE_MESSAGE);
+  const rules = body.rules ?? current.data.rules;
+  if (!rulesAreExplicit(rules)) {
+    return refuse('The segment’s stored rules could not be read, so nothing was saved.');
+  }
+  const result = await updateSegment(storeId, segmentId, {
+    name: body.name.trim(),
+    description:
+      body.description === undefined ? (current.data.description ?? null) : body.description,
+    rules,
+    template_id: current.data.template_id ?? null,
+  });
+  if (result.ok) {
+    revalidateSegments(storeId);
+    revalidatePath(`/${storeId}/marketing/segments/${segmentId}`);
+  }
   return toActionResult(result, SEGMENT_FIELDS);
 }
 
@@ -158,16 +206,139 @@ export async function previewSegmentAction(
   return toActionResult(await previewSegment(storeId, segmentId, rules), ['rules']);
 }
 
-/** Refreshes `segment_member`. 202: the contract calls it a job, so the screen says "queued", not "done". */
+/**
+ * Refreshes the members (`segment_member`) and reports the count BEFORE and AFTER (#870 item 6,
+ * D2). The core runs it at once and answers 202 with the refreshed segment, so "after" is the
+ * answer's `materialised_count`; "before" is read just ahead. Who joined or left is not known
+ * (no members operation).
+ */
 export async function materializeSegmentAction(
   storeId: string,
   segmentId: string,
-): Promise<ActionResult<Segment>> {
+): Promise<ActionResult<RefreshResult>> {
   const refused = await refuseUnlessPermitted('materializeSegment', storeId);
   if (refused) return refused;
+  if (!UUID.test(segmentId)) return refuse('That segment is not valid.');
+  const before = await getSegment(storeId, segmentId);
+  if (!before.ok) return readFailure(before);
   const result = await materializeSegment(storeId, segmentId);
+  if (!result.ok) return toActionResult(result, []);
+  revalidateSegments(storeId);
+  revalidatePath(`/${storeId}/marketing/segments/${segmentId}`);
+  return {
+    status: 'success',
+    data: {
+      before: before.data.materialised_count,
+      after: result.data.materialised_count,
+      at: result.data.last_materialised_at,
+    },
+  };
+}
+
+/** Campaign names that have not ended and use the segment (for a 409 on delete); 5 pages at most. */
+async function campaignsUsing(
+  storeId: string,
+  segmentId: string,
+): Promise<{ names: string[]; complete: boolean }> {
+  const names: string[] = [];
+  for (let page = 1; page <= 5; page += 1) {
+    const read = await listCampaigns(storeId, { page, limit: 100 });
+    if (!read.ok) return { names, complete: false };
+    for (const campaign of read.data.items) {
+      if (campaign.segment_id === segmentId && campaign.status !== 'ended')
+        names.push(campaign.name);
+    }
+    if (page * 100 >= read.data.total) return { names, complete: true };
+  }
+  return { names, complete: false };
+}
+
+/**
+ * Deletes a segment and its members after its name is typed. 409 (a campaign that has not ended
+ * uses it): nothing is deleted and the campaigns are named.
+ */
+export async function deleteSegmentAction(
+  storeId: string,
+  segmentId: string,
+  typedName: string,
+): Promise<ActionResult<null>> {
+  const refused = await refuseUnlessPermitted('deleteSegment', storeId);
+  if (refused) return refused;
+  if (!UUID.test(segmentId)) return refuse('That segment is not valid.');
+  const current = await getSegment(storeId, segmentId);
+  if (!current.ok) return readFailure(current);
+  if (!segmentNameMatches(typedName, current.data.name)) {
+    return refuse('Type the segment’s name exactly to delete it.', 'confirm');
+  }
+  const result = await deleteSegment(storeId, segmentId);
+  if (!result.ok && result.status === 409) {
+    const using = await campaignsUsing(storeId, segmentId);
+    return refuse(segmentInUseMessage(using.names, using.complete));
+  }
   if (result.ok) revalidateSegments(storeId);
   return toActionResult(result, []);
+}
+
+/**
+ * Refresh or delete the ticked segments (or every one on the list; the API has no segment
+ * filters). Per row: the permission again, then one call; a refresh reports before → after, a
+ * segment a live campaign uses is "skipped" with the campaigns named, never a failure. A delete
+ * needs the number of segments typed, checked here too: the button alone is not a confirmation.
+ */
+export async function bulkSegmentsAction(
+  storeId: string,
+  selection: BulkSelection,
+  kind: 'refresh' | 'delete',
+  typedCount?: string,
+): Promise<ActionResult<BulkReport>> {
+  if (kind !== 'refresh' && kind !== 'delete') return refuse('Unknown action.');
+  if (kind === 'delete') {
+    const refused = await refuseUnlessPermitted('deleteSegment', storeId);
+    if (refused) return refused;
+    if (typedCount !== String(selectedCount(selection))) {
+      return refuse('Type the number of segments to delete them. Nothing was deleted.');
+    }
+  }
+  return runStoreBulkAction<Segment>({
+    operation: kind === 'refresh' ? 'materializeSegment' : 'deleteSegment',
+    storeId,
+    selection,
+    filterKeys: [],
+    idOf: (segment) => segment.id,
+    labelOf: (segment) => segment.name,
+    listPage: () => (page, limit) => listSegments(storeId, { page, limit }),
+    perRow: async (segmentId, row) => {
+      if (!UUID.test(segmentId)) return { outcome: 'failed', message: 'Not a segment id.' };
+      let segment = row;
+      if (segment === null) {
+        const read = await getSegment(storeId, segmentId);
+        if (!read.ok) return outcomeOf(read, '');
+        segment = read.data;
+      }
+      if (kind === 'refresh') {
+        const before = segment.materialised_count;
+        const result = await materializeSegment(storeId, segmentId);
+        if (!result.ok) return { ...outcomeOf(result, ''), label: segment.name };
+        const after = result.data.materialised_count;
+        return {
+          outcome: 'done',
+          message: `Refreshed: ${describeRefresh({ before, after, at: null })}.`,
+          label: segment.name,
+        };
+      }
+      const result = await deleteSegment(storeId, segmentId);
+      if (!result.ok && result.status === 409) {
+        const using = await campaignsUsing(storeId, segmentId);
+        return {
+          outcome: 'skipped',
+          message: segmentInUseMessage(using.names, using.complete),
+          label: segment.name,
+        };
+      }
+      return { ...outcomeOf(result, 'Deleted, with its members.'), label: segment.name };
+    },
+    revalidate: [`/${storeId}/marketing/segments`],
+  });
 }
 
 // ---------------------------------------------------------------------------- feeds

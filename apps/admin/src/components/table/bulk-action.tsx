@@ -63,7 +63,12 @@ export function BulkAction({
   noun: { one: string; many: string };
   selection: Selection;
   filters: Readonly<Record<string, string>>;
-  run: (selection: BulkSelection, reason: string) => Promise<ActionResult<BulkReport>>;
+  /** `typedCount`: what was typed to confirm, destructive actions only, for the server to check. */
+  run: (
+    selection: BulkSelection,
+    reason: string,
+    typedCount?: string,
+  ) => Promise<ActionResult<BulkReport>>;
   /** Clears the table's selection. */
   onClose: () => void;
   /** The confirmation's question, given the count: "Publish 12 products?". */
@@ -197,7 +202,10 @@ export function BulkAction({
             startTransition(async () => {
               let result: Awaited<ReturnType<typeof run>>;
               try {
-                result = await run(toBulkSelection(selection, filters), text.trim());
+                const sent = toBulkSelection(selection, filters);
+                result = destructive
+                  ? await run(sent, text.trim(), typed.trim())
+                  : await run(sent, text.trim());
               } catch {
                 // The request failed in flight (network, a crashed action): some rows may have been
                 // done. Never retried (no idempotency key) — the person checks first (#904 review).

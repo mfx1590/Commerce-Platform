@@ -30,6 +30,7 @@ import { REGISTRY_PERMISSIONS } from '../settings';
 import { SHIPPING_PERMISSIONS } from '../shipping-options';
 import { TAX_PERMISSIONS } from '../tax-rates';
 import { WAREHOUSE_PERMISSIONS } from '../warehouse/permissions';
+import { ADMIN_BULK_PERMISSIONS } from '../table/bulk-permissions';
 import { holds, ruleObject, type PermissionRule } from './rules';
 
 const OPERATIONS = {
@@ -46,6 +47,8 @@ const OPERATIONS = {
   ...PROMOTION_PERMISSIONS,
   ...LIST_SEARCH_PERMISSIONS,
   ...MARKETING_PERMISSIONS,
+  // The admin's own bulk rules, stricter than the operations they call and pinned as such.
+  ...ADMIN_BULK_PERMISSIONS,
 } satisfies Record<string, PermissionRule>;
 
 export type GuardedOperation = keyof typeof OPERATIONS;

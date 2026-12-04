@@ -352,6 +352,8 @@ describe('#870 part 1 (manager decisions): scope in words, no-undo confirmation,
     await user.type(screen.getByLabelText('Type 2 to confirm'), '2');
     await user.click(yes);
     expect(run).toHaveBeenCalledTimes(1);
+    // What was typed goes to the server too (#976 review), which can check it.
+    expect(run).toHaveBeenCalledWith(expect.anything(), '', '2');
     // The report downloads as CSV, every row.
     await user.click(await screen.findByRole('button', { name: 'Download results (CSV)' }));
     expect(clicked[0]).toMatch(/^products-archive-results-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}\.csv$/);
