@@ -16,4 +16,9 @@ export const MARKETING_PERMISSIONS = {
   materializeSegment: { relation: 'store_admin', object: 'store' },
   createFeed: { relation: 'store_admin', object: 'store' },
   publishFeed: { relation: 'store_admin', object: 'store' },
+  // Edit, delete and bulk (#870 item 6, D1).
+  updateCampaign: { relation: 'store_admin', object: 'store' },
+  deleteCampaign: { relation: 'store_admin', object: 'store' },
+  updateFeed: { relation: 'store_admin', object: 'store' },
+  deleteFeed: { relation: 'store_admin', object: 'store' },
 } as const satisfies Record<string, PermissionRule>;

@@ -10,12 +10,24 @@ import {
   createCountryShippingOptionAction,
   createShippingOptionAction,
   updateShippingOptionAction,
+  setShippingOptionActiveAction,
 } from '@/app/actions/shipping-options';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import type { ActionRefusalInfo } from '@/lib/forms/action-result';
 import { currencyDigits, formatMoney, formatMoneyInput } from '@/lib/forms/money';
+import {
+  consequentialOptionChanges,
+  optionFormValues,
+  optionNeedsConfirmation,
+  type OptionFormValues,
+  carrierCanMatch,
+  LIVE_FALLBACK_NOTE,
+  serviceHint,
+  type StoreProviderInfo,
+} from '@/lib/shipping-options';
 
 type ShippingOption = AdminComponents['ShippingOption'];
+type SalesChannel = AdminComponents['SalesChannel'];
 
 interface Failure {
   message: string | null;
@@ -109,6 +121,10 @@ export function ShippingOptionQuickCreate({
       <Button type="submit" size="sm" disabled={pending}>
         {pending ? 'Creating…' : `Create a shipping option for ${country}`}
       </Button>
+      <p className="text-muted basis-full text-xs">
+        A flat price on the <code>manual</code> carrier. Carrier pricing, weight limits and
+        free-shipping thresholds are set per option on Store › Settings.
+      </p>
       <div className="basis-full">
         <ActionRefusal refusal={failure?.refusal} message={failure?.message ?? null} />
       </div>
@@ -116,16 +132,27 @@ export function ShippingOptionQuickCreate({
   );
 }
 
+/** The labels the confirm dialog shows, so a path is never shown raw. */
+const CONFIRM_LABELS: Record<string, string> = {
+  free_over_subtotal: 'Free over subtotal',
+  live: 'Price from the carrier',
+};
+
 // ---------------------------------------------------------------------------- store settings
 
 function OptionRow({
   storeId,
   option,
+  channels,
+  provider,
   canManage,
   locale,
 }: {
   storeId: string;
   option: ShippingOption;
+  channels: readonly SalesChannel[];
+  /** What the page could learn about the integration live rates are shopped from. */
+  provider: StoreProviderInfo;
   canManage: boolean;
   locale: string;
 }) {
@@ -136,26 +163,81 @@ function OptionRow({
   const [name, setName] = useState(option.name);
   const [price, setPrice] = useState(formatMoneyInput(option.price.amount_minor, currency));
   const [countries, setCountries] = useState(option.countries.join(', '));
+  const [carrier, setCarrier] = useState(option.carrier);
+  const [service, setService] = useState(option.service ?? '');
+  const [channel, setChannel] = useState(option.sales_channel_id ?? '');
+  /**
+   * The option exactly as this page was given it. Everything the form does is measured against it:
+   * what to send (typed ≠ baseline), and whether the option moved under us — the action re-reads and
+   * refuses when its own copy no longer matches this (#977 review).
+   */
+  const baseline = optionFormValues(option);
+  const [minSubtotal, setMinSubtotal] = useState(baseline.min_subtotal);
+  const [maxWeight, setMaxWeight] = useState(baseline.max_weight_g);
+  const [freeOver, setFreeOver] = useState(baseline.free_over_subtotal);
+  const [live, setLive] = useState(baseline.live);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const [pendingSave, setPendingSave] = useState<{
+    typed: OptionFormValues;
+    changes: Array<{ path: string; to: string }>;
+  } | null>(null);
   const label = `${option.name} (${option.code})`;
 
-  const save = (values: { name: string; price: string; countries: string; is_active: boolean }) =>
+  const typedNow = (): OptionFormValues => ({
+    name,
+    price,
+    countries,
+    carrier,
+    service,
+    sales_channel_id: channel,
+    min_subtotal: minSubtotal,
+    max_weight_g: maxWeight,
+    free_over_subtotal: freeOver,
+    live,
+  });
+
+  const send = (typed: OptionFormValues, confirmed: Array<{ path: string; to: string }>) =>
     startTransition(async () => {
       setFailure(null);
-      const result = await updateShippingOptionAction(storeId, option.id, values);
+      const result = await updateShippingOptionAction(
+        storeId,
+        option.id,
+        baseline,
+        typed,
+        confirmed,
+      );
       if (result.status === 'success') {
+        setPendingSave(null);
         setEditing(false);
+        router.refresh();
+        return;
+      }
+      setPendingSave(null);
+      setFailure(failureOf(result));
+    });
+
+  /** Save what is in the boxes, asking first about anything that gives shipping away. */
+  const save = () => {
+    const typed = typedNow();
+    const changes = consequentialOptionChanges(baseline, typed, currency);
+    if (optionNeedsConfirmation(changes)) {
+      setPendingSave({ typed, changes });
+      return;
+    }
+    send(typed, []);
+  };
+
+  /** Activate or deactivate, and nothing else: no other field is in this request at all. */
+  const setActive = (isActive: boolean) =>
+    startTransition(async () => {
+      setFailure(null);
+      const result = await setShippingOptionActiveAction(storeId, option.id, isActive);
+      if (result.status === 'success') {
         router.refresh();
         return;
       }
       setFailure(failureOf(result));
     });
-
-  const unchanged = {
-    name: option.name,
-    price: formatMoneyInput(option.price.amount_minor, currency),
-    countries: option.countries.join(', '),
-  };
 
   return (
     <tr aria-label={`Shipping option ${label}`}>
@@ -168,7 +250,7 @@ function OptionRow({
             className="flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              save({ name, price, countries, is_active: option.is_active });
+              save();
             }}
           >
             <TextField
@@ -192,6 +274,101 @@ function OptionRow({
               onChange={(event) => setCountries(event.currentTarget.value)}
               error={failure?.fieldErrors?.['countries']}
             />
+            <TextField
+              label="Carrier"
+              hint="Which carrier a live rate must come from, e.g. manual or easypost. It has to match what the store’s integration returns, or this option keeps its flat price."
+              value={carrier}
+              onChange={(event) => setCarrier(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['carrier']}
+            />
+            <TextField
+              label="Carrier service"
+              hint={serviceHint(provider, currency)}
+              value={service}
+              onChange={(event) => setService(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['service']}
+            />
+            <SelectField
+              label="Sales channel"
+              hint="Which channel may offer this option."
+              options={[
+                { value: '', label: 'every channel' },
+                ...channels.map((option) => ({
+                  value: option.id,
+                  label: `${option.name} (${option.code})`,
+                })),
+              ]}
+              value={channel}
+              onChange={(event) => setChannel(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['sales_channel_id']}
+            />
+            <TextField
+              label={`Offered from subtotal (${currency})`}
+              inputMode="decimal"
+              hint="Empty = offered at any subtotal. 0 is not the same thing: it is a threshold every cart meets."
+              value={minSubtotal}
+              onChange={(event) => setMinSubtotal(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['min_subtotal']}
+            />
+            <TextField
+              label="Up to weight (g)"
+              inputMode="numeric"
+              hint="Empty = no weight limit. A variant with no weight counts as 500 g."
+              value={maxWeight}
+              onChange={(event) => setMaxWeight(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['max_weight_g']}
+            />
+            <TextField
+              label={`Free over subtotal (${currency})`}
+              inputMode="decimal"
+              hint="Empty = never free. 0 would make EVERY cart ship free. Applied after pricing, so it overrides a live carrier rate too."
+              value={freeOver}
+              onChange={(event) => setFreeOver(event.currentTarget.value)}
+              error={failure?.fieldErrors?.['free_over_subtotal']}
+            />
+            <div className="basis-full">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={live}
+                  onChange={(event) => setLive(event.currentTarget.checked)}
+                />
+                Price from the carrier (needs a service)
+              </label>
+              {live && service.trim() === '' ? (
+                <p role="alert" className="text-danger mt-1 text-xs">
+                  Add a carrier service, or this stays on the flat price: with no service the
+                  carrier is never asked. Saving like this is refused.
+                </p>
+              ) : null}
+              {live && service.trim() !== '' ? (
+                <p className="text-muted mt-1 text-xs">
+                  {/*
+                    Three separate things, and each is only said when it is true (#977 review):
+                    WHICH integration is asked (rates come from the store's
+                    `settings.shipping.provider`, not from this option's carrier); whether the
+                    carrier could match one of its rates at all; and what happens when no usable
+                    rate comes back. When the store could not be read we say that, rather than
+                    asserting `manual` — the default is the CORE's, not a fact about this store.
+                  */}
+                  {provider.read ? (
+                    <>
+                      Rates come from this store’s <strong>{provider.name}</strong> integration,
+                      matched on carrier and service.
+                      {carrierCanMatch(carrier, provider.name)
+                        ? ''
+                        : ` A rate from ${provider.name} will not match carrier “${carrier}”, so this option would keep its flat price.`}{' '}
+                    </>
+                  ) : (
+                    <>
+                      This store’s shipping settings could not be read, so which integration would
+                      be asked is unknown.{' '}
+                    </>
+                  )}
+                  {LIVE_FALLBACK_NOTE}
+                </p>
+              ) : null}
+            </div>
             <Button type="submit" size="sm" disabled={pending}>
               Save
             </Button>
@@ -204,6 +381,44 @@ function OptionRow({
             >
               Cancel
             </Button>
+            {pendingSave !== null ? (
+              <div
+                role="group"
+                aria-label={`Confirm the ${label} change`}
+                className="border-line basis-full rounded-md border p-2 text-sm"
+              >
+                <ul className="mb-2 space-y-1">
+                  {pendingSave.changes.map((change) => (
+                    <li key={change.path}>
+                      <span className="font-medium">
+                        {CONFIRM_LABELS[change.path] ?? change.path}
+                      </span>{' '}
+                      →{' '}
+                      <span className="font-mono">{change.to === '' ? 'not set' : change.to}</span>
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={pending}
+                    onClick={() => send(pendingSave.typed, pendingSave.changes)}
+                  >
+                    Yes, save it
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={pending}
+                    onClick={() => setPendingSave(null)}
+                  >
+                    Cancel
+                  </Button>
+                </div>
+              </div>
+            ) : null}
           </form>
         </td>
       ) : (
@@ -234,7 +449,7 @@ function OptionRow({
               variant="secondary"
               disabled={pending}
               aria-label={`${option.is_active ? 'Deactivate' : 'Reactivate'} ${label}`}
-              onClick={() => save({ ...unchanged, is_active: !option.is_active })}
+              onClick={() => setActive(!option.is_active)}
             >
               {option.is_active ? 'Deactivate' : 'Reactivate'}
             </Button>
@@ -250,11 +465,18 @@ function OptionRow({
 export function ShippingOptionsTable({
   storeId,
   options,
+  channels = [],
+  // A table rendered without the store read tells the truth about not knowing.
+  provider = { read: false },
   canManage,
   locale,
 }: {
   storeId: string;
   options: readonly ShippingOption[];
+  /** The store's sales channels, so the channel is picked rather than typed as a uuid. */
+  channels?: readonly SalesChannel[];
+  /** What the page could learn about the store's shipping integration, for the live hints. */
+  provider?: StoreProviderInfo;
   canManage: boolean;
   locale: string;
 }) {
@@ -284,6 +506,8 @@ export function ShippingOptionsTable({
               key={option.id}
               storeId={storeId}
               option={option}
+              channels={channels}
+              provider={provider}
               canManage={canManage}
               locale={locale}
             />
@@ -333,6 +557,16 @@ export function CreateShippingOptionForm({
             currency,
             countries,
             is_active: true,
+            // This form stays the quick one: a flat price on the contract's default carrier, with
+            // no service, every channel and no rules. Carrier, service, channel and the four rules
+            // are edited per option in the table above, where there is room to explain each.
+            carrier: 'manual',
+            service: '',
+            sales_channel_id: '',
+            min_subtotal: '',
+            max_weight_g: '',
+            free_over_subtotal: '',
+            live: false,
           });
           if (result.status === 'success') {
             setDone(
@@ -389,6 +623,16 @@ export function CreateShippingOptionForm({
           {pending ? 'Adding…' : 'Add shipping option'}
         </Button>
       </div>
+      {/*
+        The scope call, said out loud rather than left for someone to discover: this form creates a
+        flat-priced option on the default carrier. Carrier, service, channel and the rules are edited
+        per option in the table above, where each has room to be explained.
+      */}
+      <p className="text-muted sm:col-span-3 text-sm">
+        Creates a flat price on the <code>manual</code> carrier, offered on every channel with no
+        rules. To price from a carrier, or to set a weight limit or a free-shipping threshold, add
+        the option and then <strong>Edit</strong> it in the table above.
+      </p>
       <div className="sm:col-span-3">
         {done !== null && (
           <p role="status" className="text-success text-sm">

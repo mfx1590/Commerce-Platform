@@ -1113,12 +1113,24 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
   testTimeout 15 s; settings contract suite :4217 → :4223 (bi kept 4217; roles was already on 4218);
   test/contract-ports.test.ts guards it; CLAUDE.md load-signature line. Then evaluate Dependabot #956
   (@hookform/resolvers 7) and #955 (ESLint 10): report, do not merge.
+- **#966 MERGE posted (a5d41216, nit 56cda812 folded in). #946 (privacy), 2026-11-25:** branch
+  `admin/phase6-946-search-post` from main de4ee3be. POST-backed search for customers + orders
+  (search-lists.ts actions, useTermSearch hook, DataTable `termSearch`); URL keys exclude q; bulk + export get
+  the effective filters by POST. PermissionRule.relation widened to EffectiveRelation (viewer). Logging
+  evidence: nothing logs query strings (no next logging, no telemetry, no CSP report-uri, ALB without access
+  logs). Catalog / price-list q left in URL (product terms). Mutation-checked (scratchpad mutate-946.cjs).
+- **#970 Fable MERGE; review items folded in 2026-11-26** (merge main; autoComplete off; checkboxes disabled while a search is
+  pending, rather than clearing on every answer, which would break cross-page selection; bulk close re-runs the search;
+  test comment). Gotcha: a form `action` is a transition, so its state commits WITH the awaited answer, not before.
 - **#970 MERGE posted (bb78b97e). #964, 2026-11-26:** branch `admin/phase6-964-activity-owner` from main 9b4de657.
   loadActivity / loadOrderPaymentActivity ask listUsers only for an owner (loadPrincipal inside, cached; mayReadStaffNames
   in src/lib/audit/staff.ts, also used by the customer page). Non-owners: "Staff (<short id>)" via
   AuditLookups.namesWithheld. #891 still OPEN, so the approach stood. Manager reads the diff.
   - Gotcha: a vi.mock factory returning a catch-all Proxy must not answer `then`, or `await import()` hangs forever.
   - Gotcha: backticks inside a bash double-quoted `node -e` are command substitution: write such edits as script files.
+- **#970 build fix, 2026-12-04 (Manager session fourteen):** `search-lists.ts` ('use server') exported a constant, so
+  `next build` failed in CI. Moved to `src/lib/table/search-term.ts`; main merged; new `use-server-exports` test.
+  #966, #973: see the manager. End-of-day state of 2026-11-29 is a local commit (f5036b6b), superseded by this.
 ## Brand D pre-flight (admin side; input for window 10's wave-3 D8 task — brand D = Japan)
 
 Written 2026-11-10 and extended 2026-11-11 for **brand D = Japan** (JPY, ja-JP, ships to JP). Read-only, on
@@ -1486,6 +1498,8 @@ gap); this list replaces them. Each is fixed in the 2.2 PR and pinned by a test 
   first. Window 3 will hit the same thing.
 
 ## Gotchas learned
+- **Run `pnpm --filter @platform/admin build` before pushing any change to a server action, route or page** (manager,
+  2026-12-04). Next's own rules (only async exports from a 'use server' file) are enforced by the build alone.
 - **Run the root `pnpm format:check` before every push** (manager, 2026-11-19): #926 failed CI lint+typecheck only on
   prettier for a CHANGELOG I appended with a node script; lint and typecheck do not run prettier on markdown.
 - (#468, 2026-10-16) A core-only e2e that cannot run locally still has to be read against the
