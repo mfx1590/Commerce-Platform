@@ -48,8 +48,8 @@ vi.mock('@/app/actions/bulk-capture', () => ({
   previewBulkCaptureAction: vi.fn(),
 }));
 
-const { searchCustomersAction, searchOrdersAction, MAX_SEARCH_TERM } =
-  await import('@/app/actions/search-lists');
+const { searchCustomersAction, searchOrdersAction } = await import('@/app/actions/search-lists');
+const { MAX_SEARCH_TERM } = await import('@/lib/table/search-term');
 const { LIST_SEARCH_PERMISSIONS } = await import('@/lib/table/search-permissions');
 const { CustomersTable } = await import('@/app/(store)/[storeId]/customers/customers-table');
 const { OrdersTable } = await import('@/app/(store)/[storeId]/orders/orders-table');
@@ -402,7 +402,8 @@ describe('the orders table: the term reaches export and bulk only by POST', () =
     );
     answer({ ok: true, status: 200, data: { page: 1, limit: 20, total: 1, items: [order()] } });
     expect(await screen.findByText('jane@example.com')).toBeInTheDocument();
-    expect(screen.queryByText('1 row selected')).toBeNull();
+    // The reset is an effect of the new filters, so it lands just after the rows do.
+    await waitFor(() => expect(screen.queryByText('1 row selected')).toBeNull());
     await waitFor(() =>
       expect(
         screen.getByRole('checkbox', { name: /Select all 1 rows on this page/ }),

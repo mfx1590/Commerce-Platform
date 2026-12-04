@@ -23,6 +23,7 @@ import {
   type TableQuery,
   type TableQueryDefaults,
 } from '@/lib/table/query-state';
+import { MAX_SEARCH_TERM } from '@/lib/table/search-term';
 import {
   CUSTOMERS_TABLE_DEFAULTS,
   CUSTOMER_URL_FILTER_KEYS,
@@ -45,9 +46,6 @@ export interface SearchPage<T> {
   rows: T[];
   total: number;
 }
-
-/** Longer than any email, name or order number; a pasted document is not a search. */
-export const MAX_SEARCH_TERM = 200;
 
 function normaliseTerm(term: unknown): string | null {
   if (typeof term !== 'string') return null;

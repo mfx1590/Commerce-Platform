@@ -188,13 +188,9 @@ describe('nothing is asked that would be refused', () => {
 
   it('a store admin: the trail adds no staff lookup of its own, and shows a short id', async () => {
     render(await page());
-    // `listUsers` is `owner` on organization:hq, so asking as a store admin is a certain 403. The
-    // trail does not ask. The ONE call here is the Activity panel's `loadActivity` (#896), which
-    // asks unconditionally and is written to survive the refusal — pre-existing, and the reason
-    // this asserts a count rather than zero. Every non-owner therefore pays one refused request
-    // per detail page view; gating it would mean threading the principal into `loadActivity`,
-    // which is a change to four pages and not this PR's.
-    expect(api.listUsers).toHaveBeenCalledTimes(1);
+    // `listUsers` is `owner` on organization:hq, so asking as a store admin is a certain 403. Neither the
+    // trail nor, since #964, the Activity panel asks: no staff lookup at all on this page.
+    expect(api.listUsers).not.toHaveBeenCalled();
     const table = screen.getByRole('table', { name: 'Data export requests' });
     expect(within(table).getByText(`Staff (${ASKER.slice(0, 8)})`)).toBeTruthy();
   });
