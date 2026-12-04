@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState, useTransition } from 'react';
+import { useId, useState, useTransition } from 'react';
 import { ActionRefusal } from '@/components/states/action-refusal';
 import { Button } from '@/components/ui/button';
 import type { AdminComponents } from '@/lib/api/admin-client';
@@ -26,19 +26,32 @@ interface Failure {
  * changed in between (another edit, a publish) saves nothing. Categories are chosen by name. The
  * channel mapping overrides are kept exactly as they are (shown, not edited here).
  */
-export function FeedEditor({
-  feed,
-  currencies,
-  locales,
-  categories,
-  save,
-}: {
+export function FeedEditor(props: FeedEditorProps) {
+  const [saved, setSaved] = useState(false);
+  // Remounted on every new `updated_at` (as #675 does for the product form). The stale check sends
+  // the `updated_at` of what the form SHOWS: if the form kept its typed values across a refresh of
+  // the page (a save, a launch, a publish), the old values would travel with the new `updated_at`
+  // and overwrite whatever changed in between. "Saved." lives here, so it survives the remount.
+  return <FeedForm key={props.feed.updated_at} {...props} saved={saved} onSaved={setSaved} />;
+}
+
+interface FeedEditorProps {
   feed: ProductFeed;
   currencies: readonly string[];
   locales: readonly string[];
   categories: readonly { id: string; name: string }[];
   save: (renderedUpdatedAt: string, body: ProductFeedInput) => Promise<ActionResult<ProductFeed>>;
-}) {
+}
+
+function FeedForm({
+  feed,
+  currencies,
+  locales,
+  categories,
+  save,
+  saved,
+  onSaved,
+}: FeedEditorProps & { saved: boolean; onSaved: (saved: boolean) => void }) {
   const router = useRouter();
   const current = feedInputOf(feed);
   const filters = (current.filters ?? {}) as {
@@ -46,19 +59,25 @@ export function FeedEditor({
     tags?: string[];
     in_stock_only?: boolean;
   };
+  const statusId = useId();
+  const statusProblemId = useId();
   const [pending, startTransition] = useTransition();
   const [name, setName] = useState(current.name);
   const [channel, setChannel] = useState(current.channel);
   const [locale, setLocale] = useState(current.locale);
   const [currency, setCurrency] = useState(current.currency);
-  // The feed's real status, `error` included (#974 review): an errored feed is not shown as a draft,
-  // and its status is sent only when someone picks another one (`error` is set by publishing only).
+  // The feed's real status, `error` included (#974 review). `error` is set by publishing only: the
+  // core refuses it in a save, and writes `draft` when a save leaves the status out. So an errored
+  // feed is not saved until someone chooses the status it should have.
   const [status, setStatus] = useState<string>(feed.status);
+  const statusProblem =
+    status === 'error'
+      ? 'Choose the status this feed should have: the core cannot keep “error” on a save.'
+      : undefined;
   const [categoryIds, setCategoryIds] = useState<string[]>(filters.category_ids ?? []);
   const [tags, setTags] = useState((filters.tags ?? []).join(', '));
   const [inStockOnly, setInStockOnly] = useState(filters.in_stock_only === true);
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [saved, setSaved] = useState(false);
   const nameProblem = name.trim() === '' ? 'A name is needed.' : undefined;
   const unknownCategories = categoryIds.filter((id) => !categories.some((c) => c.id === id));
   const mapping = Object.entries(current.mapping ?? {});
@@ -70,16 +89,14 @@ export function FeedEditor({
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (pending || nameProblem !== undefined) return;
+        if (pending || nameProblem !== undefined || statusProblem !== undefined) return;
         const body: ProductFeedInput = {
           ...current,
           name: name.trim(),
           channel,
           locale,
           currency,
-          ...(status === 'error'
-            ? {}
-            : { status: status as NonNullable<ProductFeedInput['status']> }),
+          status: status as NonNullable<ProductFeedInput['status']>,
           // Unknown keys of the filters object are kept; the three edited here are replaced.
           filters: {
             ...(current.filters ?? {}),
@@ -89,11 +106,11 @@ export function FeedEditor({
           },
         };
         setFailure(null);
-        setSaved(false);
+        onSaved(false);
         startTransition(async () => {
           const result = await save(feed.updated_at, body);
           if (result.status === 'success') {
-            setSaved(true);
+            onSaved(true);
             router.refresh();
             return;
           }
@@ -133,21 +150,32 @@ export function FeedEditor({
             ))}
           </select>
         </label>
-        <label className="flex flex-col gap-1 text-sm">
-          <span>Status</span>
+        {/* The problem sits outside the label, so the field's name stays "Status". */}
+        <div className="flex flex-col gap-1 text-sm">
+          <label htmlFor={statusId}>Status</label>
           <select
+            id={statusId}
+            aria-invalid={statusProblem !== undefined}
+            aria-describedby={statusProblem === undefined ? undefined : statusProblemId}
             value={status}
             onChange={(e) => setStatus(e.currentTarget.value)}
             className={control}
           >
             {feed.status === 'error' && (
-              <option value="error">error — the last publish failed (kept unless changed)</option>
+              <option value="error">
+                error — the last publish failed; choose a status to save
+              </option>
             )}
             <option value="draft">draft</option>
             <option value="active">active</option>
             <option value="paused">paused</option>
           </select>
-        </label>
+          {(failure?.fields['status'] ?? statusProblem) !== undefined && (
+            <span id={statusProblemId} role="alert" className="text-danger text-xs">
+              {failure?.fields['status'] ?? statusProblem}
+            </span>
+          )}
+        </div>
         <label className="flex flex-col gap-1 text-sm">
           <span>Locale</span>
           <select
@@ -261,7 +289,11 @@ export function FeedEditor({
         Saving changes the definition; the published file changes on the next publish.
       </p>
       <div className="flex items-center gap-3">
-        <Button type="submit" size="sm" disabled={pending || nameProblem !== undefined}>
+        <Button
+          type="submit"
+          size="sm"
+          disabled={pending || nameProblem !== undefined || statusProblem !== undefined}
+        >
           {pending ? 'Saving…' : 'Save feed'}
         </Button>
         {saved && (

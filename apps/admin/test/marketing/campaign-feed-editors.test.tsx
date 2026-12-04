@@ -4,7 +4,7 @@
  * rendered with; the budget goes in minor units of its currency; delete waits for the typed name;
  * the feed editor keeps the mapping and unknown filter keys; the attribution window goes to the URL.
  */
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -268,7 +268,9 @@ describe('#974 review: a feed in error', () => {
     updated_at: '2026-11-20T10:00:00Z',
   } as unknown as AdminComponents['ProductFeed'];
 
-  it('shows the error status (not "draft") and does not send a status unless one is picked', async () => {
+  // The core writes `draft` when a save leaves the status out, and refuses `error`: there is no save
+  // that keeps it, so none is made until someone chooses.
+  it('is shown as "error" and is not saved until a status is chosen', async () => {
     const user = userEvent.setup();
     const save = vi.fn().mockResolvedValue({ status: 'success', data: {} });
     render(
@@ -280,12 +282,78 @@ describe('#974 review: a feed in error', () => {
         save={save}
       />,
     );
+    const status = screen.getByLabelText('Status');
+    expect(status).toHaveValue('error');
+    expect(within(status).getByRole('option', { selected: true })).toHaveTextContent(
+      'error — the last publish failed; choose a status to save',
+    );
+    expect(status).toHaveAccessibleDescription(/Choose the status this feed should have/);
+    expect(screen.getByRole('button', { name: 'Save feed' })).toBeDisabled();
+    // Enter in a field submits the form past the button: still nothing saved.
+    fireEvent.submit(screen.getByRole('form', { name: 'Edit feed' }));
+    expect(save).not.toHaveBeenCalled();
+
+    await user.selectOptions(status, 'paused');
+    expect(screen.queryByText(/Choose the status this feed should have/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save feed' }));
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]![1]).toMatchObject({ status: 'paused' });
+  });
+});
+
+describe('the page refreshes under an open form (a launch, a publish, a save)', () => {
+  // The stale check is only as good as the pair it sends: values and `updated_at` from ONE read.
+  it('campaign: the form shows the new record, so old values never travel with a new updated_at', async () => {
+    const user = userEvent.setup();
+    const save = vi.fn().mockResolvedValue({ status: 'success', data: CAMPAIGN });
+    const ui = (campaign: typeof CAMPAIGN) => (
+      <CampaignEditor
+        campaign={campaign}
+        currencies={['EUR']}
+        promotions={[]}
+        segments={[]}
+        save={save}
+      />
+    );
+    const { rerender } = render(ui(CAMPAIGN));
+    rerender(
+      ui({ ...CAMPAIGN, name: 'Renamed by a colleague', updated_at: '2026-11-20T10:05:00Z' }),
+    );
+    expect(screen.getByLabelText('Name')).toHaveValue('Renamed by a colleague');
+    await user.click(screen.getByRole('button', { name: 'Save campaign' }));
+    expect(save.mock.calls[0]![0]).toBe('2026-11-20T10:05:00Z');
+    expect(save.mock.calls[0]![1]).toMatchObject({ name: 'Renamed by a colleague' });
+    // "Saved." survives the remount the save itself causes.
+    rerender(ui({ ...CAMPAIGN, updated_at: '2026-11-20T10:06:00Z' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Saved.');
+  });
+
+  it('feed: a publish that failed while the form was open shows as error and holds Save', () => {
+    const feed = {
+      id: 'f3',
+      name: 'Meta',
+      channel: 'meta',
+      locale: 'en-GB',
+      currency: 'EUR',
+      status: 'active',
+      filters: {},
+      mapping: {},
+      updated_at: '2026-11-20T10:00:00Z',
+    } as unknown as AdminComponents['ProductFeed'];
+    const ui = (f: typeof feed) => (
+      <FeedEditor
+        feed={f}
+        currencies={['EUR']}
+        locales={['en-GB']}
+        categories={[]}
+        save={vi.fn()}
+      />
+    );
+    const { rerender } = render(ui(feed));
+    expect(screen.getByRole('button', { name: 'Save feed' })).toBeEnabled();
+    rerender(ui({ ...feed, status: 'error', updated_at: '2026-11-20T10:05:00Z' }));
     expect(screen.getByLabelText('Status')).toHaveValue('error');
-    await user.click(screen.getByRole('button', { name: 'Save feed' }));
-    expect(save.mock.calls[0]![1]).not.toHaveProperty('status');
-    await user.selectOptions(screen.getByLabelText('Status'), 'paused');
-    await user.click(screen.getByRole('button', { name: 'Save feed' }));
-    expect(save.mock.calls[1]![1]).toMatchObject({ status: 'paused' });
+    expect(screen.getByRole('button', { name: 'Save feed' })).toBeDisabled();
   });
 });
 

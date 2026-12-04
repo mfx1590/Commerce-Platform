@@ -58,13 +58,18 @@ function Field({
  * back exactly as it was (#963). The budget is typed in major units and sent in minor units of the
  * chosen currency. Promotion and segment are chosen by name.
  */
-export function CampaignEditor({
-  campaign,
-  currencies,
-  promotions,
-  segments,
-  save,
-}: {
+export function CampaignEditor(props: CampaignEditorProps) {
+  const [saved, setSaved] = useState(false);
+  // Remounted on every new `updated_at` (as #675 does for the product form). The stale check sends
+  // the `updated_at` of what the form SHOWS: if the form kept its typed values across a refresh of
+  // the page (a save, a launch, a publish), the old values would travel with the new `updated_at`
+  // and overwrite whatever changed in between. "Saved." lives here, so it survives the remount.
+  return (
+    <CampaignForm key={props.campaign.updated_at} {...props} saved={saved} onSaved={setSaved} />
+  );
+}
+
+interface CampaignEditorProps {
   campaign: Campaign;
   /**
    * The store's currencies: a newly chosen budget currency is one of them (#974 review). null =
@@ -74,7 +79,17 @@ export function CampaignEditor({
   promotions: readonly { id: string; name: string }[];
   segments: readonly { id: string; name: string }[];
   save: (renderedUpdatedAt: string, body: CampaignInput) => Promise<ActionResult<Campaign>>;
-}) {
+}
+
+function CampaignForm({
+  campaign,
+  currencies,
+  promotions,
+  segments,
+  save,
+  saved,
+  onSaved,
+}: CampaignEditorProps & { saved: boolean; onSaved: (saved: boolean) => void }) {
   const router = useRouter();
   const current = campaignInputOf(campaign);
   const [pending, startTransition] = useTransition();
@@ -103,7 +118,6 @@ export function CampaignEditor({
   const [promotionId, setPromotionId] = useState(current.promotion_id ?? '');
   const [segmentId, setSegmentId] = useState(current.segment_id ?? '');
   const [failure, setFailure] = useState<Failure | null>(null);
-  const [saved, setSaved] = useState(false);
 
   const startsAt = scheduleValue(current.starts_at ?? null, opened.starts, starts);
   const endsAt = scheduleValue(current.ends_at ?? null, opened.ends, ends);
@@ -157,11 +171,11 @@ export function CampaignEditor({
           segment_id: segmentId === '' ? null : segmentId,
         };
         setFailure(null);
-        setSaved(false);
+        onSaved(false);
         startTransition(async () => {
           const result = await save(campaign.updated_at, body);
           if (result.status === 'success') {
-            setSaved(true);
+            onSaved(true);
             router.refresh();
             return;
           }
