@@ -275,7 +275,7 @@ describe('the actions', () => {
         m.ruleFields(rule()),
         draft(),
       ),
-      await actions.publishRulesAction(STORE),
+      await actions.publishRulesAction(STORE, []),
       await actions.bulkRulesAction(
         STORE,
         { mode: 'rows', ids: ['30000000-0000-4000-8000-000000000501'] },
@@ -311,12 +311,13 @@ describe('the actions', () => {
   });
 
   it('publish: no index (409) says nothing was published; no answer (5xx) says it may or may not be', async () => {
+    api.listMerchandisingRules.mockResolvedValue({ ok: true, status: 200, data: { items: [] } });
     api.publishMerchandisingRules.mockResolvedValueOnce({
       ok: false,
       status: 409,
       error: { code: 'conflict', message: 'no search credentials' },
     });
-    expect(await actions.publishRulesAction(STORE)).toMatchObject({
+    expect(await actions.publishRulesAction(STORE, [])).toMatchObject({
       formError: expect.stringContaining('Nothing was published'),
     });
     api.publishMerchandisingRules.mockResolvedValueOnce({
@@ -324,7 +325,7 @@ describe('the actions', () => {
       status: 502,
       error: { code: 'upstream', message: 'bad gateway' },
     });
-    expect(await actions.publishRulesAction(STORE)).toMatchObject({
+    expect(await actions.publishRulesAction(STORE, [])).toMatchObject({
       formError: expect.stringContaining('may or may not have the rules'),
     });
   });
@@ -344,7 +345,7 @@ describe('the actions', () => {
       status: 200,
       data: { items: [live] },
     }));
-    const result = await actions.publishRulesAction(STORE);
+    const result = await actions.publishRulesAction(STORE, m.publishShown([live], new Date()));
     expect(result).toMatchObject({
       status: 'success',
       data: { mismatch: null, rows: [{ id: live.id, outcome: 'published' }] },
@@ -357,12 +358,14 @@ describe('the actions', () => {
       status: 200,
       data: { index: 'i', published: 3, skipped: 0 },
     });
-    api.listMerchandisingRules.mockResolvedValue({
-      ok: false,
-      status: 503,
-      error: { code: 'x', message: 'unavailable' },
-    });
-    expect(await actions.publishRulesAction(STORE)).toMatchObject({
+    api.listMerchandisingRules
+      .mockResolvedValueOnce({ ok: true, status: 200, data: { items: [] } })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        error: { code: 'x', message: 'unavailable' },
+      });
+    expect(await actions.publishRulesAction(STORE, [])).toMatchObject({
       status: 'success',
       data: { rows: [], mismatch: expect.stringContaining('the result per rule is not known') },
     });
@@ -563,6 +566,58 @@ describe('what a save changes, in names', () => {
     [{}, []],
   ])('%j', (over, lines) => {
     expect(m.ruleChanges(before, { ...before, ...over }, name)).toEqual(lines);
+  });
+});
+
+describe('a publish is bound to what was shown', () => {
+  const a = rule({ id: '30000000-0000-4000-8000-000000000531', buries: [P3] });
+  const b = rule({ id: '30000000-0000-4000-8000-000000000532', enabled: false });
+  const shown = () => m.publishShown([a, b], new Date());
+  const refusedFor = async (items: unknown[], sent: unknown = shown()) => {
+    api.listMerchandisingRules.mockResolvedValue(ok({ items }));
+    expect(await actions.publishRulesAction(STORE, sent as never)).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining('not the ones you were shown'),
+    });
+    expect(api.publishMerchandisingRules).not.toHaveBeenCalled();
+  };
+
+  it('refused when a rule was added, deleted or changed, or started or ended, since', async () => {
+    await refusedFor([a, b, rule({ id: '30000000-0000-4000-8000-000000000533' })]);
+    await refusedFor([a]);
+    await refusedFor([{ ...a, buries: [P3, P2] }, b]);
+    await refusedFor([a, { ...b, enabled: true }]);
+    const starts = new Date(Date.now() - 60_000);
+    const due = { ...a, starts_at: starts.toISOString() };
+    // Shown while it was still ahead; it has started since, so it would go out unasked.
+    await refusedFor([due, b], m.publishShown([due, b], new Date(starts.getTime() - 60_000)));
+  });
+
+  it('refused for a confirmation that is missing, doubled or not a list', async () => {
+    for (const sent of [null, [], 'all', [null, null], [shown()[0], shown()[0]]]) {
+      await refusedFor([a, b], sent);
+    }
+  });
+
+  it('goes through when only the publish stamps and the list order moved', async () => {
+    api.publishMerchandisingRules.mockResolvedValue(ok({ index: 'i', published: 1, skipped: 1 }));
+    api.listMerchandisingRules.mockResolvedValue(
+      ok({ items: [b, { ...a, updated_at: '2026-12-04T10:00:01Z' }] }),
+    );
+    expect(await actions.publishRulesAction(STORE, shown())).toMatchObject({ status: 'success' });
+    expect(api.publishMerchandisingRules).toHaveBeenCalledTimes(1);
+  });
+
+  it('rules that cannot be read first: nothing is published', async () => {
+    api.listMerchandisingRules.mockResolvedValue({
+      ok: false,
+      status: 503,
+      error: { code: 'x', message: 'down' },
+    });
+    expect(await actions.publishRulesAction(STORE, shown())).toMatchObject({
+      formError: expect.stringContaining('Nothing was published'),
+    });
+    expect(api.publishMerchandisingRules).not.toHaveBeenCalled();
   });
 });
 

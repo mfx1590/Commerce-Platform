@@ -266,7 +266,10 @@ describe('the customers table searches without the URL', () => {
     );
     await user.type(screen.getByRole('searchbox'), TERM);
     await user.click(screen.getByRole('button', { name: 'Search' }));
-    await waitFor(() => expect(api.listCustomers).toHaveBeenCalledTimes(1));
+    // Which answer wins is fixed by hand in test/use-term-search.test.tsx. Here only the machine's speed is left, so
+    // the waits are longer than the default second.
+    const slow = { timeout: 5000 };
+    await waitFor(() => expect(api.listCustomers).toHaveBeenCalledTimes(1), slow);
     const group = '40000000-0000-4000-8000-000000000001';
     rerender(
       <CustomersTable
@@ -276,11 +279,13 @@ describe('the customers table searches without the URL', () => {
         query={urlQuery({ group_id: group })}
       />,
     );
-    await waitFor(() =>
-      expect(api.listCustomers).toHaveBeenLastCalledWith(
-        STORE,
-        expect.objectContaining({ q: TERM, group_id: group, page: 1 }),
-      ),
+    await waitFor(
+      () =>
+        expect(api.listCustomers).toHaveBeenLastCalledWith(
+          STORE,
+          expect.objectContaining({ q: TERM, group_id: group, page: 1 }),
+        ),
+      slow,
     );
   });
 

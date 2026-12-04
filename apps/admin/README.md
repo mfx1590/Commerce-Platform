@@ -1546,6 +1546,10 @@ It is **never written to the URL**, so it doesn't land in browser history or in 
 - **Everything else stays in the URL:** group, statuses, dates, page size and sort, as before. Changing one of
   them while a term is active re-runs the search from page 1.
 - **Within a search:** paging, page size and sorting re-run the action (`useTermSearch`), never `router.push`.
+- **A filter that changes while a search is in flight** is searched for, and only its rows stay. The search box is a
+  form action, so React commits the term together with the first answer: `useTermSearch` goes by the search last
+  **asked for** (a ref), not by `term`. While a search runs the rows are dimmed and can't be ticked.
+  `test/use-term-search.test.tsx` holds every answer and releases it by hand; don't test this with timing.
 - **Bulk Cancel and CSV export get the term** in their POST bodies, so "all matching" and the file mean the
   searched set, not the whole list.
 - **A reload drops the term.** The page says so: "Search terms aren't kept in the address, so they don't land
@@ -1584,3 +1588,7 @@ the core was fixed: change the screen's words too.
 - **No ranked preview** (#990) and no history (#988): the core has neither. "What this save changes" is a diff of the
   rule.
 - **"Query contains" is never in the address** (as #946); a reload clears it.
+- **A publish is bound to what was shown.** The dialog names every rule that goes out, the products each one hides,
+  and every rule that does NOT go out with the reason. It sends that list (per rule the six fields and the state);
+  the action reads the rules again and publishes nothing when the set, a field or a state differs, for example because
+  a rule started meanwhile. A change between that read and the publish is not caught: the API takes no list.

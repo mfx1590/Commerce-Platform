@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import {
   filterRules,
   publishPreview,
+  publishShown,
   RULE_STATE_LABEL,
   RULES_CSV_HEADER,
   ruleCsvRow,
@@ -267,7 +268,13 @@ export function RulesScreen({
       )}
 
       {canAdmin && (
-        <PublishPanel storeId={storeId} rules={rules} now={now} categoryNames={categoryNames} />
+        <PublishPanel
+          storeId={storeId}
+          rules={sortRules(rules, categoryNames)}
+          now={now}
+          categoryNames={categoryNames}
+          productNames={productNames}
+        />
       )}
 
       {canAdmin && selection.mode === 'rows' && selection.ids.size > 0 && (
@@ -391,16 +398,30 @@ export function RulesScreen({
   );
 }
 
+/** Why a rule is left out of a publish made now. */
+function leftOut(rule: MerchandisingRule, state: RuleState): string {
+  if (state === 'scheduled')
+    return `starts ${utcLabel(rule.starts_at)}: NOT in this publish. Publish again after it starts.`;
+  if (state === 'ended') return `ended ${utcLabel(rule.ends_at)}`;
+  return 'disabled';
+}
+
+/**
+ * Publish, confirmed against the list it shows: every rule by name, the products each one hides, and every
+ * rule that does NOT go out. What was shown is sent along, and the action refuses when it is no longer true.
+ */
 function PublishPanel({
   storeId,
   rules,
   now,
   categoryNames,
+  productNames,
 }: {
   storeId: string;
   rules: readonly MerchandisingRule[];
   now: Date;
   categoryNames: Readonly<Record<string, string>>;
+  productNames: Readonly<Record<string, string>>;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
@@ -412,6 +433,8 @@ function PublishPanel({
   } | null>(null);
   const preview = publishPreview(rules, now);
   const never = rules.filter((rule) => rule.published_at === null).length;
+  const goesOut = rules.filter((rule) => ruleState(rule, now) === 'live');
+  const stays = rules.filter((rule) => ruleState(rule, now) !== 'live');
   const labels = Object.fromEntries(
     rules.map((rule) => [rule.id, scopeLabel(rule.scope, categoryNames)]),
   );
@@ -432,14 +455,39 @@ function PublishPanel({
         )}
       </div>
       {asking && (
-        <div
-          role="alertdialog"
-          aria-label="Publish to search?"
-          className="flex flex-wrap items-center gap-2 text-sm"
-        >
+        <div role="alertdialog" aria-label="Publish to search?" className="space-y-2 text-sm">
           <p className="font-medium">
             Replace the index&apos;s rules with these {preview.live}? Deleted rules leave the index.
           </p>
+          <ul aria-label="Goes out" className="max-h-64 list-disc space-y-1 overflow-y-auto pl-5">
+            {goesOut.map((rule) => (
+              <li key={rule.id}>
+                {labels[rule.id]}
+                {rule.buries.length > 0 && (
+                  <span className="text-warning">
+                    {' '}
+                    — hidden from this search:{' '}
+                    {rule.buries.map((id) => productNames[id] ?? id).join(', ')}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+          {stays.length > 0 && (
+            <>
+              <p className="font-medium">Not in this publish:</p>
+              <ul
+                aria-label="Not in this publish"
+                className="text-muted max-h-40 list-disc space-y-1 overflow-y-auto pl-5"
+              >
+                {stays.map((rule) => (
+                  <li key={rule.id}>
+                    {labels[rule.id]}: {leftOut(rule, ruleState(rule, now))}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <Button
             size="sm"
             disabled={pending}
@@ -450,7 +498,7 @@ function PublishPanel({
               startTransition(async () => {
                 let result: Awaited<ReturnType<typeof publishRulesAction>>;
                 try {
-                  result = await publishRulesAction(storeId);
+                  result = await publishRulesAction(storeId, publishShown(rules, now));
                 } catch {
                   setFailure({
                     message:
@@ -462,6 +510,8 @@ function PublishPanel({
                 setAsking(false);
                 if (result.status !== 'success') {
                   setFailure({ message: result.formError, refusal: result.refusal });
+                  // The list may be out of date: show the one the next confirmation will be about.
+                  router.refresh();
                   return;
                 }
                 setReport(result.data);
