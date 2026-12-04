@@ -2,11 +2,13 @@ import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { EmptyPanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { SelectFilter } from '@/components/table/url-filters';
-import { listCustomerGroups, listCustomers } from '@/lib/api/admin';
+import { listCustomerGroups, listCustomers, listPriceLists } from '@/lib/api/admin';
 import { forCustomerRows } from '@/lib/customers/projection';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
+import { mayAdministerCustomer } from '@/lib/customers/permissions';
+import { loadPrincipal } from '@/lib/principal';
 import { CustomersTable } from './customers-table';
-import { CUSTOMERS_TABLE_DEFAULTS, CUSTOMER_FILTER_KEYS } from './customers-table.config';
+import { CUSTOMERS_TABLE_DEFAULTS, CUSTOMER_URL_FILTER_KEYS } from './customers-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,11 +42,30 @@ export default async function CustomersPage({
     if (typeof value === 'string') search.set(key, value);
   }
 
-  const query = parseTableQuery(search, CUSTOMER_FILTER_KEYS, CUSTOMERS_TABLE_DEFAULTS);
-  const [result, groups] = await Promise.all([
+  // `CUSTOMER_URL_FILTER_KEYS` is #946's: the search term is never one of them (it stays in memory).
+  const query = parseTableQuery(search, CUSTOMER_URL_FILTER_KEYS, CUSTOMERS_TABLE_DEFAULTS);
+  /*
+   * `listPriceLists` is read for one sentence in the bulk confirmation: a group that a price list
+   * is scoped to changes what those customers PAY, and that belongs in the question rather than in
+   * a surprise afterwards. It is `viewer`, so every reader of this page may ask, and a failure is
+   * not fatal — the dialog simply says less.
+   */
+  const [result, groups, principal, priceLists] = await Promise.all([
     listCustomers(storeId, toContractQuery(query, { sortable: true })),
     listCustomerGroups(storeId),
+    loadPrincipal(),
+    listPriceLists(storeId),
   ]);
+  const canAssignGroup = principal.ok && mayAdministerCustomer(principal.data, storeId);
+  const groupsWithPriceList = priceLists.ok
+    ? [
+        ...new Set(
+          priceLists.data.items
+            .map((list) => list.customer_group_id)
+            .filter((id): id is string => typeof id === 'string'),
+        ),
+      ]
+    : [];
 
   const groupOptions = groups.ok
     ? groups.data.items.map((group) => ({ value: group.id, label: group.name }))
@@ -77,6 +98,8 @@ export default async function CustomersPage({
             )}
           </div>
           <CustomersTable
+            canAssignGroup={canAssignGroup}
+            groupsWithPriceList={groupsWithPriceList}
             storeId={storeId}
             groupNames={groupNames}
             rows={result.ok ? forCustomerRows(result.data.items) : []}

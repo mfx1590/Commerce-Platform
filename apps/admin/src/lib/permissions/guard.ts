@@ -25,10 +25,12 @@ import { PROMOTION_PERMISSIONS } from '../promotions/permissions';
 import type { Principal } from '../nav/navigation';
 import { loadPrincipal } from '../principal';
 import { ROLES_PERMISSIONS } from '../roles/permissions';
+import { LIST_SEARCH_PERMISSIONS } from '../table/search-permissions';
 import { REGISTRY_PERMISSIONS } from '../settings';
 import { SHIPPING_PERMISSIONS } from '../shipping-options';
 import { TAX_PERMISSIONS } from '../tax-rates';
 import { WAREHOUSE_PERMISSIONS } from '../warehouse/permissions';
+import { ADMIN_BULK_PERMISSIONS } from '../table/bulk-permissions';
 import { holds, ruleObject, type PermissionRule } from './rules';
 
 const OPERATIONS = {
@@ -43,7 +45,10 @@ const OPERATIONS = {
   ...CUSTOMER_PERMISSIONS,
   ...PRICING_PERMISSIONS,
   ...PROMOTION_PERMISSIONS,
+  ...LIST_SEARCH_PERMISSIONS,
   ...MARKETING_PERMISSIONS,
+  // The admin's own bulk rules, stricter than the operations they call and pinned as such.
+  ...ADMIN_BULK_PERMISSIONS,
 } satisfies Record<string, PermissionRule>;
 
 export type GuardedOperation = keyof typeof OPERATIONS;

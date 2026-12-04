@@ -330,6 +330,312 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## In progress — #870 item 2, the last two bulk actions (2026-12-04)
+
+Branch `integration/admin-bulk-group-promotions` from main `28acebe3`. PR 1 of two (PR 2 is the Roles / Warehouse / Finance table migration;
+Marketing is window 3's until D3, BI and the variants panel later).
+
+Came out of my own wave 1 audit (#870 comment 12-04): items 1, 3, 4, 5, 7, 8 are delivered, item 6
+is in flight, and **item 2 was the half-done one** — bulk/filters/page-size/CSV landed on Orders and
+Catalog, but the two the issue also named, customer-group assignment and promotion enable/disable,
+were never built. Both approved by the manager with two decisions of their own.
+
+### The decision worth remembering: stricter than the contract, said out loud
+
+`updateCustomer` is **`support`** in the yaml. Bulk group assignment is gated at **`store_admin`**
+anyway (the manager's call): a customer group selects price lists and promotions, so moving up to
+500 customers is a pricing decision, not a support edit. One customer's group stays `support` on the
+detail page.
+
+That is only honest if it is **visible and pinned**, so:
+
+- the list says it instead of hiding the control ("Bulk assignment needs store admin, because a
+  group decides which price lists and promotions apply. You can still change one customer's group on
+  their own page.") — hiding it leaves a support reader wondering why the detail page can do more;
+- the rule lives in `src/lib/table/bulk-permissions.ts` with its reason, and is **not** an
+  `operationId` — the test asserts the key is absent from `admin-api.yaml`, so nobody "fixes" the
+  yaml pin by adding it, and asserts the bulk relation **implies** the operation's own relation.
+  **Stricter is allowed; looser would be a promise the server will not keep.**
+
+### What the research changed before any code
+
+- **Promotions have no boolean.** `PromotionPatch.status` is `active | draft | disabled`, so Enable
+  sends `active`, Disable `disabled`, and a draft becoming active is reported as "Draft → active."
+- **`Promotion.status` has no `expired`**, so a promotion whose window has passed reads "active" and
+  discounts nothing. The per-row result names the date it ended (or starts).
+- **An erased customer is marked in the schema** (`Customer.status` includes `erased`), so the skip
+  is read from the list row — nothing opens a record belonging to someone who asked to be forgotten.
+- **A price list points at a group, not the other way round** (`PriceList.customer_group_id`), so
+  "this group has a price list" means asking `listPriceLists` — which is `viewer`, so any reader of
+  the page may.
+
+### Three things that bit, all of them recorded lessons
+
+1. The table is a **client component**, so importing the new server action broke two existing test
+   files ("This module cannot be imported from a Client Component module") until they mocked
+   `@/app/actions/bulk-customers` — the same boundary as #968's `cardValues` and #977's
+   `carrierCanMatch`, third time in three PRs.
+
+   And then a FOURTH shape of the same rule, caught only by `next build`: **every export of a
+   `'use server'` module must be an async function.** My synchronous `windowNote` helper sat in
+   `app/actions/bulk-promotions.ts`, type-checked, passed all 1932 unit tests, and failed the build
+   with "Server Actions must be async functions". Moved to `src/lib/promotions/window.ts`.
+   **The rule to carry: a pure helper never lives in a file with a boundary directive — not
+   `'use client'`, not `'use server'` — and `pnpm --filter @platform/admin build` is the only gate
+   that sees either mistake.**
+2. The customers page now reads `listPriceLists`, which **every test file mocking that page's api
+   needs** — my own recorded lesson, and it still cost a red run.
+3. My hand-written row fixtures did not typecheck against `CustomerRow` / `PromotionRow` (they are
+   branded `ClientSafe` types). Rebuilt with the **real projections** — which is the #977 lesson
+   about fixtures that cannot drift, arriving from the other direction.
+
+### The #999 review, and the pattern in all four findings (2026-12-04)
+
+BLOCK, fixed in one push. Not one of them was a type error or a crash — **every one was something a
+merchant would have discovered and a test would not**:
+
+- the draft count read the current page while ticks survive paging, so a draft ticked on page 1 went
+  live from page 2 silently;
+- the group picker **defaulted to the removal**, so a mis-click was 500 customers losing their group;
+- a wrong group id was 500 refused core calls instead of one refusal before any row;
+- the erased skip existed on the "all matching" path and not on the ticked one — and my comment
+  claimed no record is ever opened, which was true of one path only.
+
+**The lesson: for a bulk action, enumerate the paths (ticked vs all-matching, on-page vs
+off-page) and ask of each one separately what it writes and what it says.** My tests covered each
+rule once, on whichever path was convenient, and that is how three of these four survived 30 green
+tests. The fourth, the picker default, is the same shape in the UI: the dangerous value was the one
+you got by doing nothing.
+
+And the merge of main added a fifth: while #946's term search is active the rows come from a
+different action, so the bulk bar had to send `search.query.filters` (which carries the in-memory
+`q`) rather than the page's. The manager caught that the fix had **no test** — nothing stopped
+someone putting the line back — so there are now two UI tests driving the real table, mutation-
+checked by reverting that one line. **A one-line fix found by a merge still needs the test that
+pins it; "it is obviously right" is how it gets undone.**
+
+Also recorded: a test that asserts inside `if (result.status === 'success')` is green when the
+action FAILED. Use a helper that narrows and throws.
+
+Mutation-checked (each reddens): the already-in-group skip, the erased skip, loosening the bulk rule
+to `support`, the already-in-status skip, the window note, and "Draft → active." flattened.
+## In progress — #977 (item 7 B2), second review round (2026-12-04)
+
+#968 and #971 are **merged**: main carries both settings PRs, and this branch has merged main
+(README and the settings page conflicted; both sides were separate additions and both were kept).
+
+### The bug worth remembering: a fixture that did not have to match
+
+The re-review found that **every Save on the options card silently did nothing**. When the
+(de)activate button got its own action I removed `is_active` from the form's values — and left
+`is_active: z.boolean()` required in `shippingOptionUpdateSchema`. So the action's parse failed on a
+field no input renders, returned `fieldErrors.is_active`, and the screen showed nothing at all.
+
+**Why 1900 tests stayed green:** the action fixture carried `is_active: true` — a field the real
+form does not send — and the screen tests mock the action. Neither side ever exercised the payload
+the form actually produces.
+
+Fixed, and the fix is the lesson: the fixture is now `satisfies OptionFormValues`, so it **cannot**
+carry a field the form does not have, and a test builds the baseline with `optionFormValues(row)`,
+changes one box and asserts the call that reaches the core — nothing hand-written in the payload.
+Mutation-checked: putting `is_active` back reddens 23 tests.
+
+**A fixture that is merely COMPATIBLE with the real payload hides this entire class of bug; one
+that must match it cannot.** Whenever a form's value type changes, the fixture has to be pinned to
+that type, not edited to suit.
+
+Second lesson, smaller: a server action is a public endpoint. `baseline` / `typed` / `confirmed` are
+zod-validated at the boundary now, because a crafted payload reached the money parser as
+`undefined` and answered 500 rather than refusing.
+
+### The live hints, now three statements instead of one guess
+
+Each is said only when it is true: which integration is actually asked (and for `manual` its real
+services `manual_standard` / `manual_express` / `manual_international`, which quote only in EUR,
+GBP and USD); that the provider is **unknown** when the store read failed, instead of asserting the
+core's `manual` default as a fact about this store; and what happens when no usable rate comes back
+(no matching service, carrier outage, unregistered provider name, no warehouse with an address, no
+destination yet → the flat price, with a free-over threshold still applied on top).
+
+The manager **accepted my live + manual pushback**, so there is no refusal — the card informs
+instead. That is the second time reading the reader rather than the doc changed what the UI claims.
+
+### Decisions landing later that touch this work (no action yet)
+
+- **#972** → `shipping.services` will be **deleted** in the core with a migration. My read-only
+  "stored, but has no effect today" line and the drift pin come out when that lands.
+- **#969** → the refund limit becomes a **per-currency map**, so PR A's refunds card and its
+  currency note will need rewriting.
+- **#975** → optional `expected_updated_at`, and **`ShippingOption` gains `updated_at`** — which
+  replaces B2's field-wise baseline comparison with a real version token. Worth doing promptly: the
+  baseline check costs a full re-read per save.
+
+All three are on a core integration branch that has not been started.
+
+## STOPPED for the day (2026-11-29) — what the next session picks up
+
+The owner closed the laptop; the manager asked me to finish the #977 push, record this, and start
+nothing new. **Nothing is in flight: the tree is clean and everything is pushed.**
+
+| PR                           | Head       | State                                                      |
+| ---------------------------- | ---------- | ---------------------------------------------------------- |
+| #968 (item 7 PR A, settings) | `d58c3668` | MERGE posted, in the manager's queue                       |
+| #971 (item 7 PR B, shipping) | `476d1a82` | MERGE posted; base is A's branch, retarget to main when #968 lands |
+| #977 (item 7 B2, options)    | `50ed923d` | review fixes + the hint commit pushed, awaiting the manager's re-review of the delta |
+
+**Next, in order:**
+
+1. the manager re-reviews #977's delta (the four BLOCK items + the held hint commit);
+2. #968 → #971 → #977 through the queue, retargeting #971 when A merges;
+3. then item 7 is done. Nothing of mine is blocked on another window.
+
+**Open with other people:**
+
+- **#972** (window 8): `shipping.services` is parsed and read by nobody — make it narrow, delete it
+  so a write 422s, or document it as reserved. The admin shows a stored value read-only meanwhile
+  and the drift guard fails the day the core starts reading it.
+- **#969** (window 7): `support_refund_limit_minor` is compared with no currency at all.
+- **#967**: the settings paths belong in the yaml; the drift guard reads the core's file until then.
+- **#870 comments**: two specialist gaps for the settings cards (ISO country validation / the
+  `UK` vs `GB` trap, warehouse codes validated nowhere) and three for the options
+  (no version token on `ShippingOption`, carrier/service free text with nothing to pick from, and
+  the live/flat price invisible until a cart prices).
+
+**One thing I did not do and would not without the owner in session:** the manager mentioned
+`fga:seed` after the Docker restart. Nothing in these PRs needs a live run, and a reseed rewrites
+the store every window's live runs resolve against, so it waits for the owner. The rule held.
+
+## In progress — #870 item 7 B2, the shipping-option fields (2026-11-29)
+
+Branch `integration/admin-shipping-option-rules` from **main** `a67574be` (the manager's call: B2
+is its own PR so the Fable reviews stay small and the `live` guard gets its own look). PR B (#971)
+has a MERGE on head `476d1a82`, retargeted to main and queued after #968.
+
+### Research done before touching code (reader-first, after the `shipping.services` lesson)
+
+- **The four `rules` keys are real and read** — `parseRules` in
+  `apps/core/src/modules/shipping/rate-shopping.ts`: `min_subtotal_minor`, `max_weight_g`,
+  `free_over_subtotal_minor`, `live`. Window 8's README documents them; the reader confirms them.
+- **`live` is `r.live === true`, strictly.** `"true"` or `1` is false.
+- **`live: true` without a `service` does nothing at all.** Both `priceOf`
+  (`rules.live && row.service && rates`) and `wantsLive` (`live && row.service`) require the
+  service, so the option silently prices flat and no carrier is even called. **This is the guard.**
+- **Every number goes through `nonNegativeInt`**, which returns null for a non-integer, a negative
+  or a numeric string — so a bad value is **silently ignored**, not refused. The admin must
+  validate, or a merchant sets a threshold that does nothing.
+- **`free_over_subtotal_minor` is applied AFTER live pricing**, so it overrides a carrier rate too:
+  at or above that subtotal the option costs 0.
+- **The thresholds are unambiguously in the OPTION's own currency** — unlike the refund limit
+  (#969). `loadOptions` filters `AND currency = $2`, so a cart only ever sees options in its own
+  currency, and the row carries that currency. So the card formats them with the option's currency,
+  not the store default.
+- **`rules` is REPLACED wholesale**: `rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END`
+  in `registry/shipping-options.ts`, and the column is `additionalProperties: true` in the contract.
+  So a patch that sends `rules` must be a **read-modify-write** of the option's current rules —
+  exactly PR A's settings problem, second surface in the same item.
+- The admin already has the pieces: `src/lib/shipping-options/index.ts` (schemas, permissions,
+  `toShippingOptionPatch`, which already sends only what changed) and
+  `src/components/shipping-options/shipping-option-forms.tsx`, both from #809 / #815.
+
+### The #977 BLOCK, fixed (2026-11-29)
+
+All of it in one push with the held hint commit. **The lesson I want to keep: I fixed a wipe into a
+lost update.** My first deactivate payload left the rules out, so switching an option off erased its
+free-shipping threshold. The fix sent the rules back — read when the page RENDERED — so switching an
+option off then overwrote whatever another admin had changed since. Both bugs have the same root:
+**a payload that means "leave this alone" must not CONTAIN the thing it is leaving alone.** The
+answer is a request that carries only what the click is about (`is_active` has its own action now),
+and for the form, the baseline-versus-re-read refusal instead of a snapshot write.
+
+Also worth keeping: `ShippingOption` has **no version token in the contract at all**, so the
+field-wise baseline comparison is the only concurrency check available to a client. Raised on #870
+as a CONTRACT CHANGE worth making (`updated_at` on the registry entities).
+
+Second time in two PRs that a **pure helper in a client module** bit me: the drift test could not
+import `carrierCanMatch` from the `'use client'` forms file at all ("This module cannot be imported
+from a Client Component module"), which is #968's `cardValues` crash from the other direction. Pure
+helpers go in the pure module, always.
+
+Head 605690ca + the held hint commit 8e2d67d6 (unpushed). One push when all of this is in.
+
+**(1) The lost update, and it is mine.** My fix for "Deactivate must not wipe the rules" created a
+different bug: `unchanged` spreads `...storedRules`, a snapshot taken when the page RENDERED, so
+Deactivate writes those rules back — overwriting anything another admin changed since. Not wiping,
+but still losing. Correct shape, per the manager:
+
+- **Deactivate sends `is_active` only.** Every other field becomes optional in
+  `toShippingOptionPatch`, so the rules are never in that payload. It also unblocks a legacy row
+  whose stored values would not pass today's schema — today such a row cannot even be deactivated.
+- **Save submits the baseline it was shown**, writes only what was typed ≠ that baseline, and the
+  action refuses with "changed since you opened it" when its re-read ≠ the submitted baseline.
+  That is #968's `updated_at` check, done field-wise, because `ShippingOption` carries no version
+  token in the contract at all.
+- README line ~734 and the CHANGELOG currently SAY the deactivate payload carries the rules. Both
+  have to become true again.
+
+**(2) Bound confirmation** (the manager's decision), recomputed in the action exactly like #968:
+`free_over_subtotal` when it is set or lowered (always for 0), and `live` toggled either way.
+Nothing for `min_subtotal` or the weight.
+
+**Cheap nits:** strict weight parse (`Number()` takes `1e3`, ` 12 `, `0x10`); the new fields added
+to the error-field list; the live checkbox flagged in the form when there is no service.
+
+**The one nit I did NOT implement as asked, and the manager has the reasoning: "refuse live +
+manual".** Traced it, and it would
+block a configuration that works. `shop()` resolves the provider from the STORE's
+`settings.shipping.provider` — not the option's `carrier` — and the manual provider DOES return
+rates, from its own `ManualCarrierConfig` price table (a base plus a charge per started kilogram),
+with `carrier: config.carrier`, which defaults to `manual`. `sameCarrier` is a prefix match, so a
+manual rate matches an option whose carrier is `manual`. On the default provider, `live` + `manual`
+therefore gives weight-based pricing instead of the flat price — genuinely different, and the kind
+of thing a merchant would want.
+
+What IS true and worth saying: live pricing only ever asks the **store's** provider, so an option
+whose `carrier` cannot match a rate from that provider silently falls back to its flat price. So
+instead of a refusal, the card names the provider that will actually be asked and warns when the
+option's carrier does not look like it could match. The settings page has both values already.
+
+### Done (2026-11-29)
+
+Built to the plan. Two things worth carrying forward:
+
+- **The Deactivate button was the trap.** It sends the option "exactly as it is, apart from
+  `is_active`" — and once `rules` was part of the payload, that payload had to carry the rules too,
+  or deactivating an option would wipe its free-shipping threshold in the same click. The patch
+  builder therefore takes `rules` as **optional**: a caller that does not edit rules passes none and
+  the jsonb is untouched (the readiness quick create does the same). **When a column is replaced
+  wholesale, every caller that sends it inherits the read-modify-write — including the ones that
+  think they are only flipping a flag.**
+- **The create payload now omits what only repeats a default** (`service: null`,
+  `sales_channel_id: null`, `rules: {}`), because every property sent is one the audit records as
+  set — while an UPDATE keeps an explicit `null`, since that is how a service or channel is cleared.
+  Two existing tests failed when I first sent the nulls, and they were right: they encoded the lean
+  payload on purpose.
+
+The new guard (`test/shipping-option-rules-drift.test.ts`, 7) pins the READER of every claim the
+form makes, including that **no fifth key** exists in `parseRules` — written that way because of the
+`shipping.services` lesson: a pin on a consumer proves nothing about the path from the field to it.
+
+### The plan
+
+1. `lib/shipping-options`: add `carrier`, `service`, `sales_channel_id` and the four rules keys to
+   the schemas and `SHIPPING_OPTION_FIELDS`; extend `ShippingOptionCurrent` / `ShippingOptionPatch`;
+   `toShippingOptionPatch` **merges** rules over the option's current object and sends `rules` only
+   when one of the four changed; a pure `live ⇒ service` check both the form and the action use.
+2. The action validates server-side and refuses `live` without a `service` — the form is the
+   convenience, the action is the check.
+3. The form: the new inputs, the three numbers with "not set = no threshold" (never `0`, which IS a
+   threshold), `live` as a checkbox whose hint says it needs a service and what happens without one.
+4. Tests: the patch builder preserving unknown `rules` keys, only-changed, the live refusal in the
+   action, thresholds read and shown in the option's currency.
+5. A guard test pinning what the card claims: `parseRules`' four keys, `live === true`,
+   `nonNegativeInt`, and the `rules = CASE WHEN ... jsonb` replace.
+6. README + CHANGELOG + this file; gates **including `pnpm --filter @platform/admin build`**; PR
+   from main.
+
+Research ran past the ~20-call budget before any code was written (reading, not building — the
+recorded exception), and the plan above is what it bought.
+
 ## In progress — #758 · a dependency path for the 19 starter-synced packages (2026-11-10)
 
 **APPROVED as written, BUILT, BLOCKED on one item, FIXED.** **PR #789**, branch
