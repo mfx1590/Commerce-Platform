@@ -8,7 +8,7 @@
  * (the issue is named in each), do not just update the test.
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   BOOSTS_MAX,
@@ -95,14 +95,57 @@ describe('what the screen says about a publish', () => {
   });
 
   it('GAP #985: nothing outside the search module ranks with the rules, so the storefront banner stays', () => {
-    const callers = readdirSync(CORE, { recursive: true, encoding: 'utf8' })
+    // What ranks with the rules: every export of `search/merchandising.ts` that is not the admin's CRUD.
+    const relevance = [
+      ...read('modules/search/merchandising.ts').matchAll(
+        /^export (?:async function|function|interface|type|const) (\w+)/gm,
+      ),
+    ]
+      .map(([, name]) => name!)
+      .filter((name) => !/^(list|get|create|update|delete|publish)Rules?$/.test(name));
+    expect(relevance).toContain('searchRelevance');
+
+    const files = readdirSync(CORE, { recursive: true, encoding: 'utf8' })
       .map((name) => name.replace(/\\/g, '/'))
-      .filter((name) => name.endsWith('.ts') && !name.startsWith('modules/search/'))
-      .filter((name) => read(name).includes('searchRelevance'));
+      .filter((name) => name.endsWith('.ts') && !name.endsWith('.test.ts'))
+      .filter((name) => !name.startsWith('modules/search/'));
+    /** What a file imports, or re-exports, from the search module: a name, `*`, or the merchandising file itself. */
+    const fromSearch = (file: string) => {
+      const found: string[] = [];
+      for (const [, names, star, path] of read(file).matchAll(
+        /(?:import|export)\s+(?:type\s+)?(?:\{([^}]*)\}|(\*)(?:\s+as\s+\w+)?)\s+from\s+'([^']+)'/g,
+      )) {
+        const target = resolve(CORE, dirname(file), path!).replace(/\\/g, '/');
+        if (!/\/modules\/search(\/|$)/.test(target)) continue;
+        if (target.endsWith('/merchandising')) found.push('search/merchandising');
+        if (star !== undefined) found.push('*');
+        for (const name of (names ?? '').split(',')) {
+          const imported = name
+            .replace(/^\s*type\s+/, '')
+            .split(/\s+as\s+/)[0]!
+            .trim();
+          if (imported !== '') found.push(imported);
+        }
+      }
+      return found;
+    };
+    // A wrapper is caught too: a file that imports the ranking under another name, or the whole module.
+    const ranking = files
+      .map((file) => [
+        file,
+        fromSearch(file).filter(
+          (name) => relevance.includes(name) || name === '*' || name === 'search/merchandising',
+        ),
+      ])
+      .filter(([, names]) => names!.length > 0);
     expect(
-      callers,
+      ranking,
       'The store list uses the rules now: remove the banner (STOREFRONT_GAP_ISSUE) and this test.',
     ).toEqual([]);
+    // The store routes and the catalog read model take nothing at all from the search module.
+    for (const file of ['http/store-routes.ts', 'modules/catalog/read-model.ts']) {
+      expect([file, fromSearch(file)]).toEqual([file, []]);
+    }
     expect(read('http/store-routes.ts')).toContain('await listStoreProducts(');
   });
 });

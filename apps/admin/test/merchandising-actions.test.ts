@@ -591,6 +591,10 @@ describe('a publish is bound to what was shown', () => {
     const due = { ...a, starts_at: starts.toISOString() };
     // Shown while it was still ahead; it has started since, so it would go out unasked.
     await refusedFor([due, b], m.publishShown([due, b], new Date(starts.getTime() - 60_000)));
+    // Shown while it was live; it has ended since, so it would drop out unasked.
+    const ends = new Date(Date.now() - 60_000);
+    const over = { ...a, ends_at: ends.toISOString() };
+    await refusedFor([over, b], m.publishShown([over, b], new Date(ends.getTime() - 60_000)));
   });
 
   it('refused for a confirmation that is missing, doubled or not a list', async () => {
