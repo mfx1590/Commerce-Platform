@@ -226,6 +226,46 @@ describe('stock items', () => {
     expect(api.listStockItems).toHaveBeenCalledWith({ page: 1, limit: 25 });
   });
 
+  it('offers 25 / 50 / 100 rows, marks the current one, and starts over at page 1', async () => {
+    // Links, not a select inside the filter form: one click applies it. Page 7 of 25-row pages is
+    // not page 7 of 100-row pages, so the size always comes with page=1.
+    await renderPage({ sku: 'TEE', page: '7' });
+    const sizes = screen.getByRole('navigation', { name: 'Rows per page' });
+    expect(within(sizes).getByText('25')).toHaveAttribute('aria-current', 'true');
+    const fifty = within(sizes).getByRole('link', { name: '50' });
+    expect(fifty).toHaveAttribute('href', expect.stringContaining('limit=50'));
+    expect(fifty).toHaveAttribute('href', expect.stringContaining('page=1'));
+    // and it keeps what the operator was looking at
+    expect(fifty).toHaveAttribute('href', expect.stringContaining('sku=TEE'));
+  });
+
+  it('honours a chosen page size, and refuses one the operation would reject', async () => {
+    await renderPage({ limit: '100' });
+    expect(api.listStockItems.mock.calls.at(-1)?.[0]).toEqual({ page: 1, limit: 100 });
+
+    // The contract caps `limit` at 100: a hand-raised 5000 falls back to the default instead of
+    // being forwarded as a 400.
+    await renderPage({ limit: '5000' });
+    expect(api.listStockItems.mock.calls.at(-1)?.[0]).toEqual({ page: 1, limit: 25 });
+  });
+
+  it('Apply keeps the page size, and deliberately closes an open panel', async () => {
+    await renderPage({ limit: '50' });
+    const form = screen.getByRole('form', { name: 'Filter stock items' });
+    const hidden = form.querySelector('input[name="limit"]');
+    expect(hidden).toHaveValue('50');
+    // `item` / `view` are NOT carried: a narrowed list may no longer hold the item whose ledger
+    // was open, and a panel left open over rows that are gone is worse than a closed one.
+    for (const name of ['item', 'view', 'dpage', 'status']) {
+      expect(form.querySelector(`input[name="${name}"]`)).toBeNull();
+    }
+  });
+
+  it('offers the CSV export (no PII and no money in these columns)', async () => {
+    await renderPage();
+    expect(screen.getByRole('button', { name: /Export CSV/i })).toBeInTheDocument();
+  });
+
   it('operations is offered the pool action', async () => {
     await renderPage();
     expect(screen.getAllByRole('button', { name: /Pool a variant onto/ })).toHaveLength(2);
@@ -752,11 +792,11 @@ describe('a stock item’s ledger and reservations', () => {
     const item = screen.getByRole('listitem', { name: 'Stock item TEE-M-RED' });
     expect(within(item).getByRole('link', { name: 'Movements of TEE-M-RED' })).toHaveAttribute(
       'href',
-      `/warehouse?page=1&item=${ITEM}&view=movements`,
+      `/warehouse?page=1&limit=25&item=${ITEM}&view=movements`,
     );
     expect(within(item).getByRole('link', { name: 'Reservations of TEE-M-RED' })).toHaveAttribute(
       'href',
-      `/warehouse?page=1&item=${ITEM}&view=reservations`,
+      `/warehouse?page=1&limit=25&item=${ITEM}&view=reservations`,
     );
     expect(api.listStockItemMovements).not.toHaveBeenCalled();
   });

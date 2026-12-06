@@ -413,6 +413,48 @@ drop it; it is the only part of this that adds a number to the screen.
 Well past the ~20-call rule: (a) + (c) are small, (b) is the bulk, (d) is optional. Order: merge
 main once #1015 lands → (a) → (c) → (b) → (d) if approved → gates → one PR. Finance is **read-only
 for ever**, so there is no permission-escalation surface here beyond the export gate.
+## Done — #870 item 2 PR 2b, HQ Warehouse improved in place (2026-12-06)
+
+Branch `integration/admin-hq-warehouse` **from main** (7ed198f7), not stacked on #1009: the page
+keeps `item`/`view`/`dpage`/`status` in its own hand-rolled links, so there is no shared-table
+navigation to carry them and no `keepParams` dependency. The manager's call was **(c)**: improve in
+place, and file the per-row-forms question as its own issue — **#1014**, with the UX trade-off
+stated (a click per adjustment for the people who adjust all day vs. a scannable list) and what
+would settle it (how many adjustments per visit — nobody here has that number).
+
+What landed: rows per page 25/50/100 as links (one click, always page 1, an out-of-range `?limit=`
+falls back instead of being forwarded as a 400), Export CSV through the HQ pair
+`refuseUnlessHqSection` + `exportHqList` in `lib/table/export-server.ts`, the action in
+`app/actions/export-warehouse.ts`, a thin client wrapper for the button (the `run` closure cannot
+cross the server/client boundary), the three filters built once and shared by the list and the
+export, `store_id`'s uuid check kept, and Apply deliberately closing an open panel. No sort:
+`listStockItems` takes none.
+
+Gates: lint, typecheck, format:check, `next build` and the full admin suite (126 files) green;
+warehouse-screens 53 -> 57, plus 7 new in `test/warehouse-export.test.ts`. Mutation-checked:
+removing the HQ gate reddens the four zero-call tests, and a limit that is not clamped reddens the
+page-size test.
+
+**Not** on this branch and still on `integration/admin-hq-tables-warehouse` (5c331754): the
+`url-filters.tsx` `keepParams` support and `stock-items-table.tsx`. The first depends on
+`withKeptParams`, which is #1009's, so it cannot ride a main-based branch; the second is the
+flattened table the manager rejected — dropped rather than merged as dead code. That old branch can
+go once #1009 merges, unless the url-filters change is wanted then (nothing uses it yet).
+
+### Gotcha worth keeping
+
+The stock-item detail panel has the **same defect class #1009 was BLOCKed for**: `StockItemDetail`
+is handed `items.find((i) => i.id === detailItem)`, so a bookmarked `?item=` whose row is not on the
+page in view renders the panel without its item. It degrades rather than crashing, and it is
+pre-existing — not touched here; worth a look when somebody owns the panel work (#1014).
+
+### #1009 (the other branch, in re-review)
+
+Head **60868b3b** on `integration/admin-hq-tables`: the four BLOCK items plus `origin/main` merged
+clean. `useSearchParams` in `DataTable` needs **no Suspense boundary**: every admin route builds as
+`f (Dynamic)` because the screens carry `force-dynamic`, and the bailout only applies to prerendered
+pages. Do not push to it again until the verdict.
+
 
 ## STOPPED on the owner's order (2026-12-04, 12:54Z) — PR 2 is NOT started
 

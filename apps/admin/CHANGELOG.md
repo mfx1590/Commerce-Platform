@@ -2137,3 +2137,29 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - Editing a segment cannot add an "is not one of" customer-group row that matches everybody in the store; a row already stored (its group deleted later) does not block a rename.
   - The template delete says that segments made from it lose their link to it and count as changed.
   - The template round-trip test sends what the form sends and compares the rules byte for byte.
+
+### Added — #870 item 2: HQ › Warehouse's stock-item list, improved in place
+
+Page size and a CSV export on the **existing** markup. The list is **not** flattened onto the
+shared table: the three per-row affordances (move stock, pool a variant, record a count) are the
+screen's working surface for the people who adjust stock all day, and consistency with the other
+lists does not outrank that. The open question — a click per adjustment vs. a scannable list — is
+**#1014**, with what would settle it.
+
+- **Rows per page: 25 / 50 / 100**, as links, so one click applies it (a `<select>` in the filter
+  form would have needed Apply as well). Always back to page 1, because page 7 of 25-row pages is
+  not page 7 of 100-row pages. A `?limit=` the operation would reject falls back to 25 instead of
+  being forwarded as a 400. Apply keeps the size; the item panel's links keep it too.
+- **Export CSV** of the current filtered list: id, sku, name, barcode, variants, warehouses,
+  on_hand, reserved. No personal data and no money — quantities are counts of things on a shelf,
+  which is why this list may be exported where the staff and customer lists may not. Totals are
+  summed across the item's warehouse rows.
+- The export action **checks the warehouse HQ section before it reads anything**
+  (`refuseUnlessHqSection` / `exportHqList`, the HQ siblings of the store pair): a server action is
+  a public POST endpoint, so a store admin's crafted request is refused with zero Admin API calls
+  (`test/warehouse-export.test.ts`), and only the list's own three filter keys are sent back, so it
+  cannot be widened beyond what the page could show.
+- Apply deliberately **closes an open item panel**: a narrowed list may no longer hold the item
+  whose ledger was open.
+- No sort: `listStockItems` takes no `sort` parameter, so the list offers none rather than inventing
+  an order the operation cannot honour.
