@@ -42,6 +42,19 @@ const api = vi.hoisted(() => ({
   materializeSegment: vi.fn(),
   createFeed: vi.fn(),
   publishFeed: vi.fn(),
+  // #870 item 6 (D1): edit and delete.
+  updateCampaign: vi.fn(),
+  deleteCampaign: vi.fn(),
+  updateFeed: vi.fn(),
+  deleteFeed: vi.fn(),
+  // Reads the edit / delete actions make first (not guarded operations themselves).
+  getCampaign: vi.fn(),
+  getFeed: vi.fn(),
+  // #870 item 6 (D2).
+  deleteSegment: vi.fn(),
+  getSegment: vi.fn(),
+  listCampaigns: vi.fn(),
+  listSegments: vi.fn(),
 }));
 vi.mock('@/app/(store)/[storeId]/marketing/_api', () => api);
 
@@ -50,9 +63,13 @@ const { MARKETING_PERMISSIONS } = await import('@/lib/marketing/permissions');
 
 const STORE = SEED.stores.brandA;
 const ID = '80000000-0000-4000-8000-000000000001';
+const UPDATED = '2026-11-20T10:00:00.000Z';
 
 interface Case {
-  operation: keyof typeof api;
+  operation: Exclude<
+    keyof typeof api,
+    'getCampaign' | 'getFeed' | 'getSegment' | 'listCampaigns' | 'listSegments'
+  >;
   call: (storeId?: string) => Promise<{ status: string }>;
   allowed: PrincipalKey;
   /** Reaches the store but lacks this operation's relation. */
@@ -86,7 +103,7 @@ const CASES: Case[] = [
   },
   {
     operation: 'updateSegment',
-    call: (s = STORE) => actions.updateSegmentAction(s, ID, { name: 'VIP' } as never),
+    call: (s = STORE) => actions.updateSegmentAction(s, ID, UPDATED, { name: 'VIP' } as never),
     allowed: 'storeAdmin',
     refused: 'storeStaff',
   },
@@ -114,6 +131,36 @@ const CASES: Case[] = [
     allowed: 'storeAdmin',
     refused: 'storeStaff',
   },
+  {
+    operation: 'updateCampaign',
+    call: (s = STORE) => actions.updateCampaignAction(s, ID, UPDATED, { name: 'Autumn' } as never),
+    allowed: 'storeAdmin',
+    refused: 'storeStaff',
+  },
+  {
+    operation: 'deleteCampaign',
+    call: (s = STORE) => actions.deleteCampaignAction(s, ID, 'Autumn'),
+    allowed: 'storeAdmin',
+    refused: 'support',
+  },
+  {
+    operation: 'updateFeed',
+    call: (s = STORE) => actions.updateFeedAction(s, ID, UPDATED, { name: 'Google' } as never),
+    allowed: 'storeAdmin',
+    refused: 'storeStaff',
+  },
+  {
+    operation: 'deleteFeed',
+    call: (s = STORE) => actions.deleteFeedAction(s, ID, 'Google'),
+    allowed: 'storeAdmin',
+    refused: 'storeStaff',
+  },
+  {
+    operation: 'deleteSegment',
+    call: (s = STORE) => actions.deleteSegmentAction(s, ID, 'VIP'),
+    allowed: 'storeAdmin',
+    refused: 'storeStaff',
+  },
 ];
 
 beforeEach(() => {
@@ -121,6 +168,30 @@ beforeEach(() => {
     fn.mockReset();
     fn.mockResolvedValue({ ok: true, status: 200, data: { id: ID, count: 0 } });
   }
+  // The record as the edit / delete actions read it back: unchanged since the form, a draft.
+  api.getCampaign.mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { id: ID, name: 'Autumn', status: 'draft', updated_at: UPDATED },
+  });
+  api.getFeed.mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: { id: ID, name: 'Google', status: 'draft', updated_at: UPDATED },
+  });
+  // The segment as the actions read it back: unchanged since the form.
+  api.getSegment.mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      id: ID,
+      name: 'VIP',
+      updated_at: UPDATED,
+      materialised_count: 0,
+      template_id: null,
+      rules: { v: 1, all: [] },
+    },
+  });
 });
 
 describe.each(CASES)('$operation', ({ operation, call, allowed, refused }) => {
@@ -128,6 +199,10 @@ describe.each(CASES)('$operation', ({ operation, call, allowed, refused }) => {
     principalOf.current = refused;
     const result = await call();
     expect(api[operation]).not.toHaveBeenCalled();
+    // Refused before ANY call, the read-back included.
+    expect(api.getCampaign).not.toHaveBeenCalled();
+    expect(api.getFeed).not.toHaveBeenCalled();
+    expect(api.getSegment).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       status: 'error',
       refusal: { status: 403, error: { code: 'forbidden', details: { object: `store:${STORE}` } } },
@@ -180,7 +255,7 @@ describe('MARKETING_PERMISSIONS', () => {
     }
   });
 
-  it('cover exactly the nine actions of #925', () => {
+  it('cover exactly the guarded actions (#925 nine + #870 item 6: D1 four, D2 one)', () => {
     expect(Object.keys(MARKETING_PERMISSIONS).sort()).toEqual(CASES.map((c) => c.operation).sort());
   });
 });

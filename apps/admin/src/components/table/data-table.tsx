@@ -10,6 +10,7 @@ import {
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
+import { pageSizeOptions } from '@/lib/table/page-size';
 import { ApiStatePanel, EmptyPanel } from '@/components/states/state-panel';
 import type { AdminError } from '@/lib/api/admin-client';
 import {
@@ -331,7 +332,9 @@ export function DataTable<T>({
                 </tr>
               ))}
             </thead>
-            <tbody className={cn('divide-line divide-y', isPending && 'opacity-60')}>
+            <tbody
+              className={cn('divide-line divide-y', (isPending || selectionLocked) && 'opacity-60')}
+            >
               {table.getRowModel().rows.map((row) => (
                 <tr key={row.id} className="hover:bg-canvas">
                   {bulkActions !== undefined && (
@@ -406,13 +409,6 @@ export function DataTable<T>({
       )}
     </div>
   );
-}
-
-/** The page sizes offered: 20 / 50 / 100 (the contract's cap), plus a size set by hand in the URL. */
-export const PAGE_SIZES = [20, 50, 100] as const;
-
-export function pageSizeOptions(current: number): number[] {
-  return [...new Set<number>([...PAGE_SIZES, current])].sort((a, b) => a - b);
 }
 
 /**

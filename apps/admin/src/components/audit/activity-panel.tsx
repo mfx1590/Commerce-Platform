@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { ACTIVITY_PAGE_SIZE, type ActivityData, type AuditRow } from '@/lib/audit/projection';
 import { entityLabel } from '@/lib/audit/redaction';
+import { formatInZone, inZone } from '@/lib/audit/zone';
 
 /** `?activity=` on the page that hosts the panel; nothing else about that page changes. */
 export function activityPage(raw: string | string[] | undefined): number {
@@ -55,6 +56,59 @@ function ChangeList({ row }: { row: AuditRow }) {
   );
 }
 
+/** The time in the reader's zone, with the exact UTC instant beneath it. */
+function ZonedTime({ iso, zone }: { iso: string; zone: string }) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return <>{iso}</>;
+  return (
+    <time dateTime={iso}>
+      <span className="text-ink block">
+        {formatInZone(iso, zone)}
+        {/* The offset tells the two 01:30s of the night the clocks go back apart. */}
+        {zone !== 'UTC' && ` ${inZone(date, zone).offset}`}
+      </span>
+      {zone !== 'UTC' && (
+        <span className="block">{iso.replace('T', ' ').replace('Z', ' UTC')}</span>
+      )}
+    </time>
+  );
+}
+
+function RecordCell({ row, historyHref }: { row: AuditRow; historyHref: string | null }) {
+  const short = row.entity_id.slice(0, 8);
+  const name = `${row.entity_label} ${short}`;
+  return (
+    <>
+      <span className="block">{row.entity_label}</span>
+      {row.record_href === null ? (
+        <span className="font-mono" title={row.entity_id}>
+          {short}
+        </span>
+      ) : (
+        <Link
+          prefetch={false}
+          className="text-accent font-mono hover:underline"
+          href={row.record_href}
+          title={row.entity_id}
+          aria-label={`Open ${name}`}
+        >
+          {short}
+        </Link>
+      )}
+      {historyHref !== null && (
+        <Link
+          prefetch={false}
+          className="text-accent mt-1 block hover:underline"
+          href={historyHref}
+          aria-label={`All changes to ${name}`}
+        >
+          All changes
+        </Link>
+      )}
+    </>
+  );
+}
+
 /**
  * Rows of an audit page, as a table. Shared by the entity panel and the HQ audit view so both read
  * the same — and so neither can start rendering a `before`/`after` body: an `AuditRow` has none.
@@ -62,19 +116,21 @@ function ChangeList({ row }: { row: AuditRow }) {
 export function ActivityRows({
   rows,
   caption,
-  showStore = false,
+  hq,
 }: {
   rows: readonly AuditRow[];
   caption: string;
-  showStore?: boolean;
+  /** The HQ view: the store, the record with its links, and times in the reader's zone. */
+  hq?: { zone: string; historyHref: (row: AuditRow) => string | null };
 }) {
   return (
     <table className="w-full text-sm" aria-label={caption}>
       <thead className="text-muted text-left text-xs">
         <tr>
-          <th className="py-1">When</th>
-          {showStore && <th>Store</th>}
+          <th className="py-1">{hq === undefined ? 'When' : `When (${hq.zone})`}</th>
+          {hq !== undefined && <th>Store</th>}
           <th>Who</th>
+          {hq !== undefined && <th>Record</th>}
           <th>What changed</th>
         </tr>
       </thead>
@@ -82,10 +138,16 @@ export function ActivityRows({
         {rows.map((row) => (
           <tr key={row.id}>
             <td className="text-muted py-2 pr-3 text-xs whitespace-nowrap">
-              {formatTime(row.created_at)}
+              {hq === undefined ? (
+                formatTime(row.created_at)
+              ) : (
+                <ZonedTime iso={row.created_at} zone={hq.zone} />
+              )}
             </td>
-            {showStore && <td className="pr-3 text-xs">{row.store_label ?? 'organization'}</td>}
-            <td className="pr-3">
+            {hq !== undefined && (
+              <td className="py-2 pr-3 text-xs">{row.store_label ?? 'organization'}</td>
+            )}
+            <td className="py-2 pr-3">
               <span>{row.actor.name}</span>
               {row.actor.kind !== 'staff' && (
                 <Badge className="ml-2" tone={ACTOR_TONE[row.actor.kind]}>
@@ -93,6 +155,11 @@ export function ActivityRows({
                 </Badge>
               )}
             </td>
+            {hq !== undefined && (
+              <td className="py-2 pr-3 text-xs">
+                <RecordCell row={row} historyHref={hq.historyHref(row)} />
+              </td>
+            )}
             <td className="py-2">
               <span className="font-medium">{row.summary}</span>
               <span className="text-muted ml-2 font-mono text-xs">{row.action}</span>

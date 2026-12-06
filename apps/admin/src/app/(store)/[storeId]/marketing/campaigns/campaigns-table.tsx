@@ -3,15 +3,21 @@
 import type { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { BulkAction } from '@/components/table/bulk-action';
 import { DataTable } from '@/components/table/data-table';
+import { SelectFilter } from '@/components/table/url-filters';
 import { Badge } from '@/components/ui/badge';
 import type { AdminComponents, AdminError } from '@/lib/api/admin-client';
 import { formatMoney } from '@/lib/forms/money';
+import type { FilterNames } from '@/lib/table/bulk';
 import type { TableQuery } from '@/lib/table/query-state';
+import { bulkCampaignsAction } from '../_actions';
 import {
   CAMPAIGNS_SORTABLE_COLUMNS,
   CAMPAIGNS_TABLE_DEFAULTS,
+  CAMPAIGN_STATUSES,
   CAMPAIGN_STATUS_TONE,
+  CAMPAIGN_TYPES,
 } from './campaigns-table.config';
 
 type Campaign = AdminComponents['Campaign'];
@@ -29,7 +35,10 @@ export function CampaignsTable({
   query,
   emptyAction,
   error,
+  canAdmin = false,
 }: {
+  /** store_admin: the bulk bar (launch, end, delete). A convenience; the server decides. */
+  canAdmin?: boolean;
   storeId: string;
   rows: readonly Campaign[];
   total: number;
@@ -104,18 +113,86 @@ export function CampaignsTable({
     },
   ];
 
+  const filterNames: FilterNames = { status: { label: 'Status' }, type: { label: 'Type' } };
+  const noun = { one: 'campaign', many: 'campaigns' };
+
   return (
-    <DataTable<Campaign>
-      columns={columns}
-      rows={rows}
-      total={total}
-      query={query}
-      defaults={CAMPAIGNS_TABLE_DEFAULTS}
-      getRowId={(row) => row.id}
-      caption="Campaigns"
-      sortableColumns={CAMPAIGNS_SORTABLE_COLUMNS}
-      {...(emptyAction === undefined ? {} : { emptyAction })}
-      {...(error === undefined ? {} : { error })}
-    />
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-3">
+        <SelectFilter
+          query={query}
+          defaults={CAMPAIGNS_TABLE_DEFAULTS}
+          filterKey="status"
+          label="Status"
+          anyLabel="Any status"
+          options={CAMPAIGN_STATUSES.map((s) => ({ value: s, label: s }))}
+        />
+        <SelectFilter
+          query={query}
+          defaults={CAMPAIGNS_TABLE_DEFAULTS}
+          filterKey="type"
+          label="Type"
+          anyLabel="Any type"
+          options={CAMPAIGN_TYPES.map((t) => ({ value: t, label: t.replace('_', ' ') }))}
+        />
+      </div>
+      <DataTable<Campaign>
+        columns={columns}
+        rows={rows}
+        total={total}
+        query={query}
+        defaults={CAMPAIGNS_TABLE_DEFAULTS}
+        getRowId={(row) => row.id}
+        caption="Campaigns"
+        sortableColumns={CAMPAIGNS_SORTABLE_COLUMNS}
+        {...(emptyAction === undefined ? {} : { emptyAction })}
+        {...(error === undefined ? {} : { error })}
+        {...(canAdmin
+          ? {
+              bulkActions: (selection, { clear }) => (
+                <>
+                  <BulkAction
+                    label="Launch"
+                    noun={noun}
+                    selection={selection}
+                    filters={query.filters}
+                    filterNames={filterNames}
+                    run={(sent) => bulkCampaignsAction(storeId, sent, 'launch')}
+                    onClose={clear}
+                    question={(_, words) =>
+                      `Launch ${words}? Each goes live now; ones that cannot be launched are skipped and said.`
+                    }
+                  />
+                  <BulkAction
+                    label="End"
+                    noun={noun}
+                    selection={selection}
+                    filters={query.filters}
+                    filterNames={filterNames}
+                    run={(sent) => bulkCampaignsAction(storeId, sent, 'end')}
+                    onClose={clear}
+                    question={(_, words) =>
+                      `End ${words}? Ending is final; ones that are not running are skipped and said.`
+                    }
+                  />
+                  <BulkAction
+                    label="Delete drafts…"
+                    noun={noun}
+                    selection={selection}
+                    filters={query.filters}
+                    filterNames={filterNames}
+                    run={(sent) => bulkCampaignsAction(storeId, sent, 'delete')}
+                    onClose={clear}
+                    destructive
+                    question={(_, words) =>
+                      `Delete ${words}? Only drafts are deleted, for good; launched ones are skipped and said (end them instead).`
+                    }
+                  />
+                </>
+              ),
+            }
+          : {})}
+      />
+    </div>
   );
 }

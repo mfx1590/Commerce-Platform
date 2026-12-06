@@ -431,11 +431,11 @@ makes the product visible to shoppers, archive because `DELETE` is the verb even
 contract archives rather than hard-deletes — and both render what the server returned (`status`,
 `published_at`). Variants are created deliberately from the gap between the option matrix and what
 exists (one button per row, or "Create all N"), and edited inline (SKU, title, price per currency).
-`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / bury per category or
-search query) with URL filters over the full list the API returns, an editor that picks products
+`/{storeId}/catalog/merchandising` lists the search rules (pin / boost / hide per category or
+search query) with filters over the full list the API returns, an editor that picks products
 by name, bulk enable / disable / delete, a CSV, and "Publish to search", which reports each rule
 from the list read back afterwards (the API answers with counts only) and says when its counts
-disagree. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
+disagree; see "Merchandising rules: what they do" below. `/{storeId}/catalog/categories` assembles the tree from the flat list, showing an orphan at the root
 rather than dropping it, and is the source of the category picker.
 
 Every catalog mutation is a server action that calls the Admin API, which re-checks the operation's
@@ -701,6 +701,90 @@ forms at all, every card read-only with the relation named, keys card the store_
 No core defects found. Screenshots in [`docs/settings/`](./docs/settings/) — the revealed key is
 redacted in the DOM before capture; no key value is committed.
 
+### Shipping options: the fields, and the `rules` jsonb (#870 item 7, B2)
+
+Carrier, carrier service and sales channel are edited per option on Store › Settings (the channel
+is a picker over the store's own channels). The four keys in `rules` are the ones the core reads,
+and they come from `parseRules` in `apps/core/src/modules/shipping/rate-shopping.ts`, not from the
+contract — which says only `{ type: object, additionalProperties: true }`:
+
+| Input                  | Key                        | Absent means            |
+| ---------------------- | -------------------------- | ----------------------- |
+| Offered from subtotal  | `min_subtotal_minor`       | offered at any subtotal |
+| Up to weight (g)       | `max_weight_g`             | no weight limit         |
+| Free over subtotal     | `free_over_subtotal_minor` | never free              |
+| Price from the carrier | `live`                     | the flat price          |
+
+Three things that are easy to get wrong, so they are enforced rather than documented:
+
+- **`live` needs a `service`.** The core's `wantsLive` is `live && row.service`, so live pricing
+  with no service calls no carrier at all and the option quietly charges its flat price. The
+  **action** refuses it; the form is the convenience.
+- **Empty is not `0`.** Absent is "no rule"; `min_subtotal_minor: 0` is a threshold every cart
+  meets, and `free_over_subtotal_minor: 0` makes every cart ship free. Clearing an input deletes
+  the key.
+- **The numbers are money in the option's own currency** and re-parsed server-side from the
+  **stored** currency. A cart only ever sees options in its own currency
+  (`loadOptions` filters `AND currency = $2`), so unlike the refund limit (#969) there is no
+  ambiguity about which currency a threshold is in.
+
+**`rules` is a read-modify-write.** `updateShippingOption` replaces the whole jsonb
+(`rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END`) and the column is free-form, so a
+patch sets the four keys over the option's current rules and keeps anything else. A caller that does
+not edit rules — the readiness quick create — passes none, and the jsonb is left alone.
+
+**Nothing is written that the reader did not type, and nothing at all by (de)activating.** This went
+wrong twice before it was right (#977 review):
+
+1. the deactivate payload left the rules out, so switching an option off **wiped** its
+   free-shipping threshold;
+2. then it carried the rules — read when the page was rendered — so switching an option off wrote a
+   **stale snapshot** back over whatever another admin had changed since. A lost update instead of a
+   wipe.
+
+So `is_active` has its own action (`setShippingOptionActiveAction`) that sends `is_active` and
+nothing else. It cannot overwrite a field it never read, and it works on a legacy row whose stored
+values would not pass the form's schema today — such a row could otherwise never be switched off.
+
+The edit form submits **the baseline it was rendered with** alongside what was typed. The action
+re-reads the option, refuses with "this option changed since you opened it" when its own copy no
+longer matches that baseline, and then patches only the fields where typed ≠ baseline. That is
+#968's `updated_at` check done field-wise, and it is field-wise because `ShippingOption` carries no
+version token in the contract at all (noted on #870).
+
+**Two changes are confirmed against a diff first:** a free-shipping threshold that is **set** or
+**lowered** (always when it is 0, which is every cart), and `live` toggled either way. The
+confirmation is the `{ path, to }` list the dialog showed, and the action recomputes it from the
+baseline it just validated, so a dialog that said "free over ¥0" cannot authorise anything else. A
+higher threshold, a cleared one, a minimum subtotal and a weight limit need no confirmation: each
+can only make the option apply less often or cost more.
+
+**Live pricing is shopped from the STORE's integration**, not from the option's carrier:
+`rate-shopping.ts` resolves the provider with `carrierConfigFor(store.settings).provider` and then
+matches each rate to an option on **service and carrier**. So the hint names the integration that
+will be asked and warns when the option's carrier could not match a rate from it. It is a warning
+and not a refusal on purpose: the built-in `manual` provider does quote (its own table, a base plus
+a charge per started kilogram) and its rates carry `carrier: 'manual'`, so `live` with carrier
+`manual` is a real configuration — weight-based pricing instead of a flat amount.
+
+Three things the live hints say, each **only when it is true** (#977 review):
+
+- **which integration will be asked.** For `manual` the service codes are knowable, so they are
+  named — `manual_standard`, `manual_express`, `manual_international` — along with the fact that it
+  quotes only in EUR, GBP and USD, so an option in another currency never gets a live rate from it.
+  For anything else the admin cannot know the catalogue and asks for the carrier's own code.
+- **that the provider is unknown, when the store read failed.** The card then says so instead of
+  asserting `manual`: that default is the _core's_, not a fact about this store, and no match
+  warning is shown either, because there is nothing to match against.
+- **what happens when no usable rate comes back.** No matching service, a carrier outage, a
+  provider name nothing is registered under, no warehouse with an address, or a cart with no
+  destination yet all leave the option at its **flat price**, and a free-over threshold still
+  applies on top (`rate-shopping.ts`: `shop()` returns null in each of those cases, `priceOf` keeps
+  the flat amount when nothing matches, and the threshold is applied afterwards either way).
+
+`test/shipping-option-rules-drift.test.ts` pins each of those readers, so the form cannot keep
+claiming behaviour the core has stopped having.
+
 ### Store settings (#870 wave 1 item 7)
 
 `Store.settings` is `additionalProperties: true` in the contract: the paths the core reads live in
@@ -767,6 +851,42 @@ another currency it means that many minor units of _that_ currency. The card say
 asks for the comparison to carry a currency.
 
 Below `store_admin` every value is still shown, read-only, with the relation needed to change it.
+
+### Bulk actions: customer groups and promotions (#870 item 2)
+
+Both go through `runStoreBulkAction`, like the catalog and order ones: the selection is resolved on
+the server with the table's own filters, the permission is re-checked per row against a principal
+loaded once, a 5xx is an **unknown outcome that is never retried**, and every row is reported.
+
+**One rule here is the admin's own, not the contract's.** `updateCustomer` is `support`, but bulk
+group assignment is gated at **`store_admin`**, because a customer group selects price lists and
+promotions — moving 500 customers is a pricing decision. Single-customer assignment stays `support`
+on the detail page, and the list says why the bulk control needs more. The rule and its reason live
+in `src/lib/table/bulk-permissions.ts`; it is **not** an `operationId`, so it must never be added to
+the yaml-pinned tables. `test/bulk-group-promotions.test.ts` asserts both halves: that the key is
+absent from `admin-api.yaml`, and that the bulk relation **implies** the relation the operation
+itself requires — stricter is allowed, looser would be a promise the server will not keep.
+
+Two things the screens say because the core cannot:
+
+- a group that a **price list** is scoped to changes what those customers pay, so the confirmation
+  says so (read from `listPriceLists`, which is `viewer`);
+- a promotion can be `active` and still discount nothing, because `Promotion.status` has no
+  `expired`: the per-row result names the date its window ended or begins.
+
+Rows already in the target state are **skipped, not rewritten** — a no-op write is still an audit
+row saying somebody changed the record. An **erased** customer is skipped on both paths: from
+`Customer.status` on the list row for "all matching" (no record is opened), and from the read the
+ticked path does anyway, since there is no row to read from.
+
+The group id is checked against this store's groups **once, before any row** — otherwise a wrong id
+is up to 500 refused calls to the core — and that same read names the group in the report. The
+picker has **no default**: it used to default to the removal, so a mis-click could take 500
+customers out of their group, and now the action does not appear until a group or the removal is
+chosen.
+
+**Ticks survive paging**, so the Enable confirmation counts the drafts on screen and then says how
+many more are ticked elsewhere rather than under-reporting (`src/lib/promotions/draft-note.ts`).
 
 ## HQ › Finance (issue #851; Accounting API 0.1.0)
 
@@ -1137,17 +1257,43 @@ product is refused there, so the lookup is allowed to fail and the row reads "Un
 **HQ › Audit** (`/audit`, owner-only) is the same renderer over the org-wide call: no `store_id`
 means the core answers from the caller's own scope — organization scope sees every row, a
 store-scoped caller only their stores — so the store filter narrows a decision the server already
-made and can never widen it. The date inputs are UTC calendar days and become the whole day
-(`from` → `00:00:00.000Z`, `to` → `23:59:59.999Z`): sending the bare date for `to` would silently
-drop everything that happened on the day the reader asked for. `/audit/export` parses the same
-query with the same helpers, so "export what I am looking at" is true rather than nearly true.
+made and can never widen it. `/audit/export` parses the same query with the
+same helpers, so "export what I am looking at" is true rather than nearly true.
 
-**The export route gates itself** (#896 review). A route handler is not a screen: the section guard
-does nothing for a typed URL, and `listAuditLog` is only `viewer` on a store, so the handler
-resolves the principal and applies the same `visibleHqSections` predicate the page uses before any
-API call — 401 without a session, the status of a failed `/admin/me` forwarded as it is, 403
-without the relation. Whenever a screen's data is also reachable as a route handler, the handler
-needs the screen's gate written out again; the guard component cannot reach it.
+- **Checked first, read after.** The page applies the section's rule (`src/lib/audit/gate.ts`, shared with the
+  export) before any Admin API call. The guard component alone hid the result of a read that had already run.
+- **A filter that can't be used stops the read** and is named. Leaving it out would show more than was asked for.
+- **Days are days of the chosen zone** (`tz` in the address; the browser's own zone is put there on a first
+  visit). A day runs to the **first instant of the next one**: the log keeps microseconds and the API compares
+  with `<=`, so `23:59:59.999` would lose entries. The price, accepted: an entry at exactly midnight
+  shows in both days. An audit view may repeat an entry and may not skip one. The zone name is resolved and must be in the runtime's own list
+  (`zone.ts`). Every row also shows the exact UTC instant.
+- **Action and actor kind are a bounded search** (`search.ts`): the API has no parameter for either (#1001). It
+  reads the newest 1,000 entries that match the other filters, says how far it looked, and continues from the
+  oldest instant it read. Pages are read one after the other: a new entry can make a page repeat one, never skip
+  one. `test/audit-drift.test.ts` fails when the contract gains the parameters; then `search.ts` goes.
+- **Links to the record** (`links.ts`) are built on the server and only from ids that pass the uuid check. A
+  `product_media` entry carries the **product's** id.
+
+**The export** (`/audit/export`, `src/lib/audit/export.ts`) is the most sensitive file this app makes, so it is
+stricter than the screen.
+
+- **One line per changed field**, in 17 fixed columns (`EXPORT_COLUMNS`). `value_state` is `shown` or `withheld`; an
+  empty before / after beside `shown` means the entry did not record it, and the word "none" is a recorded null.
+- **Its own list of values** (`EXPORT_VALUE_FIELDS`), pinned exactly by `test/audit-export.test.ts`. Showing one more
+  field on the screen never adds it to the file. Left out although the screen shows them: promotion codes, and text
+  staff typed (names of campaigns, segments, price lists and feeds; a product's subtitle). Staff names are in it; a
+  customer who acted is neither named nor identified.
+- **Whole or refused.** It reads every entry the filters cover, at most 5,000. Over that, or when the
+  end was not reached, or when a page fails, there is no file. **Only a short page is the end.** A count is not: `created_at`
+  can be the start of a slow transaction, so new entries can land in the middle of the read and make up the number. For action and actor kind the 5,000 counts entries read.
+- **The route checks for itself, in this order,** before any Admin API call: started here, allowed, understood. A
+  route handler is not a screen: the section guard does nothing for a typed address (#896 review), so a handler that
+  serves a screen's data needs the screen's gate written out again.
+- **"Started here"** (`src/lib/security/same-origin.ts`): `Sec-Fetch-Site` must be `same-origin` or `none`.
+  `same-site` is refused, because a shop on the same domain is not the admin. When the header is absent, `Referer` must
+  name this app's own origin. The session cookie is `SameSite=Lax`, so without this any site could start the download.
+- **Nothing records the download yet** (#1003), and the control says so.
 
 **The order has two panels** (#921). #920 writes nine `order` actions, so the order page shows its
 own Activity next to Payment activity rather than one merged list: `listAuditLog` takes a single
@@ -1173,9 +1319,8 @@ entity types since #920 added `order`) and `packages/auth-sdk/src/audit/write.ts
 is where `role_assignment` and `staff_user` come from — the role grants and revokes. **26** entity
 types in total; the first version of this screen offered 22, having found only the first writer.
 
-The filter list is checked against the writers rather than remembered: grep
-`entityType: '…'` across `apps/core/src` and `packages/auth-sdk/src` (excluding tests) and the two
-sets are equal, 26 each way.
+`test/audit-drift.test.ts` reads both writers and fails when the entity types or the actions
+(`src/lib/audit/actions.ts`) the filters offer differ from what they record.
 
 ## Security headers (Phase 6 D4, #731)
 
@@ -1401,6 +1546,10 @@ It is **never written to the URL**, so it doesn't land in browser history or in 
 - **Everything else stays in the URL:** group, statuses, dates, page size and sort, as before. Changing one of
   them while a term is active re-runs the search from page 1.
 - **Within a search:** paging, page size and sorting re-run the action (`useTermSearch`), never `router.push`.
+- **A filter that changes while a search is in flight** is searched for, and only its rows stay. The search box is a
+  form action, so React commits the term together with the first answer: `useTermSearch` goes by the search last
+  **asked for** (a ref), not by `term`. While a search runs the rows are dimmed and can't be ticked.
+  `test/use-term-search.test.tsx` holds every answer and releases it by hand; don't test this with timing.
 - **Bulk Cancel and CSV export get the term** in their POST bodies, so "all matching" and the file mean the
   searched set, not the whole list.
 - **A reload drops the term.** The page says so: "Search terms aren't kept in the address, so they don't land
@@ -1416,3 +1565,30 @@ It is **never written to the URL**, so it doesn't land in browser history or in 
     logs are configured.
   - If ALB access logs are ever turned on, they record full request lines. That is one more reason to keep
     personal data out of URLs.
+
+## Merchandising rules: what they do (follow-up to #963)
+
+`test/merchandising-drift.test.ts` pins each of these to the core's source. When one of its GAP tests fails,
+the core was fixed: change the screen's words too.
+
+- **The storefront's product list does not read the rules yet** (#985). A publish changes the search index only;
+  the screen says so and links the issue.
+- **Buried means hidden**, not ranked last: the core sends `consequence.hide`. Saving a rule that newly hides a
+  product asks first, by name, and the action recomputes that list and refuses any other.
+- **A rule with a start ahead does not start by itself** (#987): a publish leaves it out, and nothing publishes
+  later. The rule and the editor say to publish again after it starts.
+- **"Changed since the last publish" is not shown** (#986): a publish moves `updated_at` past `published_at`,
+  so the API cannot tell an edit from a publish.
+- **Two people cannot overwrite each other.** An edit sends the six fields it was opened with; the action reads the
+  rule again and refuses when any of them moved, then sends the whole fresh rule with only the edited fields
+  changed. It compares fields and never `updated_at`, because of #986. The API has no conditional write, so a
+  change landing between that read and the PATCH is not caught.
+- **The form refuses only what the core refuses:** a product twice in one list, or both pinned and hidden. Pin +
+  boost and boost + hide are allowed with a warning.
+- **No ranked preview** (#990) and no history (#988): the core has neither. "What this save changes" is a diff of the
+  rule.
+- **"Query contains" is never in the address** (as #946); a reload clears it.
+- **A publish is bound to what was shown.** The dialog names every rule that goes out, the products each one hides,
+  and every rule that does NOT go out with the reason. It sends that list (per rule the six fields and the state);
+  the action reads the rules again and publishes nothing when the set, a field or a state differs, for example because
+  a rule started meanwhile. A change between that read and the publish is not caught: the API takes no list.

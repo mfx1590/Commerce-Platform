@@ -13,6 +13,10 @@ import {
   BURIES_MAX,
   PINS_MAX,
   isoToLocalInput,
+  newlyHidden,
+  ruleChanges,
+  ruleFields,
+  ruleOverlaps,
   ruleProblems,
   scheduleValue,
   scopeLabel,
@@ -55,6 +59,10 @@ type ListKey = 'pins' | 'boosts' | 'buries';
  * Create or edit one rule. Products are chosen by name (never typed ids). The scope is fixed once
  * the rule exists (the API does not change it). Saving checks here first, then the server checks
  * the permission and the same rules again.
+ *
+ * An edit sends the rule as it was opened next to what was typed, so the server can refuse when somebody
+ * else changed it meanwhile. Hiding a product that was not hidden asks first, by name: it takes the product
+ * out of customers' results. While it asks, the fields are locked, so what is saved is what was asked about.
  */
 export function RuleEditor({
   storeId,
@@ -72,6 +80,8 @@ export function RuleEditor({
   const [draft, setDraft] = useState<RuleDraft>(() => draftOf(rule));
   const [names, setNames] = useState<Record<string, string>>({ ...productNames });
   const [pending, startTransition] = useTransition();
+  /** The products the confirmation is asking about; null when it is not open. */
+  const [asking, setAsking] = useState<string[] | null>(null);
   const [server, setServer] = useState<{
     fields: Record<string, string>;
     message: string | null;
@@ -96,7 +106,19 @@ export function RuleEditor({
   const categoryNames = Object.fromEntries(categories.map((c) => [c.id, c.name]));
   const name = (id: string) => names[id] ?? id;
 
-  const used = new Set([...draft.pins, ...draft.boosts.map((b) => b.product_id), ...draft.buries]);
+  const boosted = draft.boosts.map((b) => b.product_id);
+  /** Why a product cannot be added to a list: only what the API refuses. Other overlaps are warned about. */
+  const blocked = (list: ListKey) => (id: string) => {
+    if ((list === 'boosts' ? boosted : draft[list]).includes(id)) return 'Already in this list';
+    if (list === 'pins' && draft.buries.includes(id)) return 'Hidden by this rule';
+    if (list === 'buries' && draft.pins.includes(id)) return 'Pinned by this rule';
+    return null;
+  };
+  const overlaps = ruleOverlaps(draft);
+  const changes =
+    rule !== null && Object.keys(local).length === 0
+      ? ruleChanges(ruleFields(rule), sent, name)
+      : null;
   const add = (list: ListKey, product: { id: string; title: string }) => {
     setNames((current) => ({ ...current, [product.id]: product.title }));
     setDraft((current) =>
@@ -119,14 +141,20 @@ export function RuleEditor({
       return { ...current, pins };
     });
 
-  const save = () => {
+  const save = (confirmed: string[] | null) => {
     if (pending || Object.keys(local).length > 0) return;
     setServer(null);
+    const hiding = newlyHidden(rule?.buries ?? [], sent.buries);
+    if (confirmed === null && hiding.length > 0) {
+      setAsking(hiding);
+      return;
+    }
     startTransition(async () => {
       const result =
         rule === null
-          ? await createRuleAction(storeId, sent)
-          : await updateRuleAction(storeId, rule.id, sent);
+          ? await createRuleAction(storeId, sent, confirmed ?? [])
+          : await updateRuleAction(storeId, rule.id, ruleFields(rule), sent, confirmed ?? []);
+      setAsking(null);
       if (result.status === 'success') {
         onDone();
         return;
@@ -145,263 +173,328 @@ export function RuleEditor({
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        save();
+        if (asking === null) save(null);
       }}
     >
       <h2 className="text-base font-semibold">
         {rule === null ? 'New rule' : `Edit: ${scopeLabel(rule.scope, categoryNames)}`}
       </h2>
 
-      <fieldset className="space-y-2" disabled={rule !== null}>
-        <legend className="text-sm font-medium">
-          Scope{rule !== null ? ' (fixed once the rule exists)' : ''}
-        </legend>
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <label className="flex items-center gap-1">
-            <input
-              type="radio"
-              name="scope"
-              checked={draft.scope.type === 'category'}
-              onChange={() => setDraft({ ...draft, scope: { ...draft.scope, type: 'category' } })}
-            />
-            A category
-          </label>
-          <label className="flex items-center gap-1">
-            <input
-              type="radio"
-              name="scope"
-              checked={draft.scope.type === 'query'}
-              onChange={() => setDraft({ ...draft, scope: { ...draft.scope, type: 'query' } })}
-            />
-            A search query
-          </label>
-          {draft.scope.type === 'category' ? (
-            <label className="flex items-center gap-2">
-              <span className="text-muted">Category</span>
-              <select
-                value={draft.scope.category_id}
-                onChange={(e) =>
-                  setDraft({
-                    ...draft,
-                    scope: { ...draft.scope, category_id: e.currentTarget.value },
-                  })
-                }
-                className={control}
-              >
-                <option value="">Choose…</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : (
-            <label className="flex items-center gap-2">
-              <span className="text-muted">Search query (the whole query, any case)</span>
+      <fieldset className="min-w-0 space-y-4" disabled={asking !== null || pending}>
+        <fieldset className="space-y-2" disabled={rule !== null}>
+          <legend className="text-sm font-medium">
+            Scope{rule !== null ? ' (fixed once the rule exists)' : ''}
+          </legend>
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <label className="flex items-center gap-1">
               <input
-                value={draft.scope.query}
-                onChange={(e) =>
-                  setDraft({ ...draft, scope: { ...draft.scope, query: e.currentTarget.value } })
-                }
-                className={control}
+                type="radio"
+                name="scope"
+                checked={draft.scope.type === 'category'}
+                onChange={() => setDraft({ ...draft, scope: { ...draft.scope, type: 'category' } })}
               />
+              A category
             </label>
+            <label className="flex items-center gap-1">
+              <input
+                type="radio"
+                name="scope"
+                checked={draft.scope.type === 'query'}
+                onChange={() => setDraft({ ...draft, scope: { ...draft.scope, type: 'query' } })}
+              />
+              A search query
+            </label>
+            {draft.scope.type === 'category' ? (
+              <label className="flex items-center gap-2">
+                <span className="text-muted">Category</span>
+                <select
+                  value={draft.scope.category_id}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      scope: { ...draft.scope, category_id: e.currentTarget.value },
+                    })
+                  }
+                  className={control}
+                >
+                  <option value="">Choose…</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="flex items-center gap-2">
+                <span className="text-muted">Search query (the whole query, any case)</span>
+                <input
+                  value={draft.scope.query}
+                  onChange={(e) =>
+                    setDraft({ ...draft, scope: { ...draft.scope, query: e.currentTarget.value } })
+                  }
+                  className={control}
+                />
+              </label>
+            )}
+          </div>
+          {problem('scope') !== null && (
+            <p role="alert" className="text-danger text-xs">
+              {problem('scope')}
+            </p>
           )}
-        </div>
-        {problem('scope') !== null && (
+        </fieldset>
+
+        <ProductList
+          title={`Pinned, in this order (${draft.pins.length}/${PINS_MAX})`}
+          hint="Shown first, in this order."
+          problem={problem('pins')}
+        >
+          {draft.pins.map((id, index) => (
+            <li key={id} className="flex items-center gap-2">
+              <span className="w-6 text-right">{index + 1}.</span>
+              <span className="flex-1 truncate">{name(id)}</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                type="button"
+                aria-label={`Move ${name(id)} up`}
+                disabled={index === 0}
+                onClick={() => movePin(index, -1)}
+              >
+                ↑
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                type="button"
+                aria-label={`Move ${name(id)} down`}
+                disabled={index === draft.pins.length - 1}
+                onClick={() => movePin(index, 1)}
+              >
+                ↓
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                type="button"
+                aria-label={`Remove ${name(id)} from pinned`}
+                onClick={() => remove('pins', index)}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ProductList>
+        <ProductPicker
+          storeId={storeId}
+          list="pinned"
+          blocked={blocked('pins')}
+          full={draft.pins.length >= PINS_MAX}
+          onPick={(p) => add('pins', p)}
+        />
+
+        <ProductList
+          title={`Boosted (${draft.boosts.length}/${BOOSTS_MAX})`}
+          hint="Weight 1–100: higher ranks higher among the results."
+          problem={problem('boosts')}
+        >
+          {draft.boosts.map((boost, index) => (
+            <li key={boost.product_id} className="flex items-center gap-2">
+              <span className="flex-1 truncate">{name(boost.product_id)}</span>
+              <label className="flex items-center gap-1 text-xs">
+                <span className="text-muted">Weight</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  step={1}
+                  aria-label={`Weight of ${name(boost.product_id)}`}
+                  value={Number.isNaN(boost.weight) ? '' : boost.weight}
+                  onChange={(e) => {
+                    const weight = e.currentTarget.valueAsNumber;
+                    setDraft((current) => ({
+                      ...current,
+                      boosts: current.boosts.map((b, i) => (i === index ? { ...b, weight } : b)),
+                    }));
+                  }}
+                  className={`${control} w-20`}
+                />
+              </label>
+              <Button
+                size="sm"
+                variant="secondary"
+                type="button"
+                aria-label={`Remove ${name(boost.product_id)} from boosted`}
+                onClick={() => remove('boosts', index)}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ProductList>
+        <ProductPicker
+          storeId={storeId}
+          list="boosted"
+          blocked={blocked('boosts')}
+          full={draft.boosts.length >= BOOSTS_MAX}
+          onPick={(p) => add('boosts', p)}
+        />
+
+        <ProductList
+          title={`Hidden from this search (${draft.buries.length}/${BURIES_MAX})`}
+          hint="Removed from the results of this category or query. Not ranked last: not there at all."
+          problem={problem('buries')}
+        >
+          {draft.buries.map((id, index) => (
+            <li key={id} className="flex items-center gap-2">
+              <span className="flex-1 truncate">{name(id)}</span>
+              <Button
+                size="sm"
+                variant="secondary"
+                type="button"
+                aria-label={`Remove ${name(id)} from hidden`}
+                onClick={() => remove('buries', index)}
+              >
+                Remove
+              </Button>
+            </li>
+          ))}
+        </ProductList>
+        <ProductPicker
+          storeId={storeId}
+          list="hidden"
+          blocked={blocked('buries')}
+          full={draft.buries.length >= BURIES_MAX}
+          onPick={(p) => add('buries', p)}
+        />
+
+        <fieldset className="flex flex-wrap items-end gap-4 text-sm">
+          <legend className="mb-1 text-sm font-medium">When</legend>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={draft.enabled}
+              onChange={(e) => setDraft({ ...draft, enabled: e.currentTarget.checked })}
+            />
+            Enabled
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-muted text-xs">
+              Starts (your local time, {Intl.DateTimeFormat().resolvedOptions().timeZone}; empty =
+              now)
+            </span>
+            <input
+              type="datetime-local"
+              aria-label="Starts"
+              value={times.starts}
+              onChange={(e) => {
+                const starts = e.currentTarget.value;
+                setTimes((current) => ({ ...current, starts }));
+              }}
+              className={control}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className="text-muted text-xs">Ends (empty = no end)</span>
+            <input
+              type="datetime-local"
+              aria-label="Ends"
+              value={times.ends}
+              onChange={(e) => {
+                const ends = e.currentTarget.value;
+                setTimes((current) => ({ ...current, ends }));
+              }}
+              className={control}
+            />
+          </label>
+        </fieldset>
+        <p className="text-muted text-xs">
+          A rule whose start is ahead is left out of a publish and does not start by itself: publish
+          again after it starts.
+        </p>
+        {(problem('starts_at') ?? problem('ends_at')) !== null && (
           <p role="alert" className="text-danger text-xs">
-            {problem('scope')}
+            {problem('starts_at') ?? problem('ends_at')}
           </p>
+        )}
+        {local['form'] !== undefined && (
+          <p role="alert" className="text-danger text-sm">
+            {local['form']}
+          </p>
+        )}
+
+        {overlaps.length > 0 && (
+          <ul role="note" aria-label="Products in two lists" className="text-warning text-sm">
+            {overlaps.map(({ id, why }) => (
+              <li key={id}>
+                {name(id)} {why}.
+              </li>
+            ))}
+          </ul>
         )}
       </fieldset>
 
-      <ProductList
-        title={`Pinned, in this order (${draft.pins.length}/${PINS_MAX})`}
-        hint="Shown first, in this order."
-        problem={problem('pins')}
-      >
-        {draft.pins.map((id, index) => (
-          <li key={id} className="flex items-center gap-2">
-            <span className="w-6 text-right">{index + 1}.</span>
-            <span className="flex-1 truncate">{name(id)}</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              type="button"
-              aria-label={`Move ${name(id)} up`}
-              disabled={index === 0}
-              onClick={() => movePin(index, -1)}
-            >
-              ↑
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              type="button"
-              aria-label={`Move ${name(id)} down`}
-              disabled={index === draft.pins.length - 1}
-              onClick={() => movePin(index, 1)}
-            >
-              ↓
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              type="button"
-              aria-label={`Remove ${name(id)} from pinned`}
-              onClick={() => remove('pins', index)}
-            >
-              Remove
-            </Button>
-          </li>
-        ))}
-      </ProductList>
-      <ProductPicker
-        storeId={storeId}
-        list="pinned"
-        used={used}
-        full={draft.pins.length >= PINS_MAX}
-        onPick={(p) => add('pins', p)}
-      />
-
-      <ProductList
-        title={`Boosted (${draft.boosts.length}/${BOOSTS_MAX})`}
-        hint="Weight 1–100: higher ranks higher among the results."
-        problem={problem('boosts')}
-      >
-        {draft.boosts.map((boost, index) => (
-          <li key={boost.product_id} className="flex items-center gap-2">
-            <span className="flex-1 truncate">{name(boost.product_id)}</span>
-            <label className="flex items-center gap-1 text-xs">
-              <span className="text-muted">Weight</span>
-              <input
-                type="number"
-                min={1}
-                max={100}
-                step={1}
-                aria-label={`Weight of ${name(boost.product_id)}`}
-                value={Number.isNaN(boost.weight) ? '' : boost.weight}
-                onChange={(e) => {
-                  const weight = e.currentTarget.valueAsNumber;
-                  setDraft((current) => ({
-                    ...current,
-                    boosts: current.boosts.map((b, i) => (i === index ? { ...b, weight } : b)),
-                  }));
-                }}
-                className={`${control} w-20`}
-              />
-            </label>
-            <Button
-              size="sm"
-              variant="secondary"
-              type="button"
-              aria-label={`Remove ${name(boost.product_id)} from boosted`}
-              onClick={() => remove('boosts', index)}
-            >
-              Remove
-            </Button>
-          </li>
-        ))}
-      </ProductList>
-      <ProductPicker
-        storeId={storeId}
-        list="boosted"
-        used={used}
-        full={draft.boosts.length >= BOOSTS_MAX}
-        onPick={(p) => add('boosts', p)}
-      />
-
-      <ProductList
-        title={`Buried (${draft.buries.length}/${BURIES_MAX})`}
-        hint="Shown last."
-        problem={problem('buries')}
-      >
-        {draft.buries.map((id, index) => (
-          <li key={id} className="flex items-center gap-2">
-            <span className="flex-1 truncate">{name(id)}</span>
-            <Button
-              size="sm"
-              variant="secondary"
-              type="button"
-              aria-label={`Remove ${name(id)} from buried`}
-              onClick={() => remove('buries', index)}
-            >
-              Remove
-            </Button>
-          </li>
-        ))}
-      </ProductList>
-      <ProductPicker
-        storeId={storeId}
-        list="buried"
-        used={used}
-        full={draft.buries.length >= BURIES_MAX}
-        onPick={(p) => add('buries', p)}
-      />
-
-      <fieldset className="flex flex-wrap items-end gap-4 text-sm">
-        <legend className="mb-1 text-sm font-medium">When</legend>
-        <label className="flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={draft.enabled}
-            onChange={(e) => setDraft({ ...draft, enabled: e.currentTarget.checked })}
-          />
-          Enabled
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-muted text-xs">
-            Starts (your local time, {Intl.DateTimeFormat().resolvedOptions().timeZone}; empty =
-            now)
-          </span>
-          <input
-            type="datetime-local"
-            aria-label="Starts"
-            value={times.starts}
-            onChange={(e) => {
-              const starts = e.currentTarget.value;
-              setTimes((current) => ({ ...current, starts }));
-            }}
-            className={control}
-          />
-        </label>
-        <label className="flex flex-col gap-1">
-          <span className="text-muted text-xs">Ends (empty = no end)</span>
-          <input
-            type="datetime-local"
-            aria-label="Ends"
-            value={times.ends}
-            onChange={(e) => {
-              const ends = e.currentTarget.value;
-              setTimes((current) => ({ ...current, ends }));
-            }}
-            className={control}
-          />
-        </label>
-      </fieldset>
-      {(problem('starts_at') ?? problem('ends_at')) !== null && (
-        <p role="alert" className="text-danger text-xs">
-          {problem('starts_at') ?? problem('ends_at')}
-        </p>
+      {changes !== null && (
+        <section aria-label="What this save changes" className="space-y-1 text-sm">
+          <h3 className="font-medium">What this save changes</h3>
+          {changes.length === 0 ? (
+            <p className="text-muted text-xs">Nothing yet.</p>
+          ) : (
+            <ul className="list-disc pl-5">
+              {changes.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          )}
+          <p className="text-muted text-xs">
+            These are the rule’s changes. What they do to the ranked results cannot be previewed.
+          </p>
+        </section>
       )}
-      {local['form'] !== undefined && (
-        <p role="alert" className="text-danger text-sm">
-          {local['form']}
-        </p>
-      )}
-
       <p className="text-muted text-xs">
-        Saving does not change search yet: shoppers see the rule after the next “Publish to search”.
+        Saving does not change the search index: the next “Publish to search” does.
       </p>
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={pending || Object.keys(local).length > 0}>
-          {pending ? 'Saving…' : rule === null ? 'Create rule' : 'Save rule'}
-        </Button>
-        <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={onDone}>
-          Cancel
-        </Button>
-      </div>
+      {asking !== null ? (
+        <div
+          role="alertdialog"
+          aria-label="Hide these products?"
+          className="border-warning/30 bg-warning/5 space-y-2 rounded-md border px-3 py-2 text-sm"
+        >
+          <p className="font-medium">
+            Hide {asking.length === 1 ? 'this product' : `these ${asking.length} products`} from
+            this search? Not ranked last: removed from its results once published.
+          </p>
+          <ul className="list-disc pl-5">
+            {asking.map((id) => (
+              <li key={id}>{name(id)}</li>
+            ))}
+          </ul>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" disabled={pending} onClick={() => save(asking)}>
+              {pending ? 'Saving…' : 'Yes, hide and save'}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={pending}
+              onClick={() => setAsking(null)}
+            >
+              Back
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          <Button type="submit" size="sm" disabled={pending || Object.keys(local).length > 0}>
+            {pending ? 'Saving…' : rule === null ? 'Create rule' : 'Save rule'}
+          </Button>
+          <Button type="button" size="sm" variant="secondary" disabled={pending} onClick={onDone}>
+            Cancel
+          </Button>
+        </div>
+      )}
       <ActionRefusal refusal={server?.refusal} message={server?.message ?? null} />
     </form>
   );
@@ -436,17 +529,17 @@ function ProductList({
   );
 }
 
-/** Search products by title or handle and add one; products already in a list are not offered. */
+/** Search products by title or handle and add one; a product the API would refuse is not offered. */
 function ProductPicker({
   storeId,
   list,
-  used,
+  blocked,
   full,
   onPick,
 }: {
   storeId: string;
   list: string;
-  used: ReadonlySet<string>;
+  blocked: (id: string) => string | null;
   full: boolean;
   onPick: (product: { id: string; title: string }) => void;
 }) {
@@ -509,11 +602,11 @@ function ProductPicker({
                   type="button"
                   size="sm"
                   variant="secondary"
-                  disabled={used.has(product.id)}
+                  disabled={blocked(product.id) !== null}
                   aria-label={`Add ${product.title} to ${list}`}
                   onClick={() => onPick({ id: product.id, title: product.title })}
                 >
-                  {used.has(product.id) ? 'Already in a list' : 'Add'}
+                  {blocked(product.id) ?? 'Add'}
                 </Button>
               </li>
             ))}
