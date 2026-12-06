@@ -6,17 +6,26 @@
  * (actor names need `owner` on `organization:hq`, which a store admin does not have), a calendar
  * day becomes the whole day in the API call, and the CSV link carries the filters on screen.
  */
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { principals, type PrincipalKey } from './fixtures/principals';
 
 vi.mock('server-only', () => ({}));
+const nav = vi.hoisted(() => ({ replace: vi.fn(), search: 'tz=UTC' }));
+const router = vi.hoisted(() => ({
+  push: vi.fn(),
+  refresh: vi.fn(),
+  back: vi.fn(),
+  replace: nav.replace,
+}));
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), back: vi.fn() }),
+  useRouter: () => router,
   usePathname: () => '/audit',
+  useSearchParams: () => new URLSearchParams(nav.search),
 }));
 vi.mock('@/components/shell/section-guard', () => ({
-  HqSectionGuard: ({ children }: { children: ReactNode }) => children,
+  HqSectionGuard: ({ children }: { children: ReactNode }) => children ?? 'refused',
   StoreSectionGuard: ({ children }: { children: ReactNode }) => children,
 }));
 
@@ -31,12 +40,16 @@ const api = vi.hoisted(() => ({
 vi.mock('@/lib/api/admin', () => api);
 // An owner: `loadActivity` looks staff names up only for one (#964; the non-owner case is in
 // test/activity-staff-lookup.test.tsx).
+const principalOf = vi.hoisted(() => ({ current: 'owner', failure: null as number | null }));
 vi.mock('@/lib/principal', () => ({
-  loadPrincipal: async () => ({
-    ok: true,
-    status: 200,
-    data: (await import('./fixtures/principals')).principals.owner,
-  }),
+  loadPrincipal: async () =>
+    principalOf.failure !== null
+      ? { ok: false, status: principalOf.failure, error: { code: 'x', message: 'x' } }
+      : {
+          ok: true,
+          status: 200,
+          data: principals[principalOf.current as PrincipalKey],
+        },
 }));
 
 const { ActivityPanel, OrderActivityPanel, loadActivity, loadOrderPaymentActivity, activityPage } =
@@ -47,6 +60,8 @@ const { ActivityPanel, OrderActivityPanel, loadActivity, loadOrderPaymentActivit
     return { ...panel, ...order, ...load };
   })();
 const AuditPage = (await import('@/app/(hq)/audit/page')).default;
+const { ExportButton } = await import('@/app/(hq)/audit/export-button');
+const { ZoneField } = await import('@/app/(hq)/audit/zone-field');
 
 const STORE = '00000000-0000-4000-8000-000000000031';
 const PRODUCT = '30000000-0000-4000-8000-000000000201';
@@ -86,6 +101,9 @@ const pageOf = <T,>(items: T[], total = items.length) => ok({ page: 1, limit: 20
 
 beforeEach(() => {
   vi.clearAllMocks();
+  principalOf.current = 'owner';
+  principalOf.failure = null;
+  nav.search = 'tz=UTC';
   api.listStores.mockResolvedValue(pageOf([{ id: STORE, name: 'Brand A', code: 'brand-a' }]));
   api.listUsers.mockResolvedValue(pageOf([user(ADA, 'Ada Lovelace'), user(SERVICE, 'CI bot')]));
 });
@@ -355,16 +373,328 @@ describe('HQ · Audit', () => {
       order: 'desc',
       entity_type: 'product',
       from: '2026-11-01T00:00:00.000Z',
-      to: '2026-11-13T23:59:59.999Z',
+      // The next day's first instant: the log keeps microseconds, and `…59.999` would lose the last ones.
+      to: '2026-11-14T00:00:00.000Z',
     });
   });
 
-  it('drops a filter the API would refuse rather than showing an error', async () => {
-    api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
-    render(await AuditPage({ searchParams: searchParams({ store_id: 'not-a-uuid' }) }));
-    expect(api.listAuditLog).toHaveBeenCalledWith(
-      expect.not.objectContaining({ store_id: expect.anything() }),
+  it('reads nothing when a filter cannot be used, and says which: leaving it out would show more', async () => {
+    render(
+      await AuditPage({ searchParams: searchParams({ store_id: 'x', entity_id: 'not-a-uuid' }) }),
     );
+    expect(api.listAuditLog).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('the store, entity id in the address');
+    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Export/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Clear filters' })).toBeTruthy();
+  });
+
+  it('reads nothing when the action and the entity type exclude each other', async () => {
+    render(
+      await AuditPage({
+        searchParams: searchParams({ action: 'order.ship', entity_type: 'product_media' }),
+      }),
+    );
+    expect(api.listAuditLog).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain(
+      'order.ship is recorded on order, not on product media',
+    );
+  });
+
+  it.each([
+    'finance',
+    'operations',
+    'analyst',
+    'support',
+    'storeAdmin',
+    'storeStaff',
+    'unassigned',
+  ])('checks first: %s is refused and no Admin API call is made', async (key) => {
+    principalOf.current = key;
+    const { container } = render(
+      await AuditPage({ searchParams: searchParams({ action: 'order.ship' }) }),
+    );
+    expect(container.textContent).toBe('refused');
+    for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
+  });
+
+  it.each([401, 503, 0])(
+    'no session (401) or an unreadable principal (%i): refused, with no Admin API call',
+    async (status) => {
+      principalOf.failure = status;
+      const { container } = render(await AuditPage({ searchParams: searchParams() }));
+      expect(container.textContent).toBe('refused');
+      for (const call of Object.values(api)) expect(call).not.toHaveBeenCalled();
+    },
+  );
+
+  it('links each entry to its record and to every change of that record, keeping the zone', async () => {
+    api.listAuditLog.mockResolvedValue(
+      pageOf([
+        auditEntry(),
+        auditEntry({ id: 'b', entity_type: 'cart', action: 'fraud.block', before: null }),
+      ]),
+    );
+    render(await AuditPage({ searchParams: searchParams({ tz: 'Asia/Tokyo', limit: '20' }) }));
+    const open = screen.getByRole('link', { name: 'Open product 30000000' });
+    expect(open.getAttribute('href')).toBe(`/${STORE}/catalog/${PRODUCT}`);
+    expect(open.getAttribute('title')).toBe(PRODUCT);
+    expect(
+      screen.getByRole('link', { name: 'All changes to product 30000000' }).getAttribute('href'),
+    ).toBe(`/audit?entity_type=product&entity_id=${PRODUCT}&limit=20&tz=Asia%2FTokyo`);
+    // A cart has no page: its id is there, the link is not.
+    expect(screen.queryByRole('link', { name: /Open cart/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'All changes to cart 30000000' })).toBeTruthy();
+  });
+
+  it('shows the time in the chosen zone, with the exact UTC instant beside it', async () => {
+    api.listAuditLog.mockResolvedValue(
+      pageOf([auditEntry({ created_at: '2026-11-13T16:30:05.123Z' })]),
+    );
+    render(await AuditPage({ searchParams: searchParams({ tz: 'Asia/Tokyo' }) }));
+    expect(screen.getByRole('columnheader', { name: 'When (Asia/Tokyo)' })).toBeTruthy();
+    const time = document.querySelector('time')!;
+    expect(time.getAttribute('datetime')).toBe('2026-11-13T16:30:05.123Z');
+    expect(time.textContent).toContain('2026-11-14 01:30:05 +09:00');
+    expect(time.textContent).toContain('2026-11-13 16:30:05.123 UTC');
+    expect(screen.getByText('From (day in Asia/Tokyo)')).toBeTruthy();
+  });
+
+  it('sends the page size, and keeps it in the paging links', async () => {
+    api.listAuditLog.mockResolvedValue(pageOf([auditEntry()], 45));
+    render(await AuditPage({ searchParams: searchParams({ limit: '20', page: '2' }) }));
+    expect(api.listAuditLog).toHaveBeenCalledWith(expect.objectContaining({ limit: 20, page: 2 }));
+    expect(screen.getByRole('link', { name: /Older/ }).getAttribute('href')).toBe(
+      '/audit?page=3&limit=20',
+    );
+    expect(screen.getByRole('combobox', { name: 'Rows per page' })).toBeTruthy();
+  });
+
+  it('each control is named by its own label alone, never by its options (a screen reader reads the name)', async () => {
+    api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
+    render(await AuditPage({ searchParams: searchParams({ tz: 'UTC' }) }));
+    const form = screen.getByRole('form', { name: 'Audit filters' });
+    const labels = [...form.querySelectorAll('label')];
+    expect(labels.map((label) => label.textContent)).toEqual([
+      'Store',
+      'Entity type',
+      'Entity id',
+      'Actor',
+      'From (day in UTC)',
+      'To (day in UTC)',
+      'Time zone',
+      'Order',
+      'Rows per page',
+      'Action',
+      'Actor kind',
+    ]);
+    for (const label of labels) {
+      expect(label.control).not.toBeNull();
+      expect(within(form).getByLabelText(label.textContent!)).toBe(label.control);
+    }
+  });
+
+  it('names people past the first hundred', async () => {
+    const people = Array.from({ length: 100 }, (_, index) =>
+      user(`00000000-0000-4000-8000-1${String(index).padStart(11, '0')}`, `Person ${index}`),
+    );
+    api.listUsers.mockImplementation(async ({ page }: { page: number }) =>
+      pageOf(page === 1 ? people : [user(ADA, 'Ada Lovelace')], 101),
+    );
+    api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
+    render(await AuditPage({ searchParams: searchParams() }));
+    expect(within(screen.getByRole('table')).getByText('Ada Lovelace')).toBeTruthy();
+  });
+
+  it('a staff list that failed, or is longer than is read, is "Name not read": nobody is called unknown', async () => {
+    api.listAuditLog.mockResolvedValue(pageOf([auditEntry({ actor_id: SERVICE })]));
+    api.listUsers.mockResolvedValueOnce(fail(503));
+    const { unmount } = render(await AuditPage({ searchParams: searchParams() }));
+    expect(screen.getByText('Name not read (00000000)')).toBeTruthy();
+    unmount();
+
+    api.listUsers.mockImplementation(async ({ page }: { page: number }) =>
+      pageOf(
+        Array.from({ length: 100 }, (_, index) =>
+          user(`00000000-0000-4000-8000-${page}${String(index).padStart(11, '0')}`, 'Somebody'),
+        ),
+        800,
+      ),
+    );
+    render(await AuditPage({ searchParams: searchParams() }));
+    expect(api.listUsers).toHaveBeenCalledTimes(1 + 5);
+    expect(screen.getByText('Name not read (00000000)')).toBeTruthy();
+  });
+
+  describe('a search by action or actor kind', () => {
+    const many = (total: number, action: (index: number) => string) =>
+      api.listAuditLog.mockImplementation(
+        async ({ page, limit }: { page: number; limit: number }) =>
+          pageOf(
+            Array.from(
+              { length: Math.max(0, Math.min(limit, total - (page - 1) * limit)) },
+              (_, i) => {
+                const index = (page - 1) * limit + i;
+                return auditEntry({
+                  id: `e${index}`,
+                  action: action(index),
+                  created_at: new Date(Date.UTC(2026, 10, 13, 12) - index * 1000).toISOString(),
+                });
+              },
+            ),
+            total,
+          ),
+      );
+
+    it('says up front that it searches the newest 1,000', async () => {
+      api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
+      render(await AuditPage({ searchParams: searchParams() }));
+      const group = screen.getByRole('group', {
+        name: 'Searches the newest 1,000 matching entries',
+      });
+      expect(within(group).getByRole('combobox', { name: 'Action' })).toBeTruthy();
+      expect(within(group).getByRole('combobox', { name: 'Actor kind' })).toBeTruthy();
+    });
+
+    it('finding nothing is said as "not among these", with where to continue', async () => {
+      many(14310, () => 'product.update');
+      render(
+        await AuditPage({ searchParams: searchParams({ action: 'product.archive', tz: 'UTC' }) }),
+      );
+      const reach = screen.getByRole('status');
+      expect(reach.textContent).toBe(
+        'Looked at the newest 1,000 of 14,310, back to 2026-11-13 11:43:21. Continue from there',
+      );
+      expect(
+        screen.getByText('None of them match. Older entries were not looked at.'),
+      ).toBeTruthy();
+      expect(screen.queryByText(/No changes match/)).toBeNull();
+      expect(screen.getByRole('link', { name: 'Continue from there' }).getAttribute('href')).toBe(
+        '/audit?action=product.archive&before=2026-11-13T11%3A43%3A21.001Z&tz=UTC',
+      );
+    });
+
+    it('pages through what it found, oldest first when asked', async () => {
+      many(130, (index) => (index % 2 === 0 ? 'product.archive' : 'product.update'));
+      render(
+        await AuditPage({
+          searchParams: searchParams({
+            action: 'product.archive',
+            limit: '20',
+            page: '4',
+            order: 'asc',
+          }),
+        }),
+      );
+      expect(screen.getByRole('status').textContent).toBe(
+        'Looked at all 130 entries that match the other filters.',
+      );
+      expect(screen.getByText('Changes · 61–65 of 65 found')).toBeTruthy();
+      const times = [...document.querySelectorAll('time')].map((time) => time.dateTime);
+      expect(times).toEqual([...times].sort());
+      expect(times.at(-1)).toBe('2026-11-13T12:00:00.000Z');
+    });
+
+    it('a failed read is an error, not the part that was read', async () => {
+      api.listAuditLog
+        .mockResolvedValueOnce(
+          pageOf(
+            Array.from({ length: 100 }, (_, index) => auditEntry({ id: `e${index}` })),
+            500,
+          ),
+        )
+        .mockResolvedValue(fail(503));
+      render(await AuditPage({ searchParams: searchParams({ actor_kind: 'staff' }) }));
+      expect(screen.queryByRole('table')).toBeNull();
+      expect(screen.getByText(/503/)).toBeTruthy();
+    });
+  });
+
+  describe('the export button', () => {
+    const answer = (status: number, body: string, headers: Record<string, string>) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => new Response(body, { status, headers })),
+      );
+    const saved: string[] = [];
+    beforeEach(() => {
+      saved.length = 0;
+      URL.createObjectURL = vi.fn(() => 'blob:x');
+      URL.revokeObjectURL = vi.fn();
+      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        saved.push(this.download);
+      });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+
+    it('exports the whole filtered range: not the page, not where a search continued', async () => {
+      answer(200, 'x', {
+        'content-type': 'text/csv; charset=utf-8',
+        'content-disposition': 'attachment; filename="audit-filtered-2026-11-13T12-00.csv"',
+      });
+      api.listAuditLog.mockResolvedValue(pageOf([auditEntry()]));
+      render(
+        await AuditPage({
+          searchParams: searchParams({
+            action: 'product.update',
+            before: '2026-11-20T00:00:00.000Z',
+            page: '1',
+            tz: 'UTC',
+          }),
+        }),
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
+      await waitFor(() => expect(saved).toEqual(['audit-filtered-2026-11-13T12-00.csv']));
+      expect(fetch).toHaveBeenCalledWith('/audit/export?action=product.update&tz=UTC', {
+        cache: 'no-store',
+      });
+    });
+
+    it('a refusal is its sentence, and nothing is saved', async () => {
+      answer(422, JSON.stringify({ code: 'x', message: 'These filters cover 14,310 entries.' }), {
+        'content-type': 'application/json',
+      });
+      render(<ExportButton href="/audit/export?" />);
+      fireEvent.click(screen.getByRole('button'));
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'These filters cover 14,310 entries.',
+      );
+      expect(saved).toEqual([]);
+    });
+
+    it('a sign-in page in place of the file is not saved as one', async () => {
+      answer(200, '<html>sign in</html>', { 'content-type': 'text/html' });
+      render(<ExportButton href="/audit/export?" />);
+      fireEvent.click(screen.getByRole('button'));
+      expect((await screen.findByRole('alert')).textContent).toContain('nothing was downloaded');
+      expect(saved).toEqual([]);
+    });
+  });
+
+  describe('the time zone field', () => {
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+    it('puts the reader’s own zone in the address on a first visit, keeping the rest', () => {
+      nav.search = 'entity_type=product';
+      render(<ZoneField id="tz" zone={null} className="" />);
+      expect(nav.replace).toHaveBeenCalledWith(
+        `/audit?${new URLSearchParams({ entity_type: 'product', tz: local })}`,
+        { scroll: false },
+      );
+    });
+
+    it('leaves a zone that is there alone, also one the server refused, so it cannot loop', () => {
+      for (const search of ['tz=UTC', 'tz=Mars%2FBase']) {
+        nav.search = search;
+        render(<ZoneField id="tz" zone={null} className="" />);
+      }
+      expect(nav.replace).not.toHaveBeenCalled();
+    });
   });
 
   it('shows the store on each row and exports the same filters', async () => {
@@ -373,8 +703,11 @@ describe('HQ · Audit', () => {
 
     const table = screen.getByRole('table', { name: 'Audit entries' });
     expect(within(table).getByText('Brand A (brand-a)')).toBeTruthy();
-    expect(screen.getByRole('link', { name: /Export this page as CSV/ }).getAttribute('href')).toBe(
-      '/audit/export?entity_type=product',
+    expect(screen.getByRole('button', { name: 'Export CSV' })).toBeTruthy();
+    // What the file is, and what does not happen, said on the control.
+    expect(document.body.textContent).toContain('This download is not itself recorded yet (#1003)');
+    expect(screen.getByRole('link', { name: '#1003' }).getAttribute('href')).toMatch(
+      /\/issues\/1003$/,
     );
   });
 
