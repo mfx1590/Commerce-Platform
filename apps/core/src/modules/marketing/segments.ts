@@ -11,6 +11,7 @@ import type { Queryable, ScopedClient } from '@platform/db';
 import { organizationClient } from '../../lib/db';
 import { SYSTEM_ACTOR, writeAudit, type Actor } from '../../lib/audit';
 import { conflict, mapPgError, notFound, validationError } from '../../lib/errors';
+import { expectedUpdatedAt, staleError, type UpdatePrecondition } from '../../lib/precondition';
 import { parseSegmentRules, type SegmentRules } from './segment-rules';
 import { segmentQuery } from './segment-sql';
 import type { Page } from './types';
@@ -271,22 +272,35 @@ async function update(
   client: ScopedClient,
   scope: { storeId: string } | { template: true },
   id: string,
-  input: SegmentInput,
+  input: SegmentInput & UpdatePrecondition,
   actor: Actor,
 ): Promise<Segment> {
   const v = normaliseSegmentInput(input);
+  const expected = expectedUpdatedAt(input);
   const organizationId = client.context.organizationId;
   return client.transaction(async (tx) => {
     const row = await loadRow(tx, scope, id);
     const before = toSegment(row);
     // `template_id` records where the rules came from; it is history, not a live link, so an edit never moves it.
+    // #975: with `expected_updated_at` the write applies only to the row as the client read it (lib/precondition).
+    // A refresh of the segment's members also moves `updated_at` (`materializeSegment`): that counts as a change.
     const updated = await tx
       .query<SegmentRow>(
-        `UPDATE segment SET name = $2, description = $3, rules = $4 WHERE id = $1 RETURNING ${COLUMNS}`,
-        [id, v.name, v.description, JSON.stringify(v.rules)],
+        `UPDATE segment SET name = $2, description = $3, rules = $4
+          WHERE id = $1 AND ($5::timestamptz IS NULL OR updated_at = $5::timestamptz)
+         RETURNING ${COLUMNS}`,
+        [id, v.name, v.description, JSON.stringify(v.rules), expected],
       )
       .catch((e) => mapPgError(e, `segment "${v.name}"`));
-    const after = toSegment(updated.rows[0]!);
+    if (!updated.rows[0]) {
+      const current = await loadRow(tx, scope, id); // 404 when it is gone
+      throw staleError(
+        row.store_id === null ? 'segment template' : 'segment',
+        expected ?? '',
+        current.updated_at,
+      );
+    }
+    const after = toSegment(updated.rows[0]);
     await writeAudit(tx, {
       organizationId,
       storeId: row.store_id,
@@ -305,14 +319,14 @@ export const updateSegment = (
   client: ScopedClient,
   storeId: string,
   id: string,
-  input: SegmentInput,
+  input: SegmentInput & UpdatePrecondition,
   actor: Actor = SYSTEM_ACTOR,
 ): Promise<Segment> => update(client, { storeId }, id, input, actor);
 
 export const updateSegmentTemplate = (
   client: ScopedClient,
   id: string,
-  input: SegmentInput,
+  input: SegmentInput & UpdatePrecondition,
   actor: Actor = SYSTEM_ACTOR,
 ): Promise<Segment> => update(client, { template: true }, id, input, actor);
 

@@ -67,6 +67,23 @@ reads an applied file again. So an in-place edit changes fresh databases only; w
 any changed definition so already-migrated databases converge (0207). Otherwise: add a new file. A comment-only edit
 (0190's stale "function-level SET" note, fixed in 0.3.23) needs no restating migration.
 
+**`updated_at` (0001, 0009; 0210, db 0.3.26).** Every table with the column has a `set_updated_at` BEFORE UPDATE
+trigger; application SQL that sets `updated_at = now()` is overridden by it. Since 0210:
+
+- **Strictly increasing per row.** The trigger writes `greatest(now(), OLD.updated_at + 1 ms)`. `now()` is the
+  transaction's start time, so without this two updates in one transaction (or in two that started in the same
+  millisecond) left the same value. The consequence to know: a row updated several times at once can be a few
+  milliseconds AHEAD of the clock. Do not use `updated_at` as a cross-row cursor or compare it to the clock at
+  millisecond resolution (nothing does: incremental readers use the outbox `seq`).
+- **Millisecond precision on `store`, `shipping_option`, `campaign`, `segment`, `product_feed`** (`timestamptz(3)`):
+  these are the records whose Admin API PATCH takes `expected_updated_at` (#975), and the API renders milliseconds.
+  The stored value is exactly what a client reads, so the precondition is `WHERE id = $1 AND updated_at = $2`.
+  Every other table keeps microseconds; give a table `timestamptz(3)` before offering the same precondition on it.
+- **`store.updated_at` means "edited".** Placing an order increments `store.next_order_number` (0006); the store's
+  trigger has a `WHEN` clause that skips such an update. A new column on `store` that the system writes on its own
+  needs the same treatment, or it makes every open store form stale.
+- **A backfill is not an edit:** a data migration disables the trigger around its UPDATE (0190, 0211, 0212).
+
 **A read across every organization (`app.outbox_lag()`, #737, 0208).** The outbox-lag metric must count the
 unpublished rows of every organization, with no tenant context. Before 0208 the SECURITY DEFINER function relied on
 its owner bypassing RLS; on managed Postgres the owner obeys FORCE RLS and the function returned 0 rows ("no lag"
