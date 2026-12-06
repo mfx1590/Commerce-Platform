@@ -1,5 +1,7 @@
 import { HqSectionGuard } from '@/components/shell/section-guard';
 import { isServiceAccount } from '@/lib/roles';
+import { mayManageRoles } from '@/lib/roles/gate';
+import { forStaffUserRows } from '@/lib/roles/user-row';
 import { RequestErrorPanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -9,7 +11,7 @@ import { StaffUsersTable } from './users-table';
 import {
   USERS_SORTABLE_COLUMNS,
   USERS_TABLE_DEFAULTS,
-  USER_FILTER_KEYS,
+  USER_URL_FILTER_KEYS,
 } from './users-table.config';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import { loadPrincipal } from '@/lib/principal';
@@ -31,6 +33,9 @@ function formatTime(value: string | null): string {
   return value === null ? 'never' : value.replace('T', ' ').slice(0, 16);
 }
 
+/** Enough of a uuid to recognise and to read out, when there is no name to show. */
+const shortId = (id: string): string => id.slice(0, 8);
+
 /**
  * HQ · Roles (#428): staff users, their relations on the organization and on stores, invite,
  * assign and revoke, and each person's audit entries. Owner on organization:hq only — the section
@@ -45,13 +50,33 @@ export default async function RolesPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const raw = await searchParams;
-  const selected = typeof raw['user'] === 'string' && UUID.test(raw['user']) ? raw['user'] : null;
 
   /*
-   * The list is the shared table now (#870 item 2), so it has the search the operation offers, a
-   * page size and sorting — it had none of those, not even paging, which on a staff list of any
-   * size meant scrolling and hoping. `?user=` is NOT a filter: it selects the person below and is
-   * carried by `keepParams`, never sent to the API.
+   * The section is decided BEFORE anything is read (#1009 review, the pattern `(hq)/audit` already
+   * follows). The API refuses a principal without `owner` on `organization:hq` anyway — that is the
+   * real protection — but a screen must not ask for three lists it already knows it may not have.
+   */
+  const principal = await loadPrincipal();
+  if (!principal.ok || !mayManageRoles(principal.data)) {
+    return <HqSectionGuard id="roles">{null}</HqSectionGuard>;
+  }
+  const organizationId = principal.data.organization.id;
+
+  /*
+   * `?user=` selects the person below. Exactly ONE uuid: `?user=a&user=b` arrives as an array and
+   * is refused outright rather than silently picking one of them — two selections are a crafted or
+   * a mangled URL, and guessing which one was meant is how a panel ends up showing one person's
+   * relations under another person's name.
+   */
+  const asked = raw['user'];
+  const selected = typeof asked === 'string' && UUID.test(asked) ? asked : null;
+
+  /*
+   * The list is the shared table now (#870 item 2), so it has search, a page size and sorting — it
+   * had none of those, not even paging, which on a staff list of any size meant scrolling and
+   * hoping. The address carries no filter at all: `q` is a staff name or email and goes through
+   * `searchStaffUsersAction` (POST), and `?user=` is not a filter — it is carried by `keepParams`
+   * and never sent to the API.
    */
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(raw)) {
@@ -59,17 +84,15 @@ export default async function RolesPage({
   }
   const query = parseTableQuery(
     search,
-    USER_FILTER_KEYS,
+    USER_URL_FILTER_KEYS,
     USERS_TABLE_DEFAULTS,
     USERS_SORTABLE_COLUMNS,
   );
 
-  const [principal, users, stores] = await Promise.all([
-    loadPrincipal(),
+  const [users, stores] = await Promise.all([
     listUsers(toContractQuery(query, { sortable: true })),
     listStores({ limit: 100 }),
   ]);
-  const organizationId = principal.ok ? principal.data.organization.id : '';
   const storeOptions: StoreOption[] = stores.ok
     ? stores.data.items.map((store) => ({ id: store.id, label: `${store.name} (${store.code})` }))
     : [];
@@ -79,13 +102,20 @@ export default async function RolesPage({
       ? 'organization:hq'
       : (storeLabel.get(assignment.object_id) ?? assignment.object_id);
 
-  const person =
+  /*
+   * Everything in the panel is read by the selected **id**, not found in the list: the list is one
+   * page now, so `?user=` plus page 2 or a different sort used to leave the panel empty (#1009
+   * review). The name is the one thing the Admin API cannot give for an id — there is no `getUser`
+   * (CONTRACT CHANGE #1013) — so it is shown when the person happens to be on the page in view and
+   * the id is shown when they are not. The panel itself is always there.
+   */
+  const named =
     selected !== null && users.ok
       ? users.data.items.find((user) => user.id === selected)
       : undefined;
   // #860: a service account is shown read-only — its roles come from provision:service-accounts.
-  const service = person !== undefined && isServiceAccount(person.id);
-  const roles = person !== undefined ? await listUserRoles(person.id) : null;
+  const service = selected !== null && isServiceAccount(selected);
+  const roles = selected !== null ? await listUserRoles(selected) : null;
   const assignedStores =
     roles !== null && roles.ok
       ? [
@@ -97,11 +127,11 @@ export default async function RolesPage({
         ]
       : [];
   const audit =
-    person !== undefined
+    selected !== null
       ? await Promise.all(
           assignedStores.map(async (storeId) => ({
             storeId,
-            result: await listAuditLog({ actor_id: person.id, store_id: storeId, limit: 20 }),
+            result: await listAuditLog({ actor_id: selected, store_id: storeId, limit: 20 }),
           })),
         )
       : [];
@@ -116,18 +146,7 @@ export default async function RolesPage({
           />
           <CardBody>
             <StaffUsersTable
-              rows={
-                users.ok
-                  ? users.data.items.map((user) => ({
-                      id: user.id,
-                      display_name: user.display_name,
-                      email: user.email,
-                      status: user.status,
-                      last_login_at: user.last_login_at,
-                      service: isServiceAccount(user.id),
-                    }))
-                  : []
-              }
+              rows={users.ok ? forStaffUserRows(users.data.items) : []}
               total={users.ok ? users.data.total : 0}
               query={query}
               selected={selected}
@@ -137,14 +156,18 @@ export default async function RolesPage({
           </CardBody>
         </Card>
 
-        {person !== undefined && (
+        {selected !== null && (
           <Card>
             <CardHeader
-              title={person.display_name}
+              title={named?.display_name ?? `Selected: ${shortId(selected)}`}
               description={
-                service
-                  ? `${person.email} — a service account: its relations and what it changed, read-only.`
-                  : `${person.email} — relations, and what this person changed.`
+                named !== undefined
+                  ? service
+                    ? `${named.email} — a service account: its relations and what it changed, read-only.`
+                    : `${named.email} — relations, and what this person changed.`
+                  : service
+                    ? `A service account, selected by id (${selected}): its relations and what it changed, read-only.`
+                    : `Selected by id (${selected}) — this person is not on the page of the list in view, so their name is not shown. Relations, and what they changed.`
               }
             />
             <CardBody className="space-y-5">
@@ -178,7 +201,7 @@ export default async function RolesPage({
                           {!service && (
                             <span className="ml-auto">
                               <RevokeAssignmentButton
-                                userId={person.id}
+                                userId={selected}
                                 assignmentId={assignment.id}
                                 label={label}
                               />
@@ -191,7 +214,7 @@ export default async function RolesPage({
               )}
               {!service && (
                 <AssignRoleForm
-                  userId={person.id}
+                  userId={selected}
                   organizationId={organizationId}
                   stores={storeOptions}
                 />

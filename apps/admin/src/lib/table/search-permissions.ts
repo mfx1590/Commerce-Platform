@@ -9,4 +9,5 @@ import type { PermissionRule } from '../permissions/rules';
 export const LIST_SEARCH_PERMISSIONS = {
   listCustomers: { relation: 'support', object: 'store' },
   listOrders: { relation: 'viewer', object: 'store' },
+  listUsers: { relation: 'owner', object: 'organization' },
 } as const satisfies Record<string, PermissionRule>;

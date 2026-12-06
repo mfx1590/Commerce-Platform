@@ -2104,3 +2104,22 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - **A saved "Last order" date** is shown in the date input (as its UTC day) and an untouched one goes back exactly.
   - **"Refresh members" runs the saved rules**: it says so, and waits while the form has unsaved changes.
   - The editor remounts on a new `updated_at`, so old values never travel with a new one past the stale check (as #974); the stale message says a refresh counts as a change; bulk delete checks the typed count on the server; a null body is a refusal; the page uses `holds()`.
+
+### Fixed — #1009 review (BLOCK): HQ Roles once the staff list is paged
+
+- **The selected person is resolved by id, not found in the list.** The panel read `?user=` out of
+  `listUsers`' items, which became ONE page when the list moved onto the shared table: `?user=`
+  plus page 2, a sort or a search left it empty. Relations, audit entries and the service-account
+  check all run off the id; the **name** is the one thing the Admin API cannot give for an id — no
+  `getUser` exists (**CONTRACT CHANGE #1013**) — so it is shown when the person is on the page in
+  view and `Selected: <short id>` when they are not. The panel is always there.
+- **"Manage" keeps the whole table query** (page, sort, order, page size), the other direction of
+  the `keepParams` rule: opening somebody from page 3 must not come back to page 1.
+- **The section is decided before anything is read**, as `(hq)/audit` already did (`mayManageRoles`,
+  `src/lib/roles/gate.ts`). A principal without the section now costs zero list calls.
+- **The staff search is POST-backed** (`searchStaffUsersAction`, `owner on organization:hq`): a
+  typed staff name or email is the same personal data as a customer's (#946) and no longer reaches
+  the address. A `q` left in a bookmarked URL is ignored.
+- **`?user=a&user=b` is refused** rather than resolved to one of them.
+- `DataTable` takes `filterKeys`: the `keepParams` collision check now asks the filter keys the list
+  is **configured** with, not the ones the current URL happens to set.

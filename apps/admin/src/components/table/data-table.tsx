@@ -63,6 +63,16 @@ export interface DataTableProps<T> {
   /** Filter key wired to the search box (`q` for every list in contracts-v0.1). */
   searchKey?: string;
   /**
+   * The filter parameters this list CONFIGURES, whether or not any of them is in the URL right now.
+   *
+   * Only `keepParams` needs it, and then it needs it badly (#1009 review): the collision check read
+   * `Object.keys(query.filters)`, which holds the filters currently SET. A page keeping `?status=`
+   * while the table also offers a `status` filter would pass the check on a URL with no status in
+   * it and then have two owners writing one key. Pass this whenever you pass `keepParams`; the
+   * fallback is only there so the dozens of tables that keep nothing need no change.
+   */
+  filterKeys?: readonly string[];
+  /**
    * POST-backed search (#946): the term goes to this control, never to the URL. While a term is active,
    * paging, sorting and page size go to it as well, and the URL keeps only the other filters.
    */
@@ -96,6 +106,7 @@ export function DataTable<T>({
   bulkActions,
   searchKey,
   searchPlaceholder,
+  filterKeys,
   keepParams = [],
   termSearch,
   emptyState,
@@ -140,11 +151,12 @@ export function DataTable<T>({
 
   const searchParams = useSearchParams();
   /*
-   * What this table writes for this query: its own parameters, the filter keys in play and the
-   * search key. A `keepParams` name that collides with one of these is a programming mistake, so
-   * `withKeptParams` throws in development rather than letting two owners fight over one key.
+   * What this table writes: its own parameters, the filter keys it is CONFIGURED with — not the
+   * ones a given URL happens to set (#1009 review) — and the search key. A `keepParams` name that
+   * collides with one of these is a programming mistake, so it throws in development rather than
+   * letting two owners fight over one key.
    */
-  const owned = tableOwnedParams(Object.keys(query.filters), searchKey);
+  const owned = tableOwnedParams(filterKeys ?? Object.keys(query.filters), searchKey);
   /*
    * Checked at RENDER, not at the first navigation: a `keepParams` name that collides with one
    * the table writes is a programming mistake, and a mistake that only surfaces when somebody

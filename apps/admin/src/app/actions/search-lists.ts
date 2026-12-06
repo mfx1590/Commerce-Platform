@@ -11,12 +11,13 @@
  * and answers the same row projections the server page renders — never the full records.
  */
 
-import { listCustomers, listOrders } from '@/lib/api/admin';
+import { listCustomers, listOrders, listUsers } from '@/lib/api/admin';
 import { forCustomerRows, type CustomerRow } from '@/lib/customers/projection';
 import { actionError, type ActionResult } from '@/lib/forms/action-result';
 import { mapServerError } from '@/lib/forms/server-errors';
 import { forOrderRows, type OrderRow } from '@/lib/orders/projection';
 import { refuseUnlessPermitted } from '@/lib/permissions/guard';
+import { forStaffUserRows, type StaffUserRow } from '@/lib/roles/user-row';
 import {
   parseTableQuery,
   toContractQuery,
@@ -32,6 +33,11 @@ import {
   ORDERS_TABLE_DEFAULTS,
   ORDER_URL_FILTER_KEYS,
 } from '@/app/(store)/[storeId]/orders/orders-table.config';
+import {
+  USERS_SORTABLE_COLUMNS,
+  USERS_TABLE_DEFAULTS,
+  USER_URL_FILTER_KEYS,
+} from '@/app/(hq)/roles/users-table.config';
 
 /** What the table sends with a search: the rest of its state, never the term (that is its own argument). */
 export interface SearchRequest {
@@ -61,6 +67,7 @@ function toQuery(
   request: unknown,
   filterKeys: readonly string[],
   defaults: TableQueryDefaults,
+  sortable?: readonly string[],
 ): TableQuery {
   const params = new URLSearchParams();
   const source = (typeof request === 'object' && request !== null ? request : {}) as Record<
@@ -77,7 +84,7 @@ function toQuery(
       if (typeof value === 'string') params.set(key, value);
     }
   }
-  return parseTableQuery(params, filterKeys, defaults);
+  return parseTableQuery(params, filterKeys, defaults, sortable);
 }
 
 const INVALID_TERM = actionError({
@@ -125,5 +132,36 @@ export async function searchOrdersAction(
   return {
     status: 'success',
     data: { rows: forOrderRows(result.data.items), total: result.data.total },
+  };
+}
+
+/**
+ * `listUsers` with `q` (a staff display name or email): **`owner` on `organization:hq`** — the
+ * operation's own `x-permission`, which is also exactly what the Roles section requires, so the
+ * action is no weaker than the page. HQ-scoped, so there is no store id to pass.
+ *
+ * The term is the reason this exists (#1009 review): with `searchKey` alone the table wrote a
+ * typed name or email into the address, which is the #946 defect on a staff list. Rows are
+ * `StaffUserRow` projections — the same ones the page renders, never the `StaffUser` records.
+ */
+export async function searchStaffUsersAction(
+  term: string,
+  request: SearchRequest,
+): Promise<ActionResult<SearchPage<StaffUserRow>>> {
+  const refused = await refuseUnlessPermitted('listUsers', '');
+  if (refused) return refused;
+  const q = normaliseTerm(term);
+  if (q === null) return INVALID_TERM;
+  const query = toQuery(
+    request,
+    USER_URL_FILTER_KEYS,
+    USERS_TABLE_DEFAULTS,
+    USERS_SORTABLE_COLUMNS,
+  );
+  const result = await listUsers({ ...toContractQuery(query, { sortable: true }), q });
+  if (!result.ok) return failure(result.status, result.error);
+  return {
+    status: 'success',
+    data: { rows: forStaffUserRows(result.data.items), total: result.data.total },
   };
 }

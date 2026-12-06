@@ -330,6 +330,63 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## In progress — #1009 BLOCK fix, the Roles page (2026-12-06)
+
+Branch `integration/admin-hq-tables` at `9399621f` (PR #1009, `keepParams` + HQ Roles). Opus
+reviewed and **BLOCKed**: `keepParams` itself is sound, the Roles page breaks once the list is
+paged. Warehouse (2b) is paused at a clean point on
+`integration/admin-hq-tables-warehouse` (`5c331754`, pushed, no PR) until this lands.
+
+The four items, one push:
+
+1. **The selected person must not come from the list page.** `page.tsx:82-85` finds them in
+   `users.data.items`, which is now ONE page: `?user=` + page 2 showed an empty panel. Resolve
+   everything from the **id** (`listUserRoles`, `listAuditLog`, `isServiceAccount`); the name only
+   when a lookup finds it, else `selected: <short id>` — never an empty panel. **No `getUser`
+   operation exists** (checked the yaml) → file the CONTRACT CHANGE. The Manage link keeps the
+   current table query.
+2. **Check first.** The page runs `loadPrincipal` / `listUsers` / `listStores` in one
+   `Promise.all` before `HqSectionGuard` decides. Return the guard with no children before any
+   list call, as `(hq)/audit/page.tsx` does (`mayReadAudit`). Test: a principal without the
+   section makes **zero** API calls.
+3. **The staff term must not enter the URL** — same class as #946. `searchKey="q"` without
+   `termSearch` puts a typed name or email in the address. Swap to `useTermSearch` + a guarded
+   HQ search action (`refuseUnlessPermitted('listUsers', '')`, `listUsers`' own
+   `owner on organization:hq`), and drop `q` from the page's URL filter keys.
+4. Cheap: the `keepParams` collision check uses the **configured** filter keys, not
+   `Object.keys(query.filters)` (`data-table.tsx:147`); a multi-valued `?user=a&user=b` is refused
+   deliberately, with a test; the no-export test also catches "Download"; README notes on the
+   silent sort fallback and on URL canonicalisation at the next navigation.
+
+Also asked: run `next build` and report whether `useSearchParams` in `DataTable` needs a Suspense
+boundary on any prerendered page.
+
+### What landed (this commit)
+
+All four items, `pnpm lint`, `format:check`, typecheck and the full admin suite green (122 files,
+0 red). Mutation-checked, each separately: resolving the person from `items` again, dropping the
+check-first return, dropping `termSearch`, and a Manage link that forgets the query each redden
+exactly the test written for it.
+
+- `src/lib/roles/gate.ts` (`mayManageRoles`), `src/lib/roles/user-row.ts` (the row projection both
+  the page and the action answer; **not** `ClientSafe` and the file says why — `StaffUser` is
+  exactly these five fields, so `markClientSafe` refuses it by design).
+- `searchStaffUsersAction` in `src/app/actions/search-lists.ts`, `listUsers` added to
+  `LIST_SEARCH_PERMISSIONS` (pinned against the yaml), `toQuery` now takes the sortable columns.
+- `USER_URL_FILTER_KEYS` (empty) beside `USER_FILTER_KEYS`; `DataTable` takes `filterKeys`.
+- **CONTRACT CHANGE #1013** — `getUser`, with the exact yaml diff. Until it lands the panel shows
+  `Selected: <short id>` for a person who is not on the page in view.
+
+### Still open on this task
+
+- The `next build` run and the Suspense answer for `useSearchParams` in `DataTable` — **not done**.
+- A `keep-params` test case for the *configured*-filter-keys collision (the code is in, the
+  dedicated test is not; the roles suite covers the path end to end).
+- Warehouse (2b) still paused on `integration/admin-hq-tables-warehouse` (`5c331754`) awaiting the
+  workflow decision; the `refuseUnlessHqSection` it defines in `export-server.ts` should move to a
+  shared home when it merges, now that Roles gates with `mayManageRoles`.
+
+
 ## STOPPED on the owner's order (2026-12-04, 12:54Z) — PR 2 is NOT started
 
 Tree clean, everything pushed, nothing in flight. **#999 is MERGED** (10:57Z), so #870 item 2's two

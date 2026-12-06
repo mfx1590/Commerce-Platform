@@ -8,6 +8,16 @@ export const USERS_SORTABLE_COLUMNS = ['email', 'display_name', 'created_at'] as
 /** The operation's only filter parameter; anything else would be a 400. */
 export const USER_FILTER_KEYS = ['q'] as const;
 
+/**
+ * What the ADDRESS may carry: nothing (#946, #1009 review). `q` on this list is a staff **name or
+ * email**, so it travels in `searchStaffUsersAction`'s request body and never in an address, where
+ * it would land in browser history and in a same-origin `Referer`. A `q` already in a bookmarked
+ * URL is ignored, because the page parses with these keys and not with `USER_FILTER_KEYS`.
+ */
+export const USER_URL_FILTER_KEYS: readonly string[] = USER_FILTER_KEYS.filter(
+  (key) => key !== 'q',
+);
+
 export const USERS_TABLE_DEFAULTS: TableQueryDefaults = { sort: 'created_at', order: 'desc' };
 
 /**
