@@ -9,8 +9,13 @@ import type * as SectionGuard from '@/components/shell/section-guard';
 
 vi.mock('server-only', () => ({}));
 const refresh = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
+/** The URL the table reads for its kept parameters; set it per test. */
+const url = vi.hoisted(() => ({ current: new URLSearchParams() }));
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), refresh, back: vi.fn() }),
+  // `DataTable` reads the current query string (keepParams, #870 item 2).
+  useSearchParams: () => url.current,
+  useRouter: () => ({ push, refresh, back: vi.fn() }),
   usePathname: () => '/roles',
 }));
 const actions = vi.hoisted(() => ({
@@ -63,6 +68,7 @@ const stores = [{ id: SEED.stores.brandA, label: 'Brand A (brand-a)' }];
 
 beforeEach(() => {
   vi.clearAllMocks();
+  url.current = new URLSearchParams();
   principalOf.current = 'owner';
   api.listUsers.mockResolvedValue(
     ok({
@@ -75,13 +81,17 @@ beforeEach(() => {
           last_login_at: '2026-10-08T09:00:00Z',
         },
       ],
-      page: { page: 1, limit: 20, total: 1 },
+      page: 1,
+      limit: 20,
+      total: 60,
     }),
   );
   api.listStores.mockResolvedValue(
     ok({
       items: [{ id: SEED.stores.brandA, code: 'brand-a', name: 'Brand A' }],
-      page: { page: 1, limit: 100, total: 1 },
+      page: 1,
+      limit: 100,
+      total: 1,
     }),
   );
   api.listUserRoles.mockResolvedValue(
@@ -114,7 +124,9 @@ beforeEach(() => {
           created_at: '2026-10-07T12:00:00Z',
         },
       ],
-      page: { page: 1, limit: 20, total: 1 },
+      page: 1,
+      limit: 20,
+      total: 1,
     }),
   );
 });
@@ -218,7 +230,9 @@ describe('the roles screen', () => {
             last_login_at: null,
           },
         ],
-        page: { page: 1, limit: 20, total: 1 },
+        page: 1,
+        limit: 20,
+        total: 1,
       }),
     );
     api.listUserRoles.mockResolvedValue(
@@ -260,6 +274,47 @@ describe('the roles screen', () => {
   it('a user id that is not a uuid selects nobody', async () => {
     await renderPage({ user: '../x' });
     expect(api.listUserRoles).not.toHaveBeenCalled();
+  });
+});
+
+describe('the staff list on the shared table (#870 item 2)', () => {
+  it('sends the search, sort and page as the operation’s own parameters — and nothing else', async () => {
+    await renderPage({ q: 'ada', sort: 'email', order: 'asc', page: '2', limit: '50', user: USER });
+
+    const sent = api.listUsers.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(sent).toEqual({ q: 'ada', sort: 'email', order: 'asc', page: 2, limit: 50 });
+    // `user` selects the person BELOW the list. It is not a filter and must never be sent: the
+    // operation would answer 400, and it is not the list that is being narrowed.
+    expect(sent).not.toHaveProperty('user');
+  });
+
+  it('refuses a sort the operation does not offer, rather than passing it on', async () => {
+    await renderPage({ sort: 'last_login_at' });
+    const sent = api.listUsers.mock.calls[0]?.[0] as Record<string, unknown>;
+    // The table declares only the operation's enum sortable: email, display_name, created_at.
+    expect(sent['sort']).toBe('created_at');
+  });
+
+  it('offers NO CSV export anywhere on the page, because the rows carry staff emails', async () => {
+    // The same rule as the customers list: a download of every staff email is a bulk extraction of
+    // personal data. The email stays on screen — an operator managing roles has to tell two people
+    // apart — and there is no way to take the whole list away in one file.
+    await renderPage();
+    expect(screen.queryByRole('button', { name: /export/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /export/i })).toBeNull();
+    expect(document.body).not.toHaveTextContent(/csv/i);
+  });
+
+  it('keeps the selected person when the list is paged', async () => {
+    // The whole reason this list could not use the shared table before `keepParams`: paging would
+    // have emptied the panel below it.
+    url.current = new URLSearchParams(`user=${USER}`);
+    await renderPage({ user: USER });
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Next' }));
+    const pushed = String(push.mock.calls.at(-1)?.[0] ?? '');
+    expect(pushed).toContain(`user=${USER}`);
+    expect(pushed).toContain('page=2');
   });
 });
 

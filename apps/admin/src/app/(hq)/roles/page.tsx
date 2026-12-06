@@ -1,10 +1,16 @@
-import Link from 'next/link';
 import { HqSectionGuard } from '@/components/shell/section-guard';
 import { isServiceAccount } from '@/lib/roles';
 import { RequestErrorPanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { listAuditLog, listStores, listUserRoles, listUsers } from '@/lib/api/admin';
+import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
+import { StaffUsersTable } from './users-table';
+import {
+  USERS_SORTABLE_COLUMNS,
+  USERS_TABLE_DEFAULTS,
+  USER_FILTER_KEYS,
+} from './users-table.config';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import { loadPrincipal } from '@/lib/principal';
 import {
@@ -41,9 +47,26 @@ export default async function RolesPage({
   const raw = await searchParams;
   const selected = typeof raw['user'] === 'string' && UUID.test(raw['user']) ? raw['user'] : null;
 
+  /*
+   * The list is the shared table now (#870 item 2), so it has the search the operation offers, a
+   * page size and sorting — it had none of those, not even paging, which on a staff list of any
+   * size meant scrolling and hoping. `?user=` is NOT a filter: it selects the person below and is
+   * carried by `keepParams`, never sent to the API.
+   */
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(raw)) {
+    if (typeof value === 'string') search.set(key, value);
+  }
+  const query = parseTableQuery(
+    search,
+    USER_FILTER_KEYS,
+    USERS_TABLE_DEFAULTS,
+    USERS_SORTABLE_COLUMNS,
+  );
+
   const [principal, users, stores] = await Promise.all([
     loadPrincipal(),
-    listUsers(),
+    listUsers(toContractQuery(query, { sortable: true })),
     listStores({ limit: 100 }),
   ]);
   const organizationId = principal.ok ? principal.data.organization.id : '';
@@ -92,57 +115,25 @@ export default async function RolesPage({
             description="Everyone who can sign in to the admin, and the relations they hold."
           />
           <CardBody>
-            {!users.ok ? (
-              <RequestErrorPanel status={users.status} error={users.error} />
-            ) : users.data.items.length === 0 ? (
-              <p className="text-muted text-sm">No staff users yet.</p>
-            ) : (
-              <table className="w-full text-sm" aria-label="Staff users">
-                <thead className="text-muted text-left text-xs">
-                  <tr>
-                    <th className="py-1">Name</th>
-                    <th>Email</th>
-                    <th>Status</th>
-                    <th>Last sign-in</th>
-                    <th />
-                  </tr>
-                </thead>
-                <tbody className="divide-line divide-y">
-                  {users.data.items.map((user) => (
-                    <tr key={user.id} aria-current={user.id === selected ? 'true' : undefined}>
-                      <td className="py-2 font-medium">
-                        {user.display_name}
-                        {isServiceAccount(user.id) && (
-                          <Badge className="ml-2" tone="neutral">
-                            service account
-                          </Badge>
-                        )}
-                      </td>
-                      <td className="font-mono text-xs">{user.email}</td>
-                      <td>
-                        <Badge tone={user.status === 'active' ? 'success' : 'warning'}>
-                          {user.status}
-                        </Badge>
-                      </td>
-                      <td className="text-muted text-xs">{formatTime(user.last_login_at)}</td>
-                      <td className="text-right">
-                        <Link
-                          href={`/roles?user=${user.id}`}
-                          className="text-accent text-sm hover:underline"
-                          aria-label={
-                            isServiceAccount(user.id)
-                              ? `View ${user.display_name}`
-                              : `Manage ${user.display_name}`
-                          }
-                        >
-                          {isServiceAccount(user.id) ? 'View' : 'Manage'}
-                        </Link>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
+            <StaffUsersTable
+              rows={
+                users.ok
+                  ? users.data.items.map((user) => ({
+                      id: user.id,
+                      display_name: user.display_name,
+                      email: user.email,
+                      status: user.status,
+                      last_login_at: user.last_login_at,
+                      service: isServiceAccount(user.id),
+                    }))
+                  : []
+              }
+              total={users.ok ? users.data.total : 0}
+              query={query}
+              selected={selected}
+              emptyState={<p className="text-muted text-sm">No staff users yet.</p>}
+              {...(users.ok ? {} : { error: { status: users.status, error: users.error } })}
+            />
           </CardBody>
         </Card>
 
