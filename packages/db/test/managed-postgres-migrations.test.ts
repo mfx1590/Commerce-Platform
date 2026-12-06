@@ -210,8 +210,8 @@ describe('migrations on managed Postgres: the migration role owns the schema but
     ).toBe(3);
   });
 
-  it('0194 writes one pre-ledger consent row per projection, in every store; the rest migrates', async () => {
-    await migrate(migrator);
+  it('0194 writes one pre-ledger consent row per projection, in every store; everything before 0210 migrates', async () => {
+    await migrate(migrator, undefined, { before: '0210' });
     const rows = await superDb.query<{ store: string; granted: boolean; policy_version: string }>(
       `SELECT s.code AS store, cc.granted, cc.policy_version
          FROM customer_consent cc JOIN store s ON s.id = cc.store_id ORDER BY s.code`,
@@ -222,6 +222,227 @@ describe('migrations on managed Postgres: the migration role owns the schema but
     expect(
       await count(`SELECT count(*) AS n FROM schema_migrations WHERE name LIKE '0206_%'`),
     ).toBe(1);
+  });
+
+  it('0210–0212 (#975, #969, #972, #922): millisecond updated_at, the settings cleanup and the cancel reason code — every store, as the NOBYPASSRLS role; the rest migrates', async () => {
+    const [s1, s2, s3] = [uid(31, 1), uid(31, 2), uid(31, 3)];
+    // ---- fixtures as of just before 0210 ----
+    // store rows with MICROSECOND updated_at and the old settings shapes (triggers off: updated_at is the fixture's)
+    const fixtures: Array<[string, Record<string, unknown>, string]> = [
+      [
+        s1,
+        {
+          support_refund_limit_minor: 5000,
+          shipping: { provider: 'easypost', services: ['Ground', 'Express'] },
+          theme_hint: 'kept',
+        },
+        '2026-11-01T10:00:00.123456Z',
+      ],
+      [s2, { support_refund_limit_minor: '5000' }, '2026-11-01T10:00:00.123500Z'],
+      [
+        s3,
+        { support_refund_limit_minor: { EUR: 100 }, shipping: { provider: 'manual' } },
+        '2026-11-01T10:00:00.999999Z',
+      ],
+    ];
+    // cancelled orders with the old free-text reason, and one order that is not cancelled. (Orders FIRST: placing an
+    // order takes its number from store.next_order_number, an UPDATE of the store row — see the last block.)
+    const reasons: Array<[string, string, string | null]> = [
+      [s1, 'cancelled', 'payment_intent.canceled at stripe (requested_by_customer)'],
+      [s2, 'cancelled', 'payment_intent.canceled at stripe'],
+      [s3, 'cancelled', `customer phoned, wants a refund to another card ${'x'.repeat(600)}`],
+      [s1, 'cancelled', 'payment_intent.canceled at stripe (he said: call me on 0612345678)'],
+      [s2, 'cancelled', null],
+      [s3, 'confirmed', null],
+    ];
+    for (const [store, status, reason] of reasons) {
+      const s = STORES.find((x) => uid(31, x.n) === store)!;
+      await superDb.query(
+        `INSERT INTO "order" (organization_id, store_id, sales_channel_id, email, currency, locale,
+           shipping_address, billing_address, subtotal_minor, total_minor, status, cancel_reason)
+         VALUES ($1, $2, $3, 'x@example.test', 'EUR', 'en-GB', '{}', '{}', 1000, 1000, $4, $5)`,
+        [s.org, store, uid(51, s.n), status, reason],
+      );
+    }
+    const ordersBefore = await superDb.query<{ id: string; updated_at: string }>(
+      `SELECT id, updated_at::text FROM "order" ORDER BY id`,
+    );
+    const c = await superDb.connect();
+    try {
+      await c.query(`SET session_replication_role = replica`);
+      for (const [id, settings, at] of fixtures) {
+        await c.query(`UPDATE store SET settings = $2::jsonb, updated_at = $3 WHERE id = $1`, [
+          id,
+          JSON.stringify(settings),
+          at,
+        ]);
+      }
+      await c.query(`RESET session_replication_role`);
+    } finally {
+      c.release();
+    }
+
+    // ---- migrate ----
+    const r = await migrate(migrator);
+    expect(r.applied).toEqual(
+      expect.arrayContaining([
+        '0210_updated_at_precondition.sql',
+        '0211_store_settings_cleanup.sql',
+        '0212_order_cancel_reason_code.sql',
+      ]),
+    );
+
+    // ---- 0210: the five columns are millisecond columns; the others keep microseconds ----
+    const precision = await superDb.query<{ table_name: string; datetime_precision: number }>(
+      `SELECT table_name, datetime_precision FROM information_schema.columns
+        WHERE table_schema = 'public' AND column_name = 'updated_at'
+          AND table_name IN ('store', 'shipping_option', 'campaign', 'segment', 'product_feed', 'product', 'order')
+        ORDER BY table_name`,
+    );
+    expect(
+      Object.fromEntries(precision.rows.map((x) => [x.table_name, x.datetime_precision])),
+    ).toEqual({
+      campaign: 3,
+      order: 6,
+      product: 6,
+      product_feed: 3,
+      segment: 3,
+      shipping_option: 3,
+      store: 3,
+    });
+    // existing values ROUND to the nearest millisecond (.123456 → .123, .123500 → .124, .999999 → the next second),
+    // and the backfills of 0211 did not move them (they are still the fixture's time, not the migration's)
+    const stores = await superDb.query<{
+      id: string;
+      at: string;
+      settings: Record<string, unknown>;
+    }>(
+      `SELECT id, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS at, settings
+         FROM store ORDER BY id`,
+    );
+    expect(stores.rows.map((x) => [x.id, x.at])).toEqual([
+      [s1, '2026-11-01T10:00:00.123000'],
+      [s2, '2026-11-01T10:00:00.124000'],
+      [s3, '2026-11-01T10:00:01.000000'],
+    ]);
+
+    // ---- 0211: the integer limit became { <default currency>: n }; a non-conforming value fails CLOSED ({});
+    //      a map is left alone; shipping.services is gone and its siblings stay ----
+    expect(stores.rows.map((x) => x.settings)).toEqual([
+      {
+        support_refund_limit_minor: { EUR: 5000 },
+        shipping: { provider: 'easypost' },
+        theme_hint: 'kept',
+      },
+      { support_refund_limit_minor: {} },
+      { support_refund_limit_minor: { EUR: 100 }, shipping: { provider: 'manual' } },
+    ]);
+
+    // ---- 0212: codes for every cancelled order; only the exact Stripe shape is payment_failed ----
+    const orders = await superDb.query<{
+      status: string;
+      cancel_reason_code: string | null;
+      cancel_reason: string | null;
+    }>(
+      `SELECT o.status, o.cancel_reason_code, o.cancel_reason FROM "order" o JOIN store s ON s.id = o.store_id
+        ORDER BY s.code, o.display_id`,
+    );
+    expect(
+      orders.rows.map((o) => [
+        o.status,
+        o.cancel_reason_code,
+        o.cancel_reason?.slice(0, 40) ?? null,
+      ]),
+    ).toEqual([
+      ['cancelled', 'payment_failed', 'requested_by_customer'],
+      ['cancelled', 'other', 'payment_intent.canceled at stripe (he sa'],
+      ['cancelled', 'payment_failed', null],
+      ['cancelled', 'other', null],
+      ['cancelled', 'other', 'customer phoned, wants a refund to anoth'],
+      ['confirmed', null, null],
+    ]);
+    expect(Math.max(...orders.rows.map((o) => o.cancel_reason?.length ?? 0))).toBe(500);
+    await expect(
+      superDb.query(
+        `UPDATE "order" SET cancel_reason_code = 'changed mind' WHERE status = 'confirmed'`,
+      ),
+    ).rejects.toMatchObject({ code: '23514' });
+    // a backfill is not an edit: no order's updated_at moved
+    expect(
+      (await superDb.query(`SELECT id, updated_at::text FROM "order" ORDER BY id`)).rows,
+    ).toEqual(ordersBefore.rows);
+
+    // ---- the precondition right after the migration: what JSON renders equals what is stored ----
+    const read = await superDb.query<{ updated_at: Date }>(
+      `SELECT updated_at FROM store WHERE id = $1`,
+      [s2],
+    );
+    const rendered = (
+      JSON.parse(JSON.stringify({ at: read.rows[0]!.updated_at })) as { at: string }
+    ).at;
+    expect(rendered).toBe('2026-11-01T10:00:00.124Z');
+    const guarded = await superDb.query(
+      `UPDATE store SET name = 'renamed' WHERE id = $1 AND updated_at = $2 RETURNING updated_at`,
+      [s2, rendered],
+    );
+    expect(guarded.rowCount).toBe(1);
+    // the same precondition again is now stale: the update moved updated_at
+    expect(
+      (
+        await superDb.query(`UPDATE store SET name = 'again' WHERE id = $1 AND updated_at = $2`, [
+          s2,
+          rendered,
+        ])
+      ).rowCount,
+    ).toBe(0);
+
+    // ---- the trigger: every update moves updated_at forward, even two in one transaction (one now()) ----
+    for (const [table, id] of [
+      ['store', s1],
+      ['product', uid(41, 1)],
+    ] as const) {
+      const tx = await superDb.connect();
+      try {
+        await tx.query('BEGIN');
+        const col = table === 'store' ? 'name' : 'title';
+        const first = await tx.query<{ ms: string }>(
+          `UPDATE ${table} SET ${col} = 'one' WHERE id = $1
+           RETURNING (extract(epoch FROM updated_at) * 1000000)::bigint::text AS ms`,
+          [id],
+        );
+        const second = await tx.query<{ ms: string }>(
+          `UPDATE ${table} SET ${col} = 'two' WHERE id = $1
+           RETURNING (extract(epoch FROM updated_at) * 1000000)::bigint::text AS ms`,
+          [id],
+        );
+        await tx.query('COMMIT');
+        // exactly one millisecond later: the clock (now()) did not move inside the transaction
+        expect(BigInt(second.rows[0]!.ms) - BigInt(first.rows[0]!.ms), table).toBe(1000n);
+      } finally {
+        tx.release();
+      }
+    }
+
+    // ---- taking an order number is not an edit of the store: placing an order leaves store.updated_at alone ----
+    const storeAt = async () =>
+      (
+        await superDb.query<{ at: string; n: string }>(
+          `SELECT updated_at::text AS at, next_order_number::text AS n FROM store WHERE id = $1`,
+          [s3],
+        )
+      ).rows[0]!;
+    const before = await storeAt();
+    await superDb.query(
+      `INSERT INTO "order" (organization_id, store_id, sales_channel_id, email, currency, locale,
+         shipping_address, billing_address, subtotal_minor, total_minor)
+       VALUES ($1, $2, $3, 'x@example.test', 'EUR', 'en-GB', '{}', '{}', 1000, 1000)`,
+      [ORG_2, s3, uid(51, 3)],
+    );
+    const placed = await storeAt();
+    expect(Number(placed.n)).toBe(Number(before.n) + 1); // the number was taken from the store row…
+    expect(placed.at).toBe(before.at); // …and the store was not "edited"
+    await superDb.query(`UPDATE store SET name = 'a real edit' WHERE id = $1`, [s3]);
+    expect((await storeAt()).at).not.toBe(before.at);
   });
 
   it('FORCE ROW LEVEL SECURITY is on again on every table that has row-level security', async () => {

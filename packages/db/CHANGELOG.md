@@ -1,5 +1,32 @@
 # Changelog — @platform/db
 
+## 0.3.26 — 2026-12-06
+
+(0.3.25 is migration 0209, on PR #932, which lands separately.)
+
+- `0210_updated_at_precondition.sql` (#975): `updated_at` becomes a usable update precondition.
+  - `store`, `shipping_option`, `campaign`, `segment` and `product_feed` store it as `timestamptz(3)` — the
+    millisecond precision the API renders — so "the row's `updated_at` equals the value the client read" is a plain
+    equality. Existing values round to the nearest millisecond.
+  - `app.set_updated_at()` now writes `greatest(now(), OLD.updated_at + 1 ms)` on UPDATE: **`updated_at` is strictly
+    increasing per row on every table that has the trigger.** Two updates in one transaction, or in two transactions
+    that started in the same millisecond, no longer leave the same value. A row written several times at once can
+    therefore run a few milliseconds ahead of the clock.
+  - The `store` trigger skips an update that moves `next_order_number`: taking an order number (one `UPDATE store`
+    per order placed, 0006) is not an edit of the store. Before, a store's `updated_at` moved with every order.
+- `0211_store_settings_cleanup.sql` (#969, #972): in every store, `settings.support_refund_limit_minor` — a stored
+  non-negative integer n becomes `{ <default_currency>: n }`, any other value that is not already a map becomes `{}`
+  (present and empty: it refuses every support refund; never "absent", which means no ceiling) — and
+  `settings.shipping.services` is removed. No store's `updated_at` moves.
+- `0212_order_cancel_reason_code.sql` (#922): `"order".cancel_reason_code` (CHECK: customer_request, payment_failed,
+  fraud, out_of_stock, duplicate, other); `cancel_reason` is from now on the optional note. Existing cancelled orders:
+  the exact Stripe-webhook text (`payment_intent.canceled at stripe`, optionally ` (<stripe reason>)`) becomes
+  `payment_failed` with Stripe's reason as the note; everything else `other` with the text cut to 500 characters.
+- 0211 and 0212 follow the managed-Postgres backfill rule (FORCE lifted and restored in the file, `set_updated_at`
+  disabled while they run). `test/managed-postgres-migrations.test.ts` +1 case (11): all three as the NOBYPASSRLS
+  role over three stores of two organizations — rounding, the settings rewrite, the codes, a JSON round-trip of
+  `updated_at` used as a precondition, two updates in one transaction, an order placed without moving the store.
+
 ## 0.3.24 — 2026-11-13
 
 - Seed (#832): brand D — `brand-d` "Brand D", legal entity "Brand D K.K." (JP), JPY (zero-decimal: the minor unit is the
