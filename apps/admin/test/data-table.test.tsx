@@ -9,6 +9,8 @@ import { describeSelection, type Selection } from '@/lib/table/selection';
 
 const push = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({
+  // `DataTable` reads the current query string (keepParams, #870 item 2).
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push }),
   usePathname: () => '/stores',
 }));

@@ -7,10 +7,11 @@ import {
   type ColumnDef,
   type VisibilityState,
 } from '@tanstack/react-table';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { pageSizeOptions } from '@/lib/table/page-size';
+import { tableOwnedParams, usableKeepParams, withKeptParams } from '@/lib/table/keep-params';
 import { ApiStatePanel, EmptyPanel } from '@/components/states/state-panel';
 import type { AdminError } from '@/lib/api/admin-client';
 import {
@@ -67,6 +68,15 @@ export interface DataTableProps<T> {
    */
   termSearch?: TermSearchControl;
   searchPlaceholder?: string;
+  /**
+   * Parameters this PAGE owns that the table must carry over when it navigates, by name.
+   *
+   * The table rebuilds the URL from its own query, so without this a page's other state — the
+   * person `?user=` selects on Roles, Warehouse's section, Finance's view descriptor — disappears
+   * on the next page or sort (#870 item 2). Default none: a caller that does not pass this behaves
+   * exactly as before. A name the table writes itself is refused (see `lib/table/keep-params.ts`).
+   */
+  keepParams?: readonly string[];
   emptyState?: ReactNode;
   /** Offered when the list is empty *and* unfiltered — "create your first product". */
   emptyAction?: ReactNode;
@@ -86,6 +96,7 @@ export function DataTable<T>({
   bulkActions,
   searchKey,
   searchPlaceholder,
+  keepParams = [],
   termSearch,
   emptyState,
   emptyAction,
@@ -127,6 +138,21 @@ export function DataTable<T>({
   // selection (the effective filters gain `q`); paging within a search keeps it, as paging always does.
   const selectionLocked = termSearch?.pending === true;
 
+  const searchParams = useSearchParams();
+  /*
+   * What this table writes for this query: its own parameters, the filter keys in play and the
+   * search key. A `keepParams` name that collides with one of these is a programming mistake, so
+   * `withKeptParams` throws in development rather than letting two owners fight over one key.
+   */
+  const owned = tableOwnedParams(Object.keys(query.filters), searchKey);
+  /*
+   * Checked at RENDER, not at the first navigation: a `keepParams` name that collides with one
+   * the table writes is a programming mistake, and a mistake that only surfaces when somebody
+   * happens to press "Next" is a mistake that ships. This throws in development; in production
+   * the name is dropped with a warning.
+   */
+  const kept = usableKeepParams(keepParams, owned);
+
   const searching = termSearch !== undefined && termSearch.term !== null;
   const navigate = (next: TableQuery) => {
     if (searching) {
@@ -135,10 +161,17 @@ export function DataTable<T>({
     }
     // With a POST-backed search the search key never reaches the URL, whatever the query holds.
     const { [searchKey ?? '']: _term, ...urlFilters } = next.filters;
-    const search = toSearchParams(
-      termSearch !== undefined && searchKey !== undefined ? { ...next, filters: urlFilters } : next,
-      defaults,
-    );
+    const search = withKeptParams({
+      search: toSearchParams(
+        termSearch !== undefined && searchKey !== undefined
+          ? { ...next, filters: urlFilters }
+          : next,
+        defaults,
+      ),
+      keep: kept,
+      owned: [],
+      read: (name) => searchParams.get(name),
+    });
     startTransition(() => {
       router.push(search === '' ? pathname : `${pathname}?${search}`);
     });
@@ -271,10 +304,13 @@ export function DataTable<T>({
             caption={caption}
             query={query}
             action={emptyAction}
+            keep={kept}
             onClearTerm={() => termSearch.submit(null)}
           />
         ) : (
-          (emptyState ?? <EmptyTable caption={caption} query={query} action={emptyAction} />)
+          (emptyState ?? (
+            <EmptyTable caption={caption} query={query} action={emptyAction} keep={kept} />
+          ))
         )
       ) : (
         <div className="border-line bg-surface overflow-x-auto rounded-lg border">
@@ -420,11 +456,14 @@ function EmptyTable({
   caption,
   query,
   action,
+  keep,
   onClearTerm,
 }: {
   caption: string;
   query: TableQuery;
   action: ReactNode;
+  /** The page's own parameters, which "Clear filters" must NOT clear. */
+  keep: readonly string[];
   /** A POST-backed search is active: "Clear filters" drops the term too. */
   onClearTerm?: () => void;
 }) {
@@ -433,7 +472,9 @@ function EmptyTable({
     <EmptyPanel
       title={`No ${caption.toLowerCase()} match this filter`}
       description="Nothing here matched what you searched for."
-      action={<ClearFiltersButton {...(onClearTerm === undefined ? {} : { onClearTerm })} />}
+      action={
+        <ClearFiltersButton keep={keep} {...(onClearTerm === undefined ? {} : { onClearTerm })} />
+      }
     />
   ) : (
     <EmptyPanel
@@ -443,16 +484,35 @@ function EmptyTable({
   );
 }
 
-/** Clears every filter by navigating to the bare path — the URL is the state. */
-function ClearFiltersButton({ onClearTerm }: { onClearTerm?: () => void }) {
+/**
+ * Clears every filter by navigating to the bare path — the URL is the state.
+ *
+ * "Every filter" means the TABLE's. A page parameter the caller listed in `keepParams` is not a
+ * filter and survives: clearing a search must not also deselect the person whose roles are on
+ * screen (#870 item 2).
+ */
+function ClearFiltersButton({
+  keep,
+  onClearTerm,
+}: {
+  keep: readonly string[];
+  onClearTerm?: () => void;
+}) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   return (
     <Button
       variant="secondary"
       onClick={() => {
         onClearTerm?.();
-        router.push(pathname);
+        const search = withKeptParams({
+          search: '',
+          keep,
+          owned: [],
+          read: (name) => searchParams.get(name),
+        });
+        router.push(search === '' ? pathname : `${pathname}?${search}`);
       }}
     >
       Clear filters
