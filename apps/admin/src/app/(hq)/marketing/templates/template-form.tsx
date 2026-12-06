@@ -261,7 +261,8 @@ function DeleteTemplate({
     >
       <p>
         Delete <strong>{name}</strong>? This cannot be undone. Segments created from it keep their
-        rules. Type its name to confirm.
+        rules but lose their link to it, and count as changed: an open edit of one has to be
+        reloaded. Type its name to confirm.
       </p>
       <input
         aria-label="Type the template name to confirm"

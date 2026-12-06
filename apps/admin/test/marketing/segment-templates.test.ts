@@ -158,13 +158,38 @@ describe('update', () => {
     expect(api.updateSegmentTemplate).not.toHaveBeenCalled();
   });
 
-  it('a name-only save keeps the stored description and rules, the locked rows exactly', async () => {
+  it('a name-only save keeps the stored description and rules', async () => {
     await actions.updateSegmentTemplateAction(ID, '2026-12-01T10:00:00.000Z', { name: 'Best' });
     expect(api.updateSegmentTemplate).toHaveBeenCalledWith(ID, {
       name: 'Best',
       description: 'Spent a lot',
       rules: STORED,
     });
+  });
+
+  it('what the form sends for a rename carries every stored row byte for byte', async () => {
+    // Stored with its keys in an unusual order: a re-made row would come back as field, op, value.
+    const stored = {
+      v: 1,
+      all: [
+        { any: [{ value: 50000, op: 'gte', field: 'total_spent_minor' }] },
+        { any: [{ op: 'in', field: 'customer_group_ids', value: GROUP.value }] },
+        { any: [{ field: 'last_order_at', op: 'after', value: '2026-01-15T13:45:10Z' }] },
+        ...ORDERS.all,
+      ],
+    };
+    api.getSegmentTemplate.mockResolvedValue(ok(template({ rules: stored })));
+    // The payload the template form produces for an untouched rule set (`toRules(toTemplateDraft(…))`).
+    const { toRules, toTemplateDraft } =
+      await import('@/app/(store)/[storeId]/marketing/segments/_rules');
+    const rules = toRules(toTemplateDraft(stored as never), null);
+    await actions.updateSegmentTemplateAction(ID, RENDERED, {
+      name: 'Best',
+      description: 'Spent a lot',
+      rules: rules!,
+    });
+    const sent = api.updateSegmentTemplate.mock.calls[0]![1];
+    expect(JSON.stringify(sent.rules)).toBe(JSON.stringify(stored));
   });
 
   it('a null description clears it, and a stored row may be removed', async () => {

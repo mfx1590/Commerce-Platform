@@ -99,7 +99,7 @@ an ad platform's own figure. The page says so, because that is the whole point o
   with the one it works out itself. A group row with only other stores' groups is called out: "is one of" matches
   nobody, "is not one of" matches everybody and refuses the create.
 - **Change the rules first** (`segments/new?from=`) opens the form with the template's rows. That segment has no
-  `template_id`, and the page says so. `createSegmentAction` refuses an "everybody" group row as well, needs
+  `template_id`, and the page says so. `createSegmentAction` refuses an "everybody" group row as well (and `updateSegmentAction` refuses a NEW one), needs
   explicit rules, and takes no `template_id`.
 - **Not possible:** reading templates with a store role only (#993; the page says why none are listed), a currency on
   the amount (#992), and catching a template change between the check and the core's own copy (#975).

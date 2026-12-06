@@ -260,6 +260,22 @@ export async function updateSegmentAction(
   if (!rulesAreExplicit(rules)) {
     return refuse('The segment’s stored rules could not be read, so nothing was saved.');
   }
+  // #1008 review: an edit may not ADD a group row that matches everybody here (create refuses it
+  // too). One already stored — its group deleted later — does not block a rename.
+  if (body.rules !== undefined && hasGroupRow(rules)) {
+    const groups = await listCustomerGroups(storeId);
+    if (!groups.ok) return readFailure(groups);
+    const key = (p: unknown) => JSON.stringify(p);
+    const stored = new Set(
+      rowsMatchingEverybody(
+        rulesAreExplicit(current.data.rules) ? current.data.rules : { v: 1, all: [] },
+        groups.data.items,
+      ).map(key),
+    );
+    if (rowsMatchingEverybody(rules, groups.data.items).some((row) => !stored.has(key(row)))) {
+      return refuse(`${MATCHES_EVERYBODY} Nothing was saved.`);
+    }
+  }
   const result = await updateSegment(storeId, segmentId, {
     name: body.name.trim(),
     description:

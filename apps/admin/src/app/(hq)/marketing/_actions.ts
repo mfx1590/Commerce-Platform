@@ -113,7 +113,11 @@ export async function updateSegmentTemplateAction(
   );
 }
 
-/** Deletes a template after its name is typed. Segments created from it keep their rules. */
+/**
+ * Deletes a template after its name is typed. Segments created from it keep their rules; the
+ * database sets their `template_id` to null (ON DELETE SET NULL), which also moves their
+ * `updated_at`, so an open edit of one is refused as stale.
+ */
 export async function deleteSegmentTemplateAction(
   templateId: string,
   typedName: string,

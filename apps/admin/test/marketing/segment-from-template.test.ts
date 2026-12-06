@@ -19,11 +19,17 @@ vi.mock('@/lib/principal', () => ({
 }));
 const api = vi.hoisted(() => ({
   createSegment: vi.fn(),
+  getSegment: vi.fn(),
+  updateSegment: vi.fn(),
   getSegmentTemplate: vi.fn(),
   getStore: vi.fn(),
   listCustomerGroups: vi.fn(),
 }));
-vi.mock('@/app/(store)/[storeId]/marketing/_api', () => ({ createSegment: api.createSegment }));
+vi.mock('@/app/(store)/[storeId]/marketing/_api', () => ({
+  createSegment: api.createSegment,
+  getSegment: api.getSegment,
+  updateSegment: api.updateSegment,
+}));
 vi.mock('@/app/(hq)/marketing/_api', () => ({ getSegmentTemplate: api.getSegmentTemplate }));
 vi.mock('@/lib/api/admin', () => ({
   getStore: api.getStore,
@@ -236,5 +242,58 @@ describe('the summary', () => {
       blocked: [],
       confirmation: null,
     });
+  });
+});
+
+describe('#1008 review: an edit never ADDS a row that matches everybody here', () => {
+  const SEGMENT = '81000000-0000-4000-8000-000000000001';
+  const stored = (rules: unknown) =>
+    api.getSegment.mockResolvedValue(
+      ok({
+        id: SEGMENT,
+        name: 'VIP',
+        description: null,
+        rules,
+        template_id: null,
+        updated_at: RENDERED,
+      }),
+    );
+  const save = (body: unknown) =>
+    actions.updateSegmentAction(STORE, SEGMENT, RENDERED, body as never);
+  beforeEach(() => api.updateSegment.mockResolvedValue(ok({ id: SEGMENT })));
+
+  it('a new "is not one of" row of another store’s groups: refused, nothing saved', async () => {
+    stored(rulesOf([ORDERS]));
+    expect(
+      await save({ name: 'VIP', rules: rulesOf([ORDERS], [group('not_in', FOREIGN)]) }),
+    ).toMatchObject({ formError: `${MATCHES_EVERYBODY} Nothing was saved.` });
+    expect(api.updateSegment).not.toHaveBeenCalled();
+  });
+
+  it('the store’s groups not read: refused', async () => {
+    stored(rulesOf([ORDERS]));
+    api.listCustomerGroups.mockResolvedValue(failed(503));
+    expect(await save({ name: 'VIP', rules: rulesOf([group('in', OWN)]) })).toMatchObject({
+      status: 'error',
+    });
+    expect(api.updateSegment).not.toHaveBeenCalled();
+  });
+
+  it('a row already stored (its group deleted since) does not block a rename', async () => {
+    const rules = rulesOf([ORDERS], [group('not_in', FOREIGN)]);
+    stored(rules);
+    expect(await save({ name: 'Renamed', rules })).toMatchObject({ status: 'success' });
+    expect(await save({ name: 'Renamed' })).toMatchObject({ status: 'success' });
+    expect(api.updateSegment).toHaveBeenCalledTimes(2);
+  });
+
+  it('own groups save; rules without a group row never read the groups', async () => {
+    stored(rulesOf([ORDERS]));
+    expect(await save({ name: 'VIP', rules: rulesOf([group('not_in', OWN)]) })).toMatchObject({
+      status: 'success',
+    });
+    api.listCustomerGroups.mockClear();
+    await save({ name: 'VIP', rules: rulesOf([ORDERS]) });
+    expect(api.listCustomerGroups).not.toHaveBeenCalled();
   });
 });

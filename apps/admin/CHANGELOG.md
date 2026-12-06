@@ -2121,3 +2121,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - `segmentIsStale` is now `isStale`; the Marketing actions share `src/lib/marketing/action-helpers.ts`.
 - Permissions: `createSegmentTemplate`, `updateSegmentTemplate`, `deleteSegmentTemplate` (owner on `organization:hq`), pinned to the yaml.
 - Tests: `segment-templates`, `template-form`, `segment-from-template`, `segment-from-template-ui`, more in `segment-editor`, and the template operations against Prism. Mutation-checked (22 mutants).
+- **#1008 review:**
+  - Editing a segment cannot add an "is not one of" customer-group row that matches everybody in the store; a row already stored (its group deleted later) does not block a rename.
+  - The template delete says that segments made from it lose their link to it and count as changed.
+  - The template round-trip test sends what the form sends and compares the rules byte for byte.
