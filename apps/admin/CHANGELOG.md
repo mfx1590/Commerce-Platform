@@ -2105,6 +2105,33 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - **"Refresh members" runs the saved rules**: it says so, and waits while the form has unsaved changes.
   - The editor remounts on a new `updated_at`, so old values never travel with a new one past the stale check (as #974); the stale message says a refresh counts as a change; bulk delete checks the typed count on the server; a null body is a refusal; the page uses `holds()`.
 
+### Fixed — #1009 review (BLOCK): HQ Roles once the staff list is paged
+
+- **The selected person is resolved by id, not found in the list.** The panel read `?user=` out of
+  `listUsers`' items, which became ONE page when the list moved onto the shared table: `?user=`
+  plus page 2, a sort or a search left it empty. Relations, audit entries and the service-account
+  check all run off the id; the **name** is the one thing the Admin API cannot give for an id — no
+  `getUser` exists (**CONTRACT CHANGE #1013**) — so it is shown when the person is on the page in
+  view and `Selected: <short id>` when they are not. The panel is always there.
+- **"Manage" keeps the whole table query** (page, sort, order, page size), the other direction of
+  the `keepParams` rule: opening somebody from page 3 must not come back to page 1.
+- **The section is decided before anything is read**, as `(hq)/audit` already did (`mayManageRoles`,
+  `src/lib/roles/gate.ts`). A principal without the section now costs zero list calls.
+- **The staff search is POST-backed** (`searchStaffUsersAction`, `owner on organization:hq`): a
+  typed staff name or email is the same personal data as a customer's (#946) and no longer reaches
+  the address. A `q` left in a bookmarked URL is ignored.
+- **`?user=a&user=b` is refused** rather than resolved to one of them.
+- `DataTable` takes `filterKeys`: the `keepParams` collision check now asks the filter keys the list
+  is **configured** with, not the ones the current URL happens to set.
+- **A well-formed `?user=` that is nobody says so** and offers no Assign form. A 404 from
+  `listUserRoles` is the only unambiguous "no such staff user" the admin can get — the contract
+  documents none, and an unknown id answering 200 with no relations is indistinguishable from a real
+  person who has none. `getUser` (CONTRACT CHANGE #1013) is what settles it.
+- The staff search's **guard is tested against the real action** (`test/term-search.test.tsx`), not
+  a mock of it: five non-owner principals are refused with `listUsers` never called, and an owner's
+  request is pinned to the sort allow-list with the term in the body. Deleting the guard line now
+  reddens the suite — before, every test stayed green.
+
 ### Fixed — review nits from #997, #998, #1004 and #1005
 
 - Merchandising: a disabled or ended rule's "Published" cell reads "last included …": it is not in the index now.

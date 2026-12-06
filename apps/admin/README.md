@@ -1594,6 +1594,22 @@ the core was fixed: change the screen's words too.
   the action reads the rules again and publishes nothing when the set, a field or a state differs, for example because
   a rule started meanwhile. A change between that read and the publish is not caught: the API takes no list.
 
+## The shared table's `keepParams` (#870 item 2)
+
+A page whose URL carries state of its own — the person `?user=` selects on Roles, the item panel on
+Warehouse — passes those names to `DataTable` as `keepParams`, and its configured filter keys as
+`filterKeys`. Two things are worth knowing before adding a third list:
+
+- **The names come from the caller, never from the URL,** and their values are carried opaque. A
+  name the table writes itself (`sort`, `order`, `page`, `limit`, a filter key, the search key) is
+  refused: it throws at render in development and is dropped with a warning in production.
+- **An unknown `?sort=` falls back to the list's default silently.** `parseTableQuery` takes the
+  operation's sortable columns, so a hand-typed or stale-bookmarked sort cannot reach the API as a
+  400 — but nothing on screen says the sort was ignored. Accepted as the lesser surprise.
+- **The address is canonicalised at the next navigation, not on arrival.** A URL with a dropped or
+  unknown parameter keeps showing it until the operator pages, sorts or filters; the rendered list
+  is already correct, because the page parses the URL rather than trusting it.
+
 ## HQ › Warehouse's stock-item list
 
 The one list that is **not** the shared table, on purpose (#1014 holds the question). Three things

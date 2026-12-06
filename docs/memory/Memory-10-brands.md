@@ -330,6 +330,88 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## In progress — #1009 re-review round 2 (2026-12-06 evening)
+
+Head pushed: see the commit this section ships with. `origin/main` merged clean earlier
+(012076bd). Round 2 was a BLOCK for **one missing test** — every fix from round 1 traced correct.
+
+1. **The guard was only ever tested through a mock of the action.** `test/roles-screens.test.tsx`
+   mocks `searchStaffUsersAction`, so deleting `refuseUnlessPermitted('listUsers', '')` left every
+   test green while a crafted POST would hand out staff names and emails. Now
+   `test/term-search.test.tsx` calls the **real** action: five non-owner principals refused with
+   `listUsers` never called, an owner's request pinned to the sort allow-list with the term in the
+   body and a smuggled `filters.q` dropped. Mutation-checked by deleting the guard line.
+2. **A well-formed `?user=` that is nobody** now says "No such staff user" and offers no Assign
+   form. Signal: a **404 from `listUserRoles`** — and the contract documents none for that
+   operation (200/401/403 only), so this reads a status the core sends and the yaml does not
+   promise. An unknown id answering 200 with no relations stays indistinguishable from a real
+   person with none; #1013 (`getUser`) is the only real fix. Said in the code, the CHANGELOG and to
+   the manager — not papered over.
+
+### Gotcha: `pnpm test` does not cover `test:contract`
+
+The first push went green on lint / typecheck / format:check / `pnpm test` / `next build` and then
+**CI failed**: `apps/admin/test-contract/{catalog,orders}.test.tsx` render a table and mock
+`next/navigation` without `useSearchParams`, which `DataTable` now calls. `test:contract` is a
+separate run, kept out of the unit suite on purpose so that stays hermetic. **Any change to a
+shared component needs `pnpm --filter @platform/admin test:contract` before the push** — it boots
+its own Prism on its own ports, so it is safe to run any time.
+
+## In progress — #1009 BLOCK fix, the Roles page (2026-12-06)
+
+Branch `integration/admin-hq-tables` at `9399621f` (PR #1009, `keepParams` + HQ Roles). Opus
+reviewed and **BLOCKed**: `keepParams` itself is sound, the Roles page breaks once the list is
+paged. Warehouse (2b) is paused at a clean point on
+`integration/admin-hq-tables-warehouse` (`5c331754`, pushed, no PR) until this lands.
+
+The four items, one push:
+
+1. **The selected person must not come from the list page.** `page.tsx:82-85` finds them in
+   `users.data.items`, which is now ONE page: `?user=` + page 2 showed an empty panel. Resolve
+   everything from the **id** (`listUserRoles`, `listAuditLog`, `isServiceAccount`); the name only
+   when a lookup finds it, else `selected: <short id>` — never an empty panel. **No `getUser`
+   operation exists** (checked the yaml) → file the CONTRACT CHANGE. The Manage link keeps the
+   current table query.
+2. **Check first.** The page runs `loadPrincipal` / `listUsers` / `listStores` in one
+   `Promise.all` before `HqSectionGuard` decides. Return the guard with no children before any
+   list call, as `(hq)/audit/page.tsx` does (`mayReadAudit`). Test: a principal without the
+   section makes **zero** API calls.
+3. **The staff term must not enter the URL** — same class as #946. `searchKey="q"` without
+   `termSearch` puts a typed name or email in the address. Swap to `useTermSearch` + a guarded
+   HQ search action (`refuseUnlessPermitted('listUsers', '')`, `listUsers`' own
+   `owner on organization:hq`), and drop `q` from the page's URL filter keys.
+4. Cheap: the `keepParams` collision check uses the **configured** filter keys, not
+   `Object.keys(query.filters)` (`data-table.tsx:147`); a multi-valued `?user=a&user=b` is refused
+   deliberately, with a test; the no-export test also catches "Download"; README notes on the
+   silent sort fallback and on URL canonicalisation at the next navigation.
+
+Also asked: run `next build` and report whether `useSearchParams` in `DataTable` needs a Suspense
+boundary on any prerendered page.
+
+### What landed (this commit)
+
+All four items, `pnpm lint`, `format:check`, typecheck and the full admin suite green (122 files,
+0 red). Mutation-checked, each separately: resolving the person from `items` again, dropping the
+check-first return, dropping `termSearch`, and a Manage link that forgets the query each redden
+exactly the test written for it.
+
+- `src/lib/roles/gate.ts` (`mayManageRoles`), `src/lib/roles/user-row.ts` (the row projection both
+  the page and the action answer; **not** `ClientSafe` and the file says why — `StaffUser` is
+  exactly these five fields, so `markClientSafe` refuses it by design).
+- `searchStaffUsersAction` in `src/app/actions/search-lists.ts`, `listUsers` added to
+  `LIST_SEARCH_PERMISSIONS` (pinned against the yaml), `toQuery` now takes the sortable columns.
+- `USER_URL_FILTER_KEYS` (empty) beside `USER_FILTER_KEYS`; `DataTable` takes `filterKeys`.
+- **CONTRACT CHANGE #1013** — `getUser`, with the exact yaml diff. Until it lands the panel shows
+  `Selected: <short id>` for a person who is not on the page in view.
+
+### Still open on this task
+
+- The `next build` run and the Suspense answer for `useSearchParams` in `DataTable` — **not done**.
+- A `keep-params` test case for the *configured*-filter-keys collision (the code is in, the
+  dedicated test is not; the roles suite covers the path end to end).
+- Warehouse (2b) still paused on `integration/admin-hq-tables-warehouse` (`5c331754`) awaiting the
+  workflow decision; the `refuseUnlessHqSection` it defines in `export-server.ts` should move to a
+  shared home when it merges, now that Roles gates with `mayManageRoles`.
 ## Done — #870 item 2 PR 2b, HQ Warehouse improved in place (2026-12-06)
 
 Branch `integration/admin-hq-warehouse` **from main** (7ed198f7), not stacked on #1009: the page
