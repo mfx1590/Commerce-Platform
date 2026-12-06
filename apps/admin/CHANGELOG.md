@@ -2123,6 +2123,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - **`?user=a&user=b` is refused** rather than resolved to one of them.
 - `DataTable` takes `filterKeys`: the `keepParams` collision check now asks the filter keys the list
   is **configured** with, not the ones the current URL happens to set.
+
 ### Fixed — review nits from #997, #998, #1004 and #1005
 
 - Merchandising: a disabled or ended rule's "Published" cell reads "last included …": it is not in the index now.
