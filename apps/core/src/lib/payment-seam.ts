@@ -2,7 +2,7 @@
 // module cycle; the checkout module re-exports everything here, so window 7 keeps `setPaymentProvider` from
 // '../checkout'). Types + a process-wide registry + the built-in `manual` provider. Card data never reaches this
 // process (hosted fields, ADR 0004): providers exchange ids and amounts only.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { Queryable } from '@platform/db';
 import type { StoreComponents } from '@platform/contracts';
 
@@ -62,6 +62,11 @@ export interface RefundInput {
   currency: string;
   idempotencyKey: string;
   reason: string;
+  /**
+   * The return this refund settles, when there is one (#918). A provider that can keep data on its refund object
+   * stores it next to the idempotency key, so a refund whose answer was lost is reconciled as the refund it was.
+   */
+  returnId?: string | null | undefined;
 }
 
 export interface RefundResult {
@@ -126,8 +131,11 @@ export const manualPaymentProvider: PaymentProvider = {
   async void() {
     return { status: 'voided' };
   },
-  async refund({ providerPaymentId }) {
-    return { status: 'succeeded', providerRefundId: `manref_${providerPaymentId}` };
+  // One id per REFUND (per idempotency key), like a PSP's: `refund.provider_refund_id` is unique (#918, 0209), and
+  // an id per payment — what this returned before — made a second partial refund of one payment look like the first.
+  async refund({ idempotencyKey }) {
+    const digest = createHash('sha256').update(idempotencyKey).digest('hex').slice(0, 32);
+    return { status: 'succeeded', providerRefundId: `manref_${digest}` };
   },
 };
 
