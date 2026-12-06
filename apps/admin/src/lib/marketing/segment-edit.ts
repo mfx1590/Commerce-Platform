@@ -11,15 +11,6 @@
 import type { AdminComponents } from '../api/admin-client';
 import type { BulkSelection } from '../table/bulk';
 
-/** True when the segment changed since the form was rendered (compared as instants). */
-export function segmentIsStale(renderedUpdatedAt: string, currentUpdatedAt: string): boolean {
-  const rendered = Date.parse(renderedUpdatedAt);
-  const current = Date.parse(currentUpdatedAt);
-  if (Number.isNaN(rendered) || Number.isNaN(current))
-    return renderedUpdatedAt !== currentUpdatedAt;
-  return rendered !== current;
-}
-
 export const SEGMENT_STALE_MESSAGE =
   'This segment was changed since you opened it, so nothing was saved. A refresh of its members counts as a change too. Reload to see its current rules, then make your change again.';
 

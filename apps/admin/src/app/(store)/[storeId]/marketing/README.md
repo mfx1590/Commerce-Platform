@@ -80,6 +80,30 @@ an ad platform's own figure. The page says so, because that is the whole point o
   `listCampaigns` (5 pages at most; "possibly others" when not all were read). In bulk it is "skipped", not failed.
 - **New segment**: `previewSegment` needs an existing segment, so the count is offered after creating, and said.
 
+## HQ segment templates (#870 wave 1 item 6, D3)
+
+`src/app/(hq)/marketing/templates/`: a paged list, a new page and one page per template. Writing is `owner` on
+`organization:hq`; other HQ roles read. The HQ form imports `segments/_rules.ts`, `_template.ts` and
+`rule-builder.tsx` from this folder: one rule builder, two screens.
+
+- **Edit** is guarded like a segment's: re-read, compare `updated_at`, keep what the caller leaves out, refuse
+  rules that are absent or `{}` (the core reads them as "every customer").
+- **"Total spent" and "Customer group" are not offered** in a template, because they mean something else in every
+  store: a bare number of minor units, and the ids of one store's groups. A stored row is shown in words (the amount
+  in each store's default currency), can be removed, and otherwise goes back exactly (`DraftPredicate.locked`). The
+  action refuses a new one (`addsStoreBoundRow`).
+- **Delete** needs the name typed. Segments made from the template keep their rules. No bulk delete.
+- **No count**: customers belong to a store.
+- **Create from a template** (`segments/new?template=`): the rules in words as they apply to THIS store
+  (`summariseTemplate`). An amount is confirmed in the store's currency, and the action compares the confirmed text
+  with the one it works out itself. A group row with only other stores' groups is called out: "is one of" matches
+  nobody, "is not one of" matches everybody and refuses the create.
+- **Change the rules first** (`segments/new?from=`) opens the form with the template's rows. That segment has no
+  `template_id`, and the page says so. `createSegmentAction` refuses an "everybody" group row as well (and `updateSegmentAction` refuses a NEW one), needs
+  explicit rules, and takes no `template_id`.
+- **Not possible:** reading templates with a store role only (#993; the page says why none are listed), a currency on
+  the amount (#992), and catching a template change between the check and the core's own copy (#975).
+
 ## The rule builder
 
 `segments/_rules.ts` is the editing model: a flat list of rows the UI can render, plus the two pure functions
@@ -101,8 +125,7 @@ write `NL` anyway is a validation message nobody learns anything from.
 ## Not here yet
 
 - Referrals, Reviews and Consent — Phase 3 (docs/marketing-scope.md).
-- Feed and segment _creation_ forms. Campaigns has one; feeds and segments are created through the API for now
-  and edited here.
+- A feed _creation_ form: feeds are created through the API for now and edited here.
 
 ## Run / test
 
