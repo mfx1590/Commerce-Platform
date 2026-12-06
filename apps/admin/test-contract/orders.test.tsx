@@ -25,6 +25,9 @@ vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), back: vi.fn() }),
   usePathname: () => `/${SEED_STORE_ID}/orders`,
+  // `DataTable` reads the current query string for `keepParams` (#870 item 2); this suite renders
+  // one, and `pnpm test` would not have caught the missing export — `test:contract` is its own run.
+  useSearchParams: () => new URLSearchParams(),
 }));
 
 const api = await import('@/lib/api/admin');
