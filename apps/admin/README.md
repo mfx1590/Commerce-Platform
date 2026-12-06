@@ -1609,3 +1609,15 @@ Warehouse — passes those names to `DataTable` as `keepParams`, and its configu
 - **The address is canonicalised at the next navigation, not on arrival.** A URL with a dropped or
   unknown parameter keeps showing it until the operator pages, sorts or filters; the rendered list
   is already correct, because the page parses the URL rather than trusting it.
+
+## HQ › Warehouse's stock-item list
+
+The one list that is **not** the shared table, on purpose (#1014 holds the question). Three things
+to know before changing it:
+
+- Each row carries working forms (move stock, pool a variant, record a count). Flattening the list
+  deletes them; the first attempt did exactly that and the warehouse tests caught it.
+- `listStockItems` takes `sku`, `store_id`, `shared` and a page — **no `sort`**. `store_id` is
+  checked as a uuid before it is sent; an out-of-range `limit` falls back to the default.
+- The CSV export is a server action, so it checks the warehouse HQ section itself
+  (`refuseUnlessHqSection`) before any read — the page's guard does nothing for a crafted POST.
