@@ -1,8 +1,9 @@
 'use client';
 
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useTransition } from 'react';
 import { Button } from '@/components/ui/button';
+import { tableOwnedParams, withKeptParams } from '@/lib/table/keep-params';
 import {
   toSearchParams,
   withFilter,
@@ -17,12 +18,29 @@ import {
  * filter goes back to page 1 and clears the selection (DataTable resets it on a filter change).
  */
 
-function useApply(query: TableQuery, defaults: TableQueryDefaults | undefined) {
+/**
+ * `keepParams` has to be honoured here as well as in `DataTable`, for the same reason and with the
+ * same rules: these controls push a URL built from the table's own query, so without it changing a
+ * filter would drop the page's other state. On HQ › Warehouse that means narrowing by store would
+ * close the ledger panel somebody had open (#870 item 2). Default none, so no existing caller
+ * changes.
+ */
+function useApply(
+  query: TableQuery,
+  defaults: TableQueryDefaults | undefined,
+  keepParams: readonly string[] = [],
+) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const [pending, startTransition] = useTransition();
   const apply = (next: TableQuery) => {
-    const search = toSearchParams(next, defaults);
+    const search = withKeptParams({
+      search: toSearchParams(next, defaults),
+      keep: keepParams,
+      owned: tableOwnedParams(Object.keys(next.filters)),
+      read: (name) => searchParams.get(name),
+    });
     startTransition(() => {
       router.push(search === '' ? pathname : `${pathname}?${search}`);
     });
@@ -38,16 +56,19 @@ export function SelectFilter({
   label,
   anyLabel,
   options,
+  keepParams,
 }: {
   query: TableQuery;
   defaults?: TableQueryDefaults;
+  /** The page's own parameters, carried across a filter change. */
+  keepParams?: readonly string[];
   filterKey: string;
   label: string;
   /** The "no filter" option: "Any category". */
   anyLabel: string;
   options: readonly { value: string; label: string }[];
 }) {
-  const { pending, apply } = useApply(query, defaults);
+  const { pending, apply } = useApply(query, defaults, keepParams);
   const current = query.filters[filterKey] ?? '';
   // A value in the URL that is not offered (a deleted category) is still shown, not silently lost.
   const known = current === '' || options.some((option) => option.value === current);

@@ -2,8 +2,8 @@ import 'server-only';
 
 import { actionError, type ActionResult } from '../forms/action-result';
 import { mapServerError } from '../forms/server-errors';
-import { visibleStoreSections } from '../nav/navigation';
-import { STORE_SECTIONS } from '../nav/sections';
+import { visibleHqSections, visibleStoreSections } from '../nav/navigation';
+import { HQ_SECTIONS, STORE_SECTIONS } from '../nav/sections';
 import { loadPrincipal } from '../principal';
 import { EXPORT_CAP, toCsv, type CsvCell } from './csv';
 
@@ -54,6 +54,36 @@ export async function refuseUnlessSection(
   return actionError(mapServerError({ status: 403, error }), { status: 403, error });
 }
 
+/**
+ * Null when the principal may open the HQ section `sectionId`.
+ *
+ * The HQ sibling of `refuseUnlessSection`: same reasoning, different object. An HQ section is
+ * gated on `organization:hq` and has no store in it, so the store version cannot be reused — and
+ * reusing it with some placeholder store would be a gate that answers the wrong question. #896's
+ * review found an export route with no gate at all; this exists so an HQ export cannot repeat it.
+ */
+export async function refuseUnlessHqSection(
+  sectionId: string,
+): Promise<ActionResult<never> | null> {
+  const principal = await loadPrincipal();
+  if (!principal.ok) {
+    const failure = { status: principal.status, error: principal.error };
+    const refusal = failure.status === 401 || failure.status === 403 ? failure : undefined;
+    return actionError(mapServerError(failure), refusal);
+  }
+  if (visibleHqSections(principal.data).some((section) => section.id === sectionId)) {
+    return null;
+  }
+  const relation = HQ_SECTIONS.find((section) => section.id === sectionId)?.requires[0] ?? 'viewer';
+  const object = 'organization:hq';
+  const error = {
+    code: 'forbidden',
+    message: `requires ${relation} on ${object}`,
+    details: { relation, object },
+  };
+  return actionError(mapServerError({ status: 403, error }), { status: 403, error });
+}
+
 type Page<T> =
   | { ok: true; data: { items: readonly T[]; total: number } }
   | { ok: false; status: number; error: { code: string; message: string } };
@@ -95,6 +125,61 @@ export async function exportStoreList<T>({
     query['sort'] = sort.sort;
     query['order'] = sort.order === 'asc' ? 'asc' : 'desc';
   }
+
+  const rows: T[] = [];
+  let total = 0;
+  for (let page = 1; rows.length < EXPORT_CAP; page += 1) {
+    const result = await listPage({ ...query, page, limit: EXPORT_PAGE });
+    if (!result.ok) {
+      const failure = { status: result.status, error: result.error };
+      const refusal = failure.status === 401 || failure.status === 403 ? failure : undefined;
+      return actionError(mapServerError(failure), refusal);
+    }
+    if (page === 1) total = result.data.total;
+    rows.push(...result.data.items);
+    if (result.data.items.length < EXPORT_PAGE || page * EXPORT_PAGE >= total) break;
+  }
+  const kept = rows.slice(0, EXPORT_CAP);
+  return {
+    status: 'success',
+    data: {
+      csv: toCsv(header, kept.map(toRow)),
+      exported: kept.length,
+      total,
+      truncated: total > kept.length,
+    },
+  };
+}
+
+/**
+ * "Export CSV" of an HQ table's current filtered list — `exportStoreList` without the store.
+ *
+ * Same shape and the same guarantees: the section checked before anything is read, only the
+ * table's own filter keys sent back to the API (so a crafted request cannot widen the export),
+ * the list paged through up to `EXPORT_CAP`, and the file built on the server.
+ */
+export async function exportHqList<T>({
+  sectionId,
+  filters,
+  filterKeys,
+  listPage,
+  header,
+  toRow,
+}: {
+  sectionId: string;
+  filters: Record<string, string>;
+  filterKeys: readonly string[];
+  listPage: (query: Record<string, string | number>) => Promise<Page<T>>;
+  header: readonly string[];
+  toRow: (row: T) => readonly CsvCell[];
+}): Promise<ActionResult<CsvExport>> {
+  const refused = await refuseUnlessHqSection(sectionId);
+  if (refused !== null) return refused;
+
+  const allowed = new Set(filterKeys);
+  const query: Record<string, string | number> = Object.fromEntries(
+    Object.entries(filters).filter(([key, value]) => allowed.has(key) && typeof value === 'string'),
+  );
 
   const rows: T[] = [];
   let total = 0;

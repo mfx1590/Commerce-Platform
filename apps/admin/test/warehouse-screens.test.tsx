@@ -22,6 +22,8 @@ import type { AdminError } from '@/lib/api/admin-client';
 vi.mock('server-only', () => ({}));
 const refresh = vi.hoisted(() => vi.fn());
 vi.mock('next/navigation', () => ({
+  // `DataTable` reads the current query string (keepParams, #870 item 2).
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: vi.fn(), refresh, back: vi.fn() }),
   usePathname: () => '/warehouse',
 }));
