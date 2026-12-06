@@ -330,6 +330,90 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## In progress — #870 item 2 PR 2c, HQ Finance in place (planned 2026-12-06, NOT started)
+
+Branch `integration/admin-hq-finance` from main `7ed198f7`. **This commit is the plan only.**
+Manager's decision: in place, by the same reasoning as Warehouse — do not test the descriptor
+against the shared table. Journal lines and Payouts get filters / page size / CSV; **money per
+currency, never summed**; **no bulk anywhere** — `accounting.yaml` has zero write operations
+(verified by counting post/patch/put/delete).
+
+### What is already there (read the code first, 12-06)
+
+More than the brief assumed. `(hq)/finance/page.tsx` already has the entity picker, the four tabs,
+`PeriodForm` (from / to / currency), `JournalFilters` and `PayoutFilters`, per-panel state panels,
+and `readFinanceView`'s **`ignored` report** — a malformed parameter is named on the page instead of
+being dropped silently. Journal already exposes every filter the operation takes **except
+`source_event_id`**: from, to, currency, `journal`, `account_code`, `reference_type`,
+`reference_id`, `erp`. Payouts exposes `status` and `provider` plus the period. Both panels page
+with Previous / Next.
+
+So the gaps are narrow, which is why this is in place and not a rewrite:
+
+1. **No page size anywhere.** `readFinanceView` does not parse `limit` at all; the API's default is
+   20 and its cap is 100 (`accounting.yaml` `Limit`: min 1, max 100).
+2. **No CSV** for journal lines or payouts.
+3. **`source_event_id` is not offered** on the journal, though the operation takes it — the one
+   filter that answers "which event produced this line?", which is the question the ops tab exists
+   for.
+
+### The plan
+
+**a. `limit` in the descriptor.** `readFinanceView` parses `limit` and clamps it to 25 / 50 / 100,
+reporting anything else through the existing `ignored` list rather than forwarding it (the API
+answers 400 on a value it does not declare, and `ignored` is the page's own honest channel).
+`financeHref` carries it like every other descriptor key. Rows 25 / 50 / 100 as **links** on the
+journal, payouts and parked-events panels — the Warehouse idiom: one click, back to page 1, no JS.
+
+**b. CSV for journal lines and payouts.** `refuseUnlessHqSection('finance')` + `exportHqList` from
+`lib/table/export-server.ts` — **the HQ pair that lands with #1015**, so this branch merges main
+once #1015 is in rather than duplicating it. New `src/app/actions/export-finance.ts` with
+`exportJournalLinesCsvAction` and `exportPayoutsCsvAction`, each taking the descriptor's own keys
+and sending back only those. The lists come from `@/lib/api/accounting`, whose page shape
+(`{ page, limit, total, items }`) already fits `exportHqList`.
+
+Columns — **every row carries its own `currency` and there is no totals row at all**, which is how
+a CSV respects "never summed":
+
+- journal: id, entry_date, journal, account_code, account_name, debit_minor, credit_minor,
+  currency, reference_type, reference_id, source_event_id, source_topic, posted_to_erp_at,
+  erp_reference, store_id;
+- payouts: id, provider, provider_payout_id, currency, amount_minor, arrival_date, status,
+  line_count, matched_count, discrepancy_count, posted_at, imported_at, reconciled_at.
+
+No PII in either: store and reference ids, account codes, dates, integers in minor units.
+
+**c. `source_event_id` on the journal filters** — a uuid field beside `reference_id`, parsed the
+same way (a malformed one goes to `ignored`).
+
+**d. A per-currency summary on the payouts panel — recommended, and the manager's call.**
+"Imported 4 · reconciled 3 · discrepant 1 — EUR 2,766.05, JPY 41,200", one line per currency, never
+a cross-currency figure. Two reasons: the owner's standing note that every dashboard section must be
+a specialist's working tool, and the mutation check the plan promised ("summing payout amounts
+across currencies must redden") needs something that sums **within** a currency to be a real test.
+Without (d) that check can only assert the absence of a total, which proves much less. Say no and I
+drop it; it is the only part of this that adds a number to the screen.
+
+### Tests (per list, mutation-checked)
+
+- the filters in the URL reach the operation as those parameters and **nothing else does** —
+  the `ignored` path asserted, not just the happy one;
+- page size: only 25 / 50 / 100 reach the API; `limit=5000` and `limit=abc` are reported in
+  `ignored` and the API gets the default;
+- CSV: refused for a principal without the finance section with **zero** accounting calls
+  (`storeAdmin`, `operations`, `analyst`, an ended session), and only the descriptor's own keys
+  sent back;
+- the empty and failure states of both panels survive (`AccountingStatePanel`);
+- **mutation checks**: dropping a `filterKeys` entry reddens; summing payout amounts across
+  currencies reddens (needs (d)); removing the finance gate reddens the zero-call tests.
+- `test:contract` as well as `pnpm test` before the push — the #1009 lesson.
+
+### Size and sequencing
+
+Well past the ~20-call rule: (a) + (c) are small, (b) is the bulk, (d) is optional. Order: merge
+main once #1015 lands → (a) → (c) → (b) → (d) if approved → gates → one PR. Finance is **read-only
+for ever**, so there is no permission-escalation surface here beyond the export gate.
+
 ## STOPPED on the owner's order (2026-12-04, 12:54Z) — PR 2 is NOT started
 
 Tree clean, everything pushed, nothing in flight. **#999 is MERGED** (10:57Z), so #870 item 2's two
