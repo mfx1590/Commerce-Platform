@@ -14,7 +14,9 @@ import {
   RESERVATION_STATUSES,
   warehouseAccess,
 } from '@/lib/warehouse';
+import { ExportStockItemsButton } from './export-stock-items';
 import { StockItemDetail, type DetailView } from './stock-item-detail';
+import { STOCK_ITEM_DEFAULT_LIMIT, STOCK_ITEM_PAGE_SIZES } from './stock-items.config';
 import {
   ApproveButton,
   PoolVariantForm,
@@ -49,6 +51,18 @@ function pageParam(raw: Params): number {
   return Number.isFinite(page) && page > 0 ? page : 1;
 }
 
+/**
+ * The stock-item list's page size (#870 item 2), clamped to what the list offers: anything else in
+ * the URL — a typo, a hand-raised 5000 — falls back to the default rather than being forwarded to
+ * the API, which caps `limit` at 100 and would answer 400.
+ */
+function limitParam(raw: Params): number {
+  const limit = Number.parseInt(param(raw, 'limit'), 10);
+  return (STOCK_ITEM_PAGE_SIZES as readonly number[]).includes(limit)
+    ? limit
+    : STOCK_ITEM_DEFAULT_LIMIT;
+}
+
 function formatTime(value: string | null): string {
   return value === null ? '—' : value.replace('T', ' ').slice(0, 16);
 }
@@ -65,12 +79,15 @@ function Pager({
   page,
   total,
   base,
+  limit = LIMIT,
 }: {
   page: number;
   total: number;
   base: Record<string, string>;
+  /** The stock-item list lets the operator choose; cycle counts are fixed at `LIMIT`. */
+  limit?: number;
 }) {
-  const pages = Math.max(1, Math.ceil(total / LIMIT));
+  const pages = Math.max(1, Math.ceil(total / limit));
   if (pages <= 1) return null;
   return (
     <nav aria-label="Pages" className="flex items-center gap-3 pt-3 text-sm">
@@ -79,6 +96,34 @@ function Pager({
         Page {page} of {pages}
       </span>
       {page < pages && <Link href={href(base, { page: page + 1 })}>Next</Link>}
+    </nav>
+  );
+}
+
+/**
+ * Rows per page, as links rather than a `<select>` inside the filter form: one click applies it,
+ * where a select in that form would have needed Apply as well. Page 1 again, because page 7 of
+ * 25-row pages is not page 7 of 100-row pages.
+ */
+function PageSize({ limit, base }: { limit: number; base: Record<string, string> }) {
+  return (
+    <nav aria-label="Rows per page" className="text-muted flex items-center gap-2 text-sm">
+      <span className="text-xs">Rows</span>
+      {STOCK_ITEM_PAGE_SIZES.map((size) =>
+        size === limit ? (
+          <span key={size} aria-current="true" className="text-fg font-semibold">
+            {size}
+          </span>
+        ) : (
+          <Link
+            key={size}
+            href={href(base, { limit: size, page: 1 })}
+            className="text-accent hover:underline"
+          >
+            {size}
+          </Link>
+        ),
+      )}
     </nav>
   );
 }
@@ -191,13 +236,19 @@ async function StockItems({
   const storeId = uuidParam(raw, 'store_id');
   const shared = param(raw, 'shared') === 'true';
   const page = pageParam(raw);
-  const result = await listStockItems({
+  const limit = limitParam(raw);
+  /*
+   * The three filters the operation takes, built once: the list reads them, and the CSV export is
+   * handed the same object so the file is the list on screen and nothing wider. `store_id` keeps
+   * its uuid check here — `listStockItems` would answer 400 on anything else, and a filter that
+   * silently matched nothing is worse than one that is ignored.
+   */
+  const filters: Record<string, string> = {
     ...(sku === '' ? {} : { sku }),
     ...(storeId === '' ? {} : { store_id: storeId }),
     ...(shared ? { shared: 'true' } : {}),
-    page,
-    limit: LIMIT,
-  });
+  };
+  const result = await listStockItems({ ...filters, page, limit });
   const items: StockItem[] = result.ok ? result.data.items : [];
 
   // One item's ledger or reservations, opened from its row (`?item=&view=`; `dpage` pages it).
@@ -210,7 +261,13 @@ async function StockItems({
   const statusParam = param(raw, 'status');
   const reservationStatus =
     RESERVATION_STATUSES.find((s) => s === statusParam) ?? ('open' as const);
-  const listBase = { sku, store_id: storeId, shared: shared ? 'true' : '', page: String(page) };
+  const listBase = {
+    sku,
+    store_id: storeId,
+    shared: shared ? 'true' : '',
+    page: String(page),
+    limit: String(limit),
+  };
   const detailBase = {
     ...listBase,
     item: detailItem,
@@ -290,7 +347,23 @@ async function StockItems({
             <button type="submit" className="text-accent hover:underline">
               Apply
             </button>
+            {/*
+              The page size rides along as a hidden field so Apply keeps it; changing it is a link
+              of its own (`PageSize`). `item` / `view` / `dpage` / `status` deliberately do NOT:
+              a narrowed list may no longer hold the item whose ledger was open, so Apply closes
+              the panel rather than leaving it open over rows that are gone.
+            */}
+            <input type="hidden" name="limit" value={String(limit)} />
           </form>
+
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <PageSize limit={limit} base={listBase} />
+            {/*
+              No PII and no money in these columns, so this list may be taken away as a file where
+              the staff and customer lists may not. The gate is inside the action.
+            */}
+            <ExportStockItemsButton filters={filters} />
+          </div>
 
           {!result.ok ? (
             <RequestErrorPanel status={result.status} error={result.error} />
@@ -429,7 +502,8 @@ async function StockItems({
             <Pager
               page={page}
               total={result.data.total}
-              base={{ sku, store_id: storeId, shared: shared ? 'true' : '' }}
+              limit={limit}
+              base={{ sku, store_id: storeId, shared: shared ? 'true' : '', limit: String(limit) }}
             />
           )}
         </CardBody>
