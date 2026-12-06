@@ -2104,3 +2104,15 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
   - **A saved "Last order" date** is shown in the date input (as its UTC day) and an untouched one goes back exactly.
   - **"Refresh members" runs the saved rules**: it says so, and waits while the form has unsaved changes.
   - The editor remounts on a new `updated_at`, so old values never travel with a new one past the stale check (as #974); the stale message says a refresh counts as a change; bulk delete checks the typed count on the server; a null body is a refusal; the page uses `holds()`.
+
+### Fixed — review nits from #997, #998, #1004 and #1005
+
+- Merchandising: a disabled or ended rule's "Published" cell reads "last included …": it is not in the index now.
+- Merchandising: a test for a rule that ended between the publish dialog and the click (refused, as one that started).
+- Merchandising: the #985 drift pin also catches a wrapper. It fails when any core file outside the search module
+  imports the ranking (`searchRelevance` and its types) under any name, the whole module, or `search/merchandising`,
+  and when the store routes or the catalog read model import anything from the search module.
+- HQ › Audit: with exactly 1,000 matching entries the search says it looked at all of them and offers no "Continue".
+- HQ › Audit: in UTC the time shows milliseconds.
+- HQ › Audit: the #1001 drift pin also counts a `$ref` parameter, so a shared parameter added to `listAuditLog` fails it.
+- HQ › Audit: the export note says "about 5,000": entries written while reading can take a file a little past it.

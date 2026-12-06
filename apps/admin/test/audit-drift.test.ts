@@ -76,7 +76,10 @@ describe('what the contract does not have yet', () => {
     const yaml = readFileSync(join(ROOT, 'packages/contracts/openapi/admin-api.yaml'), 'utf8');
     const start = yaml.indexOf('\n  /admin/audit-log:');
     const parameters = yaml.slice(start, yaml.indexOf('responses:', start));
-    const names = [...parameters.matchAll(/name: ([a-z_]+)/g)].map(([, name]) => name);
+    // A parameter written in place or by `$ref`: both kinds count.
+    const names = [
+      ...parameters.matchAll(/name: ([a-z_]+)|\$ref: '#\/components\/parameters\/(\w+)'/g),
+    ].map(([, name, ref]) => name ?? `$ref ${ref}`);
     expect(names).toEqual([
       'store_id',
       'entity_type',
@@ -85,6 +88,9 @@ describe('what the contract does not have yet', () => {
       'from',
       'to',
       'sort',
+      '$ref Order',
+      '$ref Page',
+      '$ref Limit',
     ]);
   });
 });
