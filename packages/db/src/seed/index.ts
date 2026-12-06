@@ -571,7 +571,13 @@ export async function seed(pool: Pool, opts: SeedOptions = {}): Promise<void> {
         ),
         // `payment.invoice_allowed`: the seeded stores may take `invoice` (the manual provider) at checkout —
         // `Store.payment.methods` on GET /store (Store API 0.5.4, #350 / #358). Absent = false in production.
-        JSON.stringify({ support_refund_limit_minor: 5000, payment: { invoice_allowed: true } }),
+        // `support_refund_limit_minor` (#969): per currency, in that currency's minor units — 5000 in the store's
+        // default currency (€50.00; ¥5,000 for brand D), what migration 0211 makes of the former bare 5000. A
+        // currency without an entry (brand A also sells in USD) is one `support` may not refund in.
+        JSON.stringify({
+          support_refund_limit_minor: { [s.currency]: 5000 },
+          payment: { invoice_allowed: true },
+        }),
       ]),
     );
     await bulk(

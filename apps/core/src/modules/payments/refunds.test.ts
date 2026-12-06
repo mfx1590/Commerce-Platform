@@ -27,6 +27,7 @@ import {
   paymentsRefundRequester,
   signStripePayload,
 } from './index';
+import { supportRefundLimits } from './refunds';
 
 const ORG = SEED_IDS.organization;
 const A = SEED_IDS.stores.brandA;
@@ -310,16 +311,44 @@ describe('createRefund', () => {
   it('support limit: above the limit is 403 and nothing is written; no limit for admins', async () => {
     const { orderId } = await capturedOrder();
     await expect(
-      createRefund(a, { ...refundInput(orderId, 300), limitMinor: 200 }),
+      createRefund(a, { ...refundInput(orderId, 300), limitByCurrency: { EUR: 200 } }),
     ).rejects.toMatchObject({
       code: 'forbidden',
-      details: { limit_minor: 200, requested_minor: 300 },
+      details: { limit_minor: 200, requested_minor: 300, currency: 'EUR' },
     });
     const rows = await owner.query(`SELECT 1 FROM refund WHERE order_id = $1`, [orderId]);
     expect(rows.rows).toHaveLength(0);
     expect(fake.callsOf('createRefund')).toHaveLength(0);
-    const ok = await createRefund(a, { ...refundInput(orderId, 300), limitMinor: null });
+    // #969: a map WITHOUT the payment's currency refuses — a missing entry never means unlimited; so does {}
+    for (const limitByCurrency of [{ JPY: 1_000_000 }, {}]) {
+      await expect(
+        createRefund(a, { ...refundInput(orderId, 1), limitByCurrency }),
+      ).rejects.toMatchObject({ code: 'forbidden', details: { currency: 'EUR' } });
+    }
+    expect(
+      (await owner.query(`SELECT 1 FROM refund WHERE order_id = $1`, [orderId])).rows,
+    ).toHaveLength(0);
+    expect(fake.callsOf('createRefund')).toHaveLength(0);
+    // at the ceiling exactly is allowed
+    const atLimit = await createRefund(a, {
+      ...refundInput(orderId, 200),
+      limitByCurrency: { EUR: 200 },
+    });
+    expect(atLimit.refund.status).toBe('succeeded');
+    const ok = await createRefund(a, { ...refundInput(orderId, 300), limitByCurrency: null });
     expect(ok.refund.status).toBe('succeeded');
+  });
+
+  it('supportRefundLimits: absent = no ceiling; a map = its valid entries; anything unreadable fails CLOSED', () => {
+    expect(supportRefundLimits(undefined)).toBeNull();
+    expect(supportRefundLimits({ EUR: 5000, JPY: 0 })).toEqual({ EUR: 5000, JPY: 0 });
+    expect(supportRefundLimits({ EUR: 5000, USD: -1, GBP: 1.5, CHF: '100' })).toEqual({
+      EUR: 5000,
+    });
+    // a bare integer from before migration 0211, null, a string, an array: support is refused everywhere
+    for (const unreadable of [5000, null, '5000', [5000]]) {
+      expect(supportRefundLimits(unreadable)).toEqual({});
+    }
   });
 
   it('refuses an uncaptured payment (409), an unknown order (404) and an unknown payment id (404)', async () => {
@@ -739,7 +768,7 @@ describe('POST /admin/stores/:storeId/orders/:orderId/refunds', () => {
     // Independent of the order's size: a small limit for this test only (restored below).
     expect(amount).toBeGreaterThan(1000);
     await owner.query(
-      `UPDATE store SET settings = jsonb_set(settings, '{support_refund_limit_minor}', '100') WHERE id = $1`,
+      `UPDATE store SET settings = jsonb_set(settings, '{support_refund_limit_minor}', '{"EUR": 100}') WHERE id = $1`,
       [A],
     );
     // Under the contract, createRefund needs `support` on the store, and finance alone does not hold it (FGA
@@ -787,7 +816,7 @@ describe('POST /admin/stores/:storeId/orders/:orderId/refunds', () => {
       SEED_IDS.users.support,
     ]);
     await owner.query(
-      `UPDATE store SET settings = jsonb_set(settings, '{support_refund_limit_minor}', '5000') WHERE id = $1`,
+      `UPDATE store SET settings = jsonb_set(settings, '{support_refund_limit_minor}', '{"EUR": 5000}') WHERE id = $1`,
       [A],
     );
   });

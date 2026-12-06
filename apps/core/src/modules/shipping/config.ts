@@ -70,18 +70,20 @@ const LABEL_FORMATS: readonly LabelFormat[] = ['pdf', 'png', 'zpl'];
  * "shipping": {
  *   "provider": "easypost",
  *   "carrier_account_ids": ["ca_123"],
- *   "services": ["UPSGround"],
  *   "default_parcel": { "length_cm": 30, "width_cm": 20, "height_cm": 10, "weight_g": 1000 },
  *   "label_format": "pdf"
  * }
  * ```
+ *
+ * There is no `services` here (#972): which services a carrier is asked for comes from the store's shipping
+ * options (`shipping_option.service`, rate-shopping.ts). The setting was parsed and read by nothing; the registry
+ * now refuses it on write and migration 0211 removed stored values.
  */
 export function carrierConfigFor(storeSettings: unknown): StoreCarrierConfig {
   const shipping = record(record(storeSettings)?.shipping);
   return {
     provider: (stringOf(shipping?.provider) ?? 'manual') as CarrierProviderName,
     carrierAccountIds: stringArray(shipping?.carrier_account_ids),
-    services: stringArray(shipping?.services),
     defaultParcel: parcelOf(shipping?.default_parcel) ?? DEFAULT_PARCEL,
     labelFormat: labelFormatOf(shipping?.label_format) ?? 'pdf',
   };

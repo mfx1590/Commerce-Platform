@@ -22,7 +22,7 @@ import {
 import { storeKeyCache } from '../../lib/store-key-cache';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
 import { purchasableProductCount, storeReadiness, type StoreReadinessReport } from './readiness';
-import { validateStoreSettings } from './settings-schema';
+import { currencyLimitProblems, validateStoreSettings } from './settings-schema';
 import type {
   ApiKey,
   ApiKeyCreated,
@@ -145,7 +145,15 @@ export function validateStoreInput(input: StoreInput, mode: 'create' | 'update')
     problems.status = `one of ${STORE_STATUSES.join(', ')}`;
   for (const c of input.currencies ?? []) if (!CURRENCY.test(c)) problems.currencies = 'ISO-4217';
   if (Object.keys(problems).length) throw validationError('invalid store input', problems);
-  validateStoreSettings(input.settings); // 422, after the 400s: a well-formed body whose values cannot be used
+  // 422, after the 400s: a well-formed body whose values cannot be used. A create carries the store's whole
+  // currency set, so the support refund limit's keys are checked against it here (#969); an update's resulting set
+  // needs the stored row and is checked under the row lock in `updateStoreInTx`.
+  validateStoreSettings(
+    input.settings,
+    mode === 'create' && input.default_currency
+      ? { currencies: [input.default_currency, ...(input.currencies ?? [])] }
+      : {},
+  );
 }
 
 export async function loadStore(tx: Queryable, id: string): Promise<StoreRow> {
@@ -399,6 +407,27 @@ async function updateStoreInTx(
     // is what comparing inside the UPDATE would give. Before the activation check: a stale form is told so first.
     if (expected !== null && !(await isFresh(tx, 'store', id, expected))) {
       throw staleError('store', expected, before.updated_at);
+    }
+    // #969: the support refund limit may only name currencies the store HAS AFTER this patch — whether the patch
+    // changes the settings, the currency set, or both. Removing a currency that still has a limit entry is refused
+    // here (422 on `support_refund_limit_minor.<CUR>`) rather than leaving an entry nobody would see apply.
+    if (patch.settings !== undefined || patch.currencies !== undefined) {
+      const resulting =
+        patch.currencies !== undefined
+          ? [patch.default_currency ?? before.default_currency, ...patch.currencies]
+          : [
+              patch.default_currency ?? before.default_currency,
+              ...(toStore(before).currencies ?? []),
+            ];
+      const problems = currencyLimitProblems(patch.settings ?? before.settings ?? {}, resulting);
+      if (Object.keys(problems).length) {
+        throw new AppError(
+          'validation_error',
+          'invalid store settings',
+          { settings: problems },
+          422,
+        );
+      }
     }
     // A move to `active` is activation (#413): same prerequisites as `activateStore`, same 409. Checked on the
     // rows as they are BEFORE this patch; an archived store cannot be revived through a status patch either.
