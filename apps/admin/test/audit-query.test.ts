@@ -347,7 +347,7 @@ describe('the bounded search', () => {
   });
 
   it('offers nothing to continue when it has looked at all of them', async () => {
-    for (const size of [0, 30, 100, 999]) {
+    for (const size of [0, 30, 100, 999, 1000]) {
       const result = await searchAuditLog(
         parse('action=order.ship'),
         serving(Array.from({ length: size }, (_, index) => entry(index))),
@@ -366,13 +366,20 @@ describe('the bounded search', () => {
     });
     const result = await searchAuditLog(parse('action=order.ship'), read, isService);
     expect(result.ok && result.data.looked).toBe(250);
-    // Exactly 1,000 read and no short page seen: it can't know there is no more, so it says where to go on.
+    // Exactly 1,000 in all: the count says there is no more, so nothing to continue.
     const full = await searchAuditLog(
       parse('action=order.ship'),
       serving(Array.from({ length: 1000 }, (_, index) => entry(index))),
       isService,
     );
-    expect(full.ok && full.data.continueFrom).not.toBeNull();
+    expect(full.ok && full.data.continueFrom).toBeNull();
+    // 1,001: there is.
+    const over = await searchAuditLog(
+      parse('action=order.ship'),
+      serving(Array.from({ length: 1001 }, (_, index) => entry(index))),
+      isService,
+    );
+    expect(over.ok && over.data.continueFrom).not.toBeNull();
   });
 
   it('an entry written meanwhile repeats one, which is counted once', async () => {

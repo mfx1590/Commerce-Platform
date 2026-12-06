@@ -392,8 +392,8 @@ export default async function AuditPage({
                     The file holds every entry these filters match, not only this page or this
                     search&rsquo;s reach: one line per changed field. It carries staff names, and
                     fewer values than this screen. The filters besides action and actor kind may
-                    cover at most {count(EXPORT_ENTRY_CAP)} entries; above that nothing is exported.
-                    This download is not itself recorded yet (
+                    cover about {count(EXPORT_ENTRY_CAP)} entries at most; above that nothing is
+                    exported. This download is not itself recorded yet (
                     <a
                       className="text-accent hover:underline"
                       href={EXPORT_RECORD_ISSUE}

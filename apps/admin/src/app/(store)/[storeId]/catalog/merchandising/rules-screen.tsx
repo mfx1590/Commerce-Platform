@@ -373,7 +373,12 @@ export function RulesScreen({
                       : `${utcLabel(rule.starts_at)} → ${utcLabel(rule.ends_at)}`}
                   </td>
                   <td className="py-2 text-xs">
-                    <div className="text-muted">{utcLabel(rule.published_at)}</div>
+                    <div className="text-muted">
+                      {/* Off now: the stamp is when it last went out, not what the index holds today. */}
+                      {rule.published_at !== null && (state === 'disabled' || state === 'ended')
+                        ? `last included ${utcLabel(rule.published_at)}`
+                        : utcLabel(rule.published_at)}
+                    </div>
                     {rule.published_at === null && <Badge tone="warning">never published</Badge>}
                   </td>
                   {canAdmin && (
