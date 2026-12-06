@@ -63,9 +63,16 @@ function ZonedTime({ iso, zone }: { iso: string; zone: string }) {
   return (
     <time dateTime={iso}>
       <span className="text-ink block">
-        {formatInZone(iso, zone)}
-        {/* The offset tells the two 01:30s of the night the clocks go back apart. */}
-        {zone !== 'UTC' && ` ${inZone(date, zone).offset}`}
+        {zone === 'UTC' ? (
+          // To the millisecond, as the log has it: two entries a moment apart stay apart.
+          iso.replace('T', ' ').replace('Z', ' UTC')
+        ) : (
+          <>
+            {formatInZone(iso, zone)}
+            {/* The offset tells the two 01:30s of the night the clocks go back apart. */}
+            {` ${inZone(date, zone).offset}`}
+          </>
+        )}
       </span>
       {zone !== 'UTC' && (
         <span className="block">{iso.replace('T', ' ').replace('Z', ' UTC')}</span>

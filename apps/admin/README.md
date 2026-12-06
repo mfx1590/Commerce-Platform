@@ -1479,8 +1479,9 @@ public endpoint: a section guard or a hidden button does nothing for a crafted P
   works the same way.
 - **Not gated on purpose:** `api/auth/{login,callback,logout}` (the sign-in flow itself) and `health`.
 - **Marketing** (`(store)/[storeId]/marketing/_actions.ts`, window 17's files, landed on an integration branch):
-  all nine actions refuse first through `MARKETING_PERMISSIONS` (`src/lib/marketing/permissions.ts`, pinned to
-  the yaml; `previewSegment` is store_staff, the rest store_admin) since #925.
+  every action refuses first through `MARKETING_PERMISSIONS` (`src/lib/marketing/permissions.ts`, pinned to
+  the yaml; `previewSegment` is store_staff, the rest store_admin) since #925. The HQ template actions
+  (`(hq)/marketing/_actions.ts`) use the same table: owner on organization:hq.
 
 ## Readiness for an ACTIVE store (#910)
 

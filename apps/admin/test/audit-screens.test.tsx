@@ -460,6 +460,14 @@ describe('HQ · Audit', () => {
     expect(screen.getByText('From (day in Asia/Tokyo)')).toBeTruthy();
   });
 
+  it('in UTC the time is to the millisecond, as the log has it', async () => {
+    api.listAuditLog.mockResolvedValue(
+      pageOf([auditEntry({ created_at: '2026-11-13T16:30:05.123Z' })]),
+    );
+    render(await AuditPage({ searchParams: searchParams({ tz: 'UTC' }) }));
+    expect(document.querySelector('time')!.textContent).toBe('2026-11-13 16:30:05.123 UTC');
+  });
+
   it('sends the page size, and keeps it in the paging links', async () => {
     api.listAuditLog.mockResolvedValue(pageOf([auditEntry()], 45));
     render(await AuditPage({ searchParams: searchParams({ limit: '20', page: '2' }) }));

@@ -50,3 +50,24 @@ export async function createSegmentTemplate(
     body,
   });
 }
+
+/** Replaces the WHOLE template (name, description, rules): see `updateSegmentTemplateAction`. */
+export async function updateSegmentTemplate(
+  templateId: string,
+  body: AdminComponents['SegmentInput'],
+): Promise<ApiResult<AdminResponse<'updateSegmentTemplate'>>> {
+  return adminCall<'updateSegmentTemplate'>({
+    path: buildPath('/admin/marketing/segment-templates/{templateId}', { templateId }),
+    method: 'PATCH',
+    body,
+  });
+}
+
+export async function deleteSegmentTemplate(
+  templateId: string,
+): Promise<ApiResult<AdminResponse<'deleteSegmentTemplate'>>> {
+  return adminCall<'deleteSegmentTemplate'>({
+    path: buildPath('/admin/marketing/segment-templates/{templateId}', { templateId }),
+    method: 'DELETE',
+  });
+}

@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { HqSectionGuard } from '@/components/shell/section-guard';
 import { ApiStatePanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -29,7 +30,7 @@ export default async function HqMarketingPage() {
   const window = reportWindow(30);
   const [dashboard, templates] = await Promise.all([
     getMarketingDashboard(window),
-    listSegmentTemplates({ limit: 20 }),
+    listSegmentTemplates({ limit: 5 }),
   ]);
 
   return (
@@ -89,6 +90,11 @@ export default async function HqMarketingPage() {
           <CardHeader
             title="Segment templates"
             description="Organization-level rule sets any brand can copy. Editing a template never changes a segment already created from it."
+            action={
+              <Link href="/marketing/templates" className="text-accent text-sm hover:underline">
+                All templates
+              </Link>
+            }
           />
           <CardBody>
             {!templates.ok ? (
@@ -105,7 +111,12 @@ export default async function HqMarketingPage() {
               <ul className="divide-line divide-y text-sm">
                 {templates.data.items.map((template) => (
                   <li key={template.id} className="py-2">
-                    <p className="font-medium">{template.name}</p>
+                    <Link
+                      href={`/marketing/templates/${template.id}`}
+                      className="text-accent font-medium hover:underline"
+                    >
+                      {template.name}
+                    </Link>
                     <p className="text-muted text-xs">
                       {template.description ?? 'No description.'}
                     </p>

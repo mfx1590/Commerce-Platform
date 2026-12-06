@@ -557,6 +557,14 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     the `redirect_uri` matched the registered one — the only simulated hop is the browser itself.
 
 ## In progress
+- **12-06 resumed.** Merged: #970, #996, #997, #998, #1004, #1005, #1006. Now: `admin/phase6-review-nits` (the
+  nits of those verdicts). Next, once window 10's #1009 (sort allow-list in `parseTableQuery`) merges: adopt it on
+  every other list, sortable columns from the yaml, pinned by a drift test. Plan it read-only until then. The stack is
+  up but wt-admin's `.env` fga ids are stale (root fga:seed made a new store): ask the manager before any live run,
+  never reseed.
+  - **Trying a screen while the stack is down:** build the app, run `next start` on :3210 against a small local
+    stand-in for the realm and the Admin API, and run the real e2e spec with a temporary Playwright config. It is not
+    the core: CI stays the proof. Stop both processes and delete the config afterwards.
 - **HQ › Audit usability (#896 follow-ups, #870), plan approved 2026-12-04, two PRs, Fable review on both.** Issues:
   #1001 CONTRACT CHANGE (action / actor_type), #1002 index, #1003 security (record the export); #889 corrected in a
   comment. **1** `admin/phase6-audit-usability` (screen): PR #1004, head 147a1b0d. **2**

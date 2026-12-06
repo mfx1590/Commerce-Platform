@@ -61,7 +61,11 @@ export async function searchAuditLog(
     if (!result.ok) return result;
     total = result.data.total;
     for (const entry of result.data.items) seen.set(entry.id, entry);
-    more = result.data.items.length === MAX_LIMIT;
+    // A full page may have more behind it. Exactly 1,000 in all is not "more": the API's count says so. That count
+    // can lag the rows (`total` and the page are two reads), so it only ever takes "Continue" away at the 1,000th.
+    more =
+      result.data.items.length === MAX_LIMIT &&
+      !(page * MAX_LIMIT === SEARCH_LIMIT && seen.size >= total);
     if (!more) break;
   }
 

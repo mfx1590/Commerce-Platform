@@ -2123,3 +2123,35 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - **`?user=a&user=b` is refused** rather than resolved to one of them.
 - `DataTable` takes `filterKeys`: the `keepParams` collision check now asks the filter keys the list
   is **configured** with, not the ones the current URL happens to set.
+### Fixed — review nits from #997, #998, #1004 and #1005
+
+- Merchandising: a disabled or ended rule's "Published" cell reads "last included …": it is not in the index now.
+- Merchandising: a test for a rule that ended between the publish dialog and the click (refused, as one that started).
+- Merchandising: the #985 drift pin also catches a wrapper. It fails when any core file outside the search module
+  imports the ranking (`searchRelevance` and its types) under any name, the whole module, or `search/merchandising`,
+  and when the store routes or the catalog read model import anything from the search module.
+- HQ › Audit: with exactly 1,000 matching entries the search says it looked at all of them and offers no "Continue".
+- HQ › Audit: in UTC the time shows milliseconds.
+- HQ › Audit: the #1001 drift pin also counts a `$ref` parameter, so a shared parameter added to `listAuditLog` fails it.
+- HQ › Audit: the export note says "about 5,000": entries written while reading can take a file a little past it.
+
+### Added — #870 wave 1 item 6 (D3): HQ segment templates, and a store segment from one (window 3; Opus review)
+
+- **HQ › Marketing › Segment templates:** a paged list, New template, and one page per template. Owners write; other HQ roles read.
+- **Edit** saves name, description and rules together. A template changed since the page was opened is not overwritten, what a save leaves out is kept, and absent or `{}` rules are refused. A name that is taken is said on the name.
+- **"Total spent" and "Customer group" are not offered in a template:** they mean something else in every store. A stored one is shown in words (the amount in each store's default currency), can be removed, and otherwise goes back exactly. The server refuses a new one.
+- **Delete** with the name typed (client and server). Segments created from the template keep their rules. No bulk delete, and no customer count (said on the screen).
+- **Create a segment from a template** on the store's New segment page: the rules in words as they apply to that store.
+  - An amount is confirmed in the store's own currency ("500.00 EUR", "50,000 JPY"); the server compares the confirmed text with its own.
+  - A customer-group row naming only other stores' groups is called out. "Is one of" matches nobody; "is not one of" matches everybody, and nothing is created with it.
+  - "Change the rules first" opens the form with the template's rows; that segment is not linked to the template, and the page says so.
+  - A person without a role on the organization is told why no templates are listed (#993).
+- **`createSegmentAction` is stricter:** explicit rules are needed, a `template_id` is refused, and so is an "is not one of" group row that matches everybody in the store.
+- **Segment editor (#976 nits):** a saved time inside a day is shown next to its date; "Saved. The members change at the next refresh." goes once the refresh has run; when newer saved values replace unsaved edits, the page says they were dropped.
+- `segmentIsStale` is now `isStale`; the Marketing actions share `src/lib/marketing/action-helpers.ts`.
+- Permissions: `createSegmentTemplate`, `updateSegmentTemplate`, `deleteSegmentTemplate` (owner on `organization:hq`), pinned to the yaml.
+- Tests: `segment-templates`, `template-form`, `segment-from-template`, `segment-from-template-ui`, more in `segment-editor`, and the template operations against Prism. Mutation-checked (22 mutants).
+- **#1008 review:**
+  - Editing a segment cannot add an "is not one of" customer-group row that matches everybody in the store; a row already stored (its group deleted later) does not block a rename.
+  - The template delete says that segments made from it lose their link to it and count as changed.
+  - The template round-trip test sends what the form sends and compares the rules byte for byte.

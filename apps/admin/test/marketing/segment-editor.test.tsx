@@ -4,7 +4,7 @@
  * that who changed is not reported; delete waits for the typed name; a new segment says its count
  * comes after creating instead of offering one that cannot be taken.
  */
-import { render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SegmentWorkspace } from '@/app/(store)/[storeId]/marketing/segments/[segmentId]/segment-editor';
@@ -109,6 +109,7 @@ describe('#976 review: amounts and dates in the form', () => {
     expect(screen.getByLabelText('Value in EUR')).toHaveValue('100.00');
     // A date input given a full ISO string is blank: this is the value the browser shows.
     expect(screen.getByLabelText('Value')).toHaveValue('2026-01-15');
+    expect(screen.getByText(/Saved as 2026-01-15 13:45:10 UTC, and kept exactly/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: 'Save rules' }));
     expect(update.mock.calls[0]![0].rules).toEqual(STORED_RULES);
   });
@@ -152,6 +153,63 @@ describe('refresh', () => {
     expect(button).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Remove' }));
     expect(button).toBeEnabled();
+  });
+});
+
+describe('what the page says around the form (#976 nits)', () => {
+  const at = (updated_at: string) => ({ segment: { ...SEGMENT, updated_at } });
+
+  it('a changed date is no longer "saved as", and midnight needs no note', async () => {
+    const rules = {
+      v: 1,
+      all: [{ any: [{ field: 'last_order_at', op: 'after', value: '2026-01-15T00:00:00Z' }] }],
+    };
+    const { unmount } = render(workspace({ segment: { ...SEGMENT, rules } as never }));
+    expect(screen.queryByText(/Saved as/)).not.toBeInTheDocument();
+    unmount();
+    render(workspace({ segment: { ...SEGMENT, rules: STORED_RULES } as never }));
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: '2026-02-01' } });
+    expect(screen.queryByText(/Saved as/)).not.toBeInTheDocument();
+  });
+
+  it('"Saved. The members change at the next refresh." goes when that refresh has run', async () => {
+    const user = userEvent.setup();
+    const done = { status: 'success', data: { before: 1, after: 2, at: null } };
+    const props = { refresh: vi.fn().mockResolvedValue(done) };
+    const { rerender } = render(workspace(props));
+    await user.click(screen.getByRole('button', { name: 'Save rules' }));
+    rerender(workspace({ ...props, ...at('2026-11-20T10:05:00Z') }));
+    expect(screen.getByText(/^Saved\./)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Refresh members' }));
+    expect(await screen.findByText(/1 → 2 members/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Saved\./)).not.toBeInTheDocument();
+  });
+
+  it('says when newer values replaced unsaved edits, and not after its own save', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(workspace());
+    await user.type(screen.getByLabelText('Name'), '!');
+    await user.click(screen.getByRole('button', { name: 'Save rules' }));
+    rerender(workspace(at('2026-11-20T10:05:00Z')));
+    expect(screen.queryByText(/changes were dropped/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '+ and group' }));
+    rerender(workspace(at('2026-11-20T10:06:00Z')));
+    expect(screen.getByText(/changes were dropped/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Name'), '!');
+    expect(screen.queryByText(/changes were dropped/)).not.toBeInTheDocument();
+  });
+
+  it('edits made while the save was running are not called saved', async () => {
+    const user = userEvent.setup();
+    let finish: (value: unknown) => void = () => {};
+    const update = vi.fn().mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const { rerender } = render(workspace({ update }));
+    await user.click(screen.getByRole('button', { name: 'Save rules' }));
+    await user.type(screen.getByLabelText('Name'), '!');
+    await act(async () => finish({ status: 'success', data: SEGMENT }));
+    rerender(workspace({ update, ...at('2026-11-20T10:05:00Z') }));
+    expect(screen.getByText(/changes were dropped/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Saved\./)).not.toBeInTheDocument();
   });
 });
 
