@@ -243,6 +243,9 @@ resolved_at?, resolution? }` and emit ONE `order.updated` through `transition()`
   `cleared` lifts the hold. **The key never crosses the Store API**: order metadata is rendered there since #100,
   so `renderStoreOrder` strips `INTERNAL_ORDER_METADATA_KEYS` (`fraud`); the Admin read keeps it (HTTP leak test).
   `refund_attention` (#918) is in the same list: the flag for staff never reaches the customer's own order read or list.
+  An order has ONE `refund_attention` flag. `manual: true` (set by the refund reconcile for two refund rows that
+  contradict each other) means no refund resolves it: `clearRefundAttentionInTx` leaves it and an ordinary flag does
+  not replace it. Without `manual`, the next succeeded refund of the order clears the flag.
 
 - **2026-09-19 · Order edits re-price in the mode frozen at placement (#221).** `decreaseLineQuantity` /
   `cancelLine` pass the mode read from the order lines' `metadata.tax` to the TaxCalculator and apply the same

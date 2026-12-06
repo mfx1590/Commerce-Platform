@@ -598,6 +598,23 @@
   the Store read assertion in the attention test; `test/placement-promotions.test.ts` (the reserved key);
   `test/payment-seam.test.ts` (new, no database: manual refund ids, the internal metadata keys).
 
+### 2026-12-06 · refund reconciliation, review round 2 (#918, PR #932)
+
+- **A Stripe answer about the idempotency key is an unknown outcome, never a refusal.** `idempotency_key_in_use`
+  (the first request is still running) and `idempotency_error` (the key with other parameters) on a refund now
+  answer 409 `conflict` with nothing written. Before: a `failed` refund row, `refund.failed` and a 402 while Stripe
+  completed the refund — an operator re-issuing under a new key would have refunded twice. A cancel in that state
+  stays uncancelled, records no failed attempt and retries the same key.
+- **The reconcile takes a key or a return from Stripe metadata only when the metadata names the payment's order.**
+- **`refund_attention.manual`** (orders `setRefundAttentionInTx` / `clearRefundAttentionInTx`): the key-collision
+  flag is manual — no refund clears it and no ordinary flag replaces it; the flag of a failed refund is still
+  cleared by the next succeeded refund.
+- **One lock order for refunds: order → payment.** The reconcile asks Stripe before its transaction and then locks
+  the order row before the payment row; no row lock is held across the PSP call.
+- Tests: `test/refund-reconcile.test.ts` +5 (both idempotency answers, the cancel under `idempotency_key_in_use`,
+  metadata naming another order, the lock order with a second session holding the order row) and the collision test
+  extended (sibling orphan, later refund, ordinary flag). Mutation-checked (6).
+
 ## Phase 2 (window 1, contracts-v0.3)
 
 ### 2026-10-03 · the customer on carts and orders — review fixes (#325)

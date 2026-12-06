@@ -42,6 +42,13 @@ file is the module's own history (linked from the PRs).
   present. A metadata key that another row holds is never adopted and never flips that row: the order is flagged
   (`refund_attention`, reason `reconciled_refund_key_held_by:<refund id>`). See the README, "One provider refund,
   one row".
+- **Review round 2 (#918, 12-06).** `provider.ts`: Stripe's `idempotency_key_in_use` (409) and `idempotency_error`
+  (400) on a refund are an UNKNOWN outcome — a 409 `conflict` is thrown and nothing is written (they were recorded
+  as `failed` + `refund.failed` while Stripe completed the refund); `isIdempotencyAnswer` exported. `reconcile.ts`:
+  the metadata key / return are used only when `metadata.order_id` is the payment's order; the collision flag is
+  `manual` (never cleared by a refund, never replaced by an ordinary flag); the payment is read and Stripe is asked
+  BEFORE the transaction, which then locks order → payment. `fake-stripe.ts`: `keyInUseNextRefund`, and the same
+  refund key with other terms is refused like Stripe does.
 
 ### 2026-11-18 · #914 (window 1, integration/capture-converge-914) — a late capture retry converges to captured
 

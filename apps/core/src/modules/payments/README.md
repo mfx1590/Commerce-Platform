@@ -383,6 +383,26 @@ canonical extract)`, so "payload no longer matches payload_hash" is checkable wi
     asked, because nothing ties it to the recorded refund.
   - `refund.provider_refund_id` is UNIQUE where present (migration 0209), the backstop under both writers. The
     built-in `manual` provider therefore returns one refund id per idempotency key (it returned one per payment).
+- **Review round 2 (#918, 12-06).**
+  - **A Stripe answer about the KEY is not a refusal.** 409 `idempotency_key_in_use` (the first request under the
+    key is still running — the retry after our own timeout) and 400 `idempotency_error` (the key with other
+    parameters) leave the first request's outcome standing and unknown to us. The provider throws a 409 `conflict`
+    (`details.stripe_type` / `stripe_code`) and NOTHING is written: no `failed` row, no `refund.failed`, and a
+    cancel records no failed attempt (its next try sends the same key). Before, they were recorded as refusals
+    while Stripe completed the refund. Retry the same request; the reconcile records what Stripe did.
+  - **Metadata must name the order.** The reconcile takes the key and the return from a refund's metadata only
+    when `metadata.order_id` is the payment's own order — a refund crafted in the Dashboard on another order's
+    payment cannot claim (and so block) a return's key.
+  - **The collision flag is `manual`.** `refund_attention.manual: true` marks a flag no refund resolves: a later
+    succeeded refund or a sibling orphan does not clear it, and an ordinary "a refund failed" flag does not replace
+    it (that refund keeps its own `failed` row and event). The flag of a FAILED refund is still cleared by the
+    next succeeded refund, as before. There is no operation yet for staff to clear a manual flag.
+  - **Lock order: order → payment → refund row.** `reconcilePaymentRefunds` reads the payment and asks Stripe
+    (`listRefunds`) before any transaction — no row lock is held across the network call — then locks the order
+    row and the payment row in that order, like `createRefundIn` and the cancel. The list can be a moment old:
+    a refund recorded meanwhile is found by `provider_refund_id` under the locks, one made after the list comes
+    with the next `charge.refunded` or the CLI. Not changed here, and still the other way round (payment → order):
+    `capturePayment` and the webhook receiver's payment handlers.
 - **A refund that fails at the PSP on a cancelled order (#918).** The `refund.updated` / `refund.failed` webhook sets
   `order.metadata.refund_attention { refund_id, reason, at }` (orders `setRefundAttentionInTx`: one `order.updated`,
   one audit row `order.refund_attention`); `payment_status` stays `captured`. A later refund of that order that
