@@ -7,7 +7,17 @@ import type {
   PayoutPage,
 } from '@/lib/api/accounting-client';
 import { formatMoney } from '@/lib/forms/money';
-import { MATCH_LABELS, PAYOUT_STATUSES, financeHref, type FinanceView } from '@/lib/finance';
+import {
+  MATCH_LABELS,
+  PAYOUT_FILTER_KEYS,
+  PAYOUT_STATUSES,
+  financeHref,
+  summarisePayouts,
+  type FinanceView,
+} from '@/lib/finance';
+import type { PayoutTotals } from '@/lib/finance/payout-totals';
+import { FinancePageSize, filtersOf } from './finance-panels';
+import { ExportPayoutsButton } from './export-finance';
 
 const th = 'py-1 pr-4 font-medium';
 const td = 'py-1 pr-4';
@@ -80,10 +90,75 @@ export function PayoutFilters({ view }: { view: FinanceView }) {
 }
 
 /**
+ * What the filtered payouts come to, **per currency**, with the scope named in words.
+ *
+ * Three rules this follows, all three because a figure on a dashboard is read as covering what its
+ * label says:
+ *
+ * - it is computed over the WHOLE matched set, not the page on screen (`readPayoutTotals` pages
+ *   through it), and the sentence says so — "all 37 payouts matching these filters";
+ * - above the export cap there is **no figure at all**, and it says why. A total of the first
+ *   thousand under a label that claims all of them is worse than no total;
+ * - one line per currency and **never a figure across them**. EUR 2,766.05 and JPY 41,200 are two
+ *   facts; their sum is not a third.
+ *
+ * The amount is `Payout.amount_minor`, which accounting.yaml calls **"what reached the bank"** —
+ * net of the provider's fees, not gross. Said on screen, because "total payouts" could mean either.
+ */
+function PayoutSummary({ totals }: { totals: PayoutTotals }) {
+  if (totals.kind === 'failed') {
+    return (
+      <p role="status" className="text-muted text-sm">
+        The totals could not be read, so none is shown. The payouts below are still this page’s own.
+      </p>
+    );
+  }
+  if (totals.kind === 'over-cap') {
+    return (
+      <p role="status" className="text-muted text-sm">
+        More than {totals.cap.toLocaleString('en-GB')} payouts match (
+        {totals.total.toLocaleString('en-GB')}): narrow the period to see totals.
+      </p>
+    );
+  }
+  const byCurrency = summarisePayouts(totals.payouts);
+  if (byCurrency.length === 0) return null;
+  return (
+    <section aria-label="Payout totals" className="border-line space-y-1 rounded-md border p-3">
+      <p className="text-muted text-xs">
+        All {totals.total.toLocaleString('en-GB')} {totals.total === 1 ? 'payout' : 'payouts'}{' '}
+        matching these filters — amounts are <span className="font-mono">amount_minor</span>, what
+        reached the bank (net of provider fees), summed within each currency and never across them.
+      </p>
+      <ul className="space-y-0.5 text-sm">
+        {byCurrency.map((row) => (
+          <li key={row.currency} className="flex flex-wrap items-baseline gap-3">
+            <span className="font-medium">{formatMoney(row.amount_minor, row.currency)}</span>
+            <span className="text-muted text-xs">
+              {row.count} {row.count === 1 ? 'payout' : 'payouts'} in {row.currency} ·{' '}
+              {row.imported} imported · {row.reconciled} reconciled · {row.discrepant} discrepant
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/**
  * `listPayouts`: what reached the bank per PSP payout, each in its own currency, and how far
  * reconciliation got (matched lines of all lines, lines that are not matched).
  */
-export function PayoutsPanel({ page, view }: { page: PayoutPage; view: FinanceView }) {
+export function PayoutsPanel({
+  page,
+  view,
+  totals,
+}: {
+  page: PayoutPage;
+  view: FinanceView;
+  /** The whole matched set's totals, read by the page; omitted means none is shown. */
+  totals?: PayoutTotals;
+}) {
   if (page.items.length === 0) {
     return (
       <p role="status" className="text-muted text-sm">
@@ -92,8 +167,23 @@ export function PayoutsPanel({ page, view }: { page: PayoutPage; view: FinanceVi
     );
   }
   const entity = view.entity ?? '';
+  const current = view.payouts as Record<string, string | number | undefined>;
   return (
     <div className="space-y-2">
+      {totals !== undefined && <PayoutSummary totals={totals} />}
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <FinancePageSize view={view} current={current} label="Payout rows per page" />
+        {/*
+          Provider payout ids, dates, statuses and integer minor units — no personal data. The
+          finance section is checked in the action, before anything is read.
+        */}
+        {view.entity !== null && (
+          <ExportPayoutsButton
+            legalEntityId={view.entity}
+            filters={filtersOf(current, PAYOUT_FILTER_KEYS)}
+          />
+        )}
+      </div>
       <table className="text-sm" aria-label="Payouts">
         <thead className="text-muted text-left text-xs">
           <tr>

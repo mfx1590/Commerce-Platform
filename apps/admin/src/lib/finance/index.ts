@@ -51,6 +51,70 @@ export const MATCH_LABELS: Record<string, string> = {
 
 const PROVIDER = /^[a-z0-9_-]{1,32}$/;
 
+/**
+ * The page sizes Finance offers (#870 item 2). The Accounting API declares `limit` 1..100 with a
+ * default of 20; anything outside this set is reported in `ignored` rather than forwarded, so a
+ * hand-edited URL never becomes a 400 panel.
+ */
+export const FINANCE_PAGE_SIZES = [25, 50, 100] as const;
+
+/**
+ * The query keys each operation declares, and the ONLY ones an export sends back (#870 item 2).
+ * `page` and `limit` are not here: an export sets its own paging.
+ */
+export const JOURNAL_FILTER_KEYS = [
+  'from',
+  'to',
+  'currency',
+  'journal',
+  'account_code',
+  'reference_type',
+  'reference_id',
+  'source_event_id',
+  'erp',
+] as const;
+
+export const PAYOUT_FILTER_KEYS = ['from', 'to', 'status', 'provider'] as const;
+
+/**
+ * The CSV columns. **Every row carries its own `currency` and there is no totals row**: that is how
+ * a ledger export respects "never summed across currencies". Minor units are written as integers,
+ * exactly as the service reports them — no division, no formatting, no locale.
+ */
+export const JOURNAL_CSV_HEADER = [
+  'id',
+  'entry_date',
+  'journal',
+  'account_code',
+  'account_name',
+  'debit_minor',
+  'credit_minor',
+  'currency',
+  'reference_type',
+  'reference_id',
+  'source_event_id',
+  'source_topic',
+  'posted_to_erp_at',
+  'erp_reference',
+  'store_id',
+] as const;
+
+export const PAYOUT_CSV_HEADER = [
+  'id',
+  'provider',
+  'provider_payout_id',
+  'currency',
+  'amount_minor',
+  'arrival_date',
+  'status',
+  'line_count',
+  'matched_count',
+  'discrepancy_count',
+  'posted_at',
+  'imported_at',
+  'reconciled_at',
+] as const;
+
 export const ERP_STATES = ['posted', 'unposted'] as const satisfies readonly NonNullable<
   JournalQuery['erp']
 >[];
@@ -85,10 +149,12 @@ export interface FinanceView {
   tab: FinanceTab;
   period: { from?: string; to?: string };
   currency?: string;
+  /** The chosen page size, when one is in the URL and offered; the control marks it. */
+  limit?: number;
   journal: JournalQuery;
   payouts: PayoutsQuery;
-  /** `page` for the parked events (ops tab). */
-  parked: { page?: number };
+  /** `page` and the chosen page size for the parked events (ops tab). */
+  parked: { page?: number; limit?: number };
   /** What was typed but ignored, said on the page rather than silently dropped. */
   ignored: string[];
 }
@@ -122,11 +188,19 @@ export function readFinanceView(params: Params): FinanceView {
     'page',
     pageText !== undefined && /^[1-9]\d{0,5}$/.test(pageText) ? Number(pageText) : undefined,
   );
+  const limitText = one(params, 'limit');
+  const limit = keep(
+    'limit',
+    (FINANCE_PAGE_SIZES as readonly number[]).includes(Number(limitText))
+      ? Number(limitText)
+      : undefined,
+  );
   const period = { ...(from ? { from } : {}), ...(to ? { to } : {}) };
   const journal: JournalQuery = {
     ...period,
     ...(currency ? { currency } : {}),
     ...(page ? { page } : {}),
+    ...(limit ? { limit } : {}),
   };
   const filters = {
     journal: keep('journal', oneOf(JOURNALS, one(params, 'journal'))),
@@ -140,6 +214,10 @@ export function readFinanceView(params: Params): FinanceView {
     reference_id: keep(
       'reference_id',
       UUID.test(one(params, 'reference_id') ?? '') ? one(params, 'reference_id') : undefined,
+    ),
+    source_event_id: keep(
+      'source_event_id',
+      UUID.test(one(params, 'source_event_id') ?? '') ? one(params, 'source_event_id') : undefined,
     ),
     erp: keep('erp', oneOf(ERP_STATES, one(params, 'erp'))),
   };
@@ -157,15 +235,17 @@ export function readFinanceView(params: Params): FinanceView {
     ...(status ? { status } : {}),
     ...(provider ? { provider } : {}),
     ...(page ? { page } : {}),
+    ...(limit ? { limit } : {}),
   };
   return {
     entity: entity ?? null,
     tab: oneOf(FINANCE_TABS, one(params, 'tab')) ?? 'trial-balance',
     period,
     ...(currency ? { currency } : {}),
+    ...(limit ? { limit } : {}),
     journal,
     payouts,
-    parked: page ? { page } : {},
+    parked: { ...(page ? { page } : {}), ...(limit ? { limit } : {}) },
     ignored,
   };
 }
@@ -229,4 +309,49 @@ export function referenceHref(line: {
     return `/${line.store_id}/orders/${line.reference_id}`;
   }
   return null;
+}
+
+/** One currency's share of a payout set: counts by status, and what reached the bank in it. */
+export interface PayoutCurrencySummary {
+  currency: string;
+  count: number;
+  imported: number;
+  reconciled: number;
+  discrepant: number;
+  /** Σ `Payout.amount_minor` **within this currency** — "what reached the bank" (accounting.yaml). */
+  amount_minor: number;
+}
+
+/**
+ * Payouts grouped by currency (#870 item 2, the manager's condition on the summary line).
+ *
+ * **Never across currencies**: the return is one entry per currency and there is no total of
+ * totals — EUR 2,766.05 and JPY 41,200 are two facts, and their sum is not a third. The field
+ * summed is `amount_minor`, which the contract calls "what reached the bank", i.e. net of the
+ * provider's fees, not gross.
+ *
+ * Pure, and summing a SET the caller chose: the caller reads the whole filtered set (up to the
+ * export cap) rather than the page on screen, so a figure here always covers what its label says.
+ */
+export function summarisePayouts(
+  payouts: readonly { currency: string; status: string; amount_minor: number }[],
+): PayoutCurrencySummary[] {
+  const byCurrency = new Map<string, PayoutCurrencySummary>();
+  for (const payout of payouts) {
+    const row = byCurrency.get(payout.currency) ?? {
+      currency: payout.currency,
+      count: 0,
+      imported: 0,
+      reconciled: 0,
+      discrepant: 0,
+      amount_minor: 0,
+    };
+    row.count += 1;
+    row.amount_minor += payout.amount_minor;
+    if (payout.status === 'imported') row.imported += 1;
+    if (payout.status === 'reconciled') row.reconciled += 1;
+    if (payout.status === 'discrepant') row.discrepant += 1;
+    byCurrency.set(payout.currency, row);
+  }
+  return [...byCurrency.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }
