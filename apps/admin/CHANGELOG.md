@@ -2163,3 +2163,33 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   whose ledger was open.
 - No sort: `listStockItems` takes no `sort` parameter, so the list offers none rather than inventing
   an order the operation cannot honour.
+
+### Added — #870 item 2: HQ › Finance's journal and payouts, improved in place
+
+Page size, CSV and the one filter the screen was missing, on the existing panels — the same
+decision as Warehouse. Finance is read-only for ever (`accounting.yaml` has **zero** write
+operations), so there is no bulk anywhere and nothing here writes.
+
+- **Rows per page: 25 / 50 / 100** on the journal, the payouts and the parked events, as links
+  (one click, always back to page 1, every filter carried along). The descriptor did not parse
+  `limit` at all before. A size the API would reject — it declares 1..100 — is **reported in the
+  page's `ignored` line** rather than forwarded as a 400.
+- **`source_event_id` on the journal filters.** `listJournalLines` has always taken it and the
+  screen never offered it; it is the filter that answers "which event produced this line?".
+- **Export CSV** for journal lines and for payouts. Every row carries its own `currency` and
+  **there is no totals row**: that is how a ledger export respects "never summed". Minor units are
+  written as integers exactly as the service reports them — no formatting, no locale, no division.
+- Both exports **check the finance HQ section before anything is read** (`refuseUnlessHqSection`),
+  because a server action is a public POST endpoint; the accounting client re-checks `finance` on
+  `organization:hq` and the service checks again. Only the keys each operation declares are sent
+  back, and the legal entity must be a uuid. Zero accounting calls when refused
+  (`test/finance-export.test.ts`).
+- **A per-currency total on the payouts panel**, with three rules it does not break:
+  - it covers the **whole matched set**, not the page on screen (`readPayoutTotals` pages through
+    it), and the line says so — "All 37 payouts matching these filters";
+  - **above the export cap there is no figure at all**, and it says why ("More than 1,000 payouts
+    match (5,000): narrow the period to see totals"). One read, not fifty: the first answer carries
+    the total;
+  - **one line per currency and never a figure across them**, and the line names the field it sums
+    — `amount_minor`, which the contract calls "what reached the bank" (net of provider fees).
+    A failed totals read says so instead of totalling what arrived.

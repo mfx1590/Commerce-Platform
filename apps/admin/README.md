@@ -1605,3 +1605,17 @@ to know before changing it:
   checked as a uuid before it is sent; an out-of-range `limit` falls back to the default.
 - The CSV export is a server action, so it checks the warehouse HQ section itself
   (`refuseUnlessHqSection`) before any read — the page's guard does nothing for a crafted POST.
+
+## HQ › Finance
+
+Read-only, and permanently so: `accounting.yaml` has no write operations. Three things to know:
+
+- **Money is never summed across currencies.** `summarisePayouts` returns one row per currency and
+  no total of totals; the trial balance was already per currency. A figure that crossed currencies
+  would be a number with no unit.
+- **A total covers what its label says.** The payout summary is computed over the whole filtered
+  set (`readPayoutTotals`, paged to the export cap), not the page on screen, and above the cap it
+  shows nothing rather than a total of the first thousand.
+- **The URL is parsed, not trusted.** `readFinanceView` keeps only what each operation declares and
+  names everything else in `ignored`, which the page prints — including a page size outside the
+  offered 25 / 50 / 100.

@@ -4,7 +4,7 @@
  * point at the order whose `order.placed` is missing.
  */
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ErpStatusPanel,
   ParkedEventsPanel,
@@ -13,6 +13,9 @@ import {
 } from '@/app/(hq)/finance/payout-panels';
 import type { Payout, PayoutDetail } from '@/lib/api/accounting-client';
 import { readFinanceView } from '@/lib/finance';
+// The panels now render the CSV buttons, whose client module reaches the export action —
+// and through it `@/lib/api/accounting`, which is `server-only` (#870 item 2).
+vi.mock('server-only', () => ({}));
 
 const BRAND_D = '00000000-0000-4000-8000-0000000000d1';
 const STORE_D = '9f3c3c2a-42a5-4903-bb1d-fd47e4f6324e';
@@ -34,6 +37,8 @@ const payout: Payout = {
   imported_at: '2026-11-15T09:00:00Z',
   reconciled_at: null,
 };
+
+const EUR_PAYOUT = '00000000-0000-4000-8000-00000000d0e1';
 
 describe('PayoutsPanel', () => {
   const view = readFinanceView({ entity: BRAND_D, tab: 'payouts', status: 'discrepant' });
@@ -69,6 +74,71 @@ describe('PayoutsPanel', () => {
   it('no payouts is said', () => {
     render(<PayoutsPanel page={{ page: 1, limit: 20, total: 0, items: [] }} view={view} />);
     expect(screen.getByRole('status')).toHaveTextContent('No payouts match these filters.');
+  });
+
+  it('offers 25 / 50 / 100 rows and keeps the filters, starting over at page 1', async () => {
+    render(<PayoutsPanel page={{ page: 1, limit: 20, total: 1, items: [payout] }} view={view} />);
+    const sizes = screen.getByRole('navigation', { name: 'Payout rows per page' });
+    const fifty = within(sizes).getByRole('link', { name: '50' });
+    const url = new URL(fifty.getAttribute('href') ?? '', 'http://x');
+    expect(url.searchParams.get('limit')).toBe('50');
+    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('status')).toBe('discrepant');
+    expect(url.searchParams.get('entity')).toBe(BRAND_D);
+  });
+
+  it('offers the CSV export (no personal data in these columns)', () => {
+    render(<PayoutsPanel page={{ page: 1, limit: 20, total: 1, items: [payout] }} view={view} />);
+    expect(screen.getByRole('button', { name: /Export CSV/i })).toBeInTheDocument();
+  });
+
+  it('totals the WHOLE matched set per currency, names the scope, and never sums across', () => {
+    const eur = { ...payout, id: EUR_PAYOUT, currency: 'EUR', amount_minor: 276605 };
+    render(
+      <PayoutsPanel
+        page={{ page: 1, limit: 20, total: 2, items: [payout] }}
+        view={view}
+        totals={{ kind: 'totals', total: 2, payouts: [payout, eur] }}
+      />,
+    );
+    const summary = screen.getByRole('region', { name: 'Payout totals' });
+    // The scope is in words, and it is the matched set — not the one row on screen.
+    expect(summary).toHaveTextContent('All 2 payouts matching these filters');
+    // Which field is summed, in the contract's own name, and what it means.
+    expect(summary).toHaveTextContent('amount_minor');
+    expect(summary).toHaveTextContent(/what reached the bank/i);
+    // One line per currency: ¥4,460 and €2,766.05. Their sum (281065 minor of nothing) appears nowhere.
+    expect(summary).toHaveTextContent(/¥4,460/);
+    expect(summary).toHaveTextContent(/€2,766.05/);
+    expect(summary).not.toHaveTextContent('2,810.65');
+    expect(summary).not.toHaveTextContent('281065');
+    expect(within(summary).getAllByRole('listitem')).toHaveLength(2);
+  });
+
+  it('above the cap it shows NO figure and says what to do', () => {
+    render(
+      <PayoutsPanel
+        page={{ page: 1, limit: 20, total: 5000, items: [payout] }}
+        view={view}
+        totals={{ kind: 'over-cap', total: 5000, cap: 1000 }}
+      />,
+    );
+    expect(screen.queryByRole('region', { name: 'Payout totals' })).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /More than 1,000 payouts match \(5,000\): narrow the period to see totals/,
+    );
+  });
+
+  it('a failed totals read says so instead of totalling what arrived', () => {
+    render(
+      <PayoutsPanel
+        page={{ page: 1, limit: 20, total: 1, items: [payout] }}
+        view={view}
+        totals={{ kind: 'failed', status: 503, error: { code: 'unavailable', message: 'down' } }}
+      />,
+    );
+    expect(screen.queryByRole('region', { name: 'Payout totals' })).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent('The totals could not be read');
   });
 });
 

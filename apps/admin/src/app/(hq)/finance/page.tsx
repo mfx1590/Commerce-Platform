@@ -10,6 +10,7 @@ import {
   listPayouts,
 } from '@/lib/api/accounting';
 import { FINANCE_TABS, financeHref, readFinanceView } from '@/lib/finance';
+import { readPayoutTotals } from '@/lib/finance/payout-totals';
 import { AccountingStatePanel } from './accounting-state';
 import {
   EntityList,
@@ -48,7 +49,13 @@ export default async function FinancePage({
     : undefined;
   const scoped = entity === undefined ? null : { ...view, entity: entity.legal_entity_id };
   const id = scoped?.entity ?? null;
-  const [trialBalance, journal, payouts, erp, parked] = await Promise.all([
+  /*
+   * The payout totals are read over the WHOLE matched set, not the page on screen (#870 item 2):
+   * a figure labelled "all payouts matching these filters" has to mean it. `readPayoutTotals`
+   * pages through up to the export cap and refuses to show a number above it — one extra read
+   * when the set is over the cap, at most ten when it is not, and only on this tab.
+   */
+  const [trialBalance, journal, payouts, erp, parked, payoutTotals] = await Promise.all([
     id !== null && view.tab === 'trial-balance'
       ? getTrialBalance(id, {
           ...view.period,
@@ -59,6 +66,7 @@ export default async function FinancePage({
     id !== null && view.tab === 'payouts' ? listPayouts(id, view.payouts) : null,
     id !== null && view.tab === 'ops' ? getErpSyncStatus(id) : null,
     id !== null && view.tab === 'ops' ? listParkedEvents(id, view.parked) : null,
+    id !== null && view.tab === 'payouts' ? readPayoutTotals(id, view.payouts) : null,
   ]);
 
   return (
@@ -141,7 +149,11 @@ export default async function FinancePage({
                     ))}
                   {payouts !== null &&
                     (payouts.ok ? (
-                      <PayoutsPanel page={payouts.data} view={scoped} />
+                      <PayoutsPanel
+                        page={payouts.data}
+                        view={scoped}
+                        {...(payoutTotals === null ? {} : { totals: payoutTotals })}
+                      />
                     ) : (
                       <AccountingStatePanel
                         status={payouts.status}

@@ -330,6 +330,40 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## Done — #870 item 2 PR 2c, HQ Finance in place (2026-12-06)
+
+Branch `integration/admin-hq-finance`, main merged (#1015 in). Built a, b, c as planned and **d
+with the manager's condition**: a total must say exactly what it covers.
+
+- **d, as built**: `readPayoutTotals` (server, `lib/finance/payout-totals.ts`) reads the WHOLE
+  matched set in pages of 100 up to `EXPORT_CAP`; over the cap it returns `over-cap` after **one**
+  read and the panel shows no figure and says to narrow the period; `summarisePayouts` (pure) is
+  one row per currency with counts by status and Σ `amount_minor` **within** the currency. The line
+  names its scope ("All 37 payouts matching these filters") and the field, `amount_minor` = "what
+  reached the bank" per accounting.yaml — **net of provider fees, not gross**. A failed totals read
+  says so instead of totalling what arrived.
+- **b**: `exportHqList` + `refuseUnlessHqSection('finance')` (from #1015), actions in
+  `app/actions/export-finance.ts`, client wrappers in `(hq)/finance/export-finance.tsx` (the `run`
+  closure cannot cross the boundary). Entity must be a uuid; only each operation's declared keys
+  go back; no totals row in either file; integers as the service reports them.
+- **a**: `limit` parsed and clamped to `FINANCE_PAGE_SIZES` (25/50/100), carried to journal,
+  payouts and parked; anything else lands in `ignored`, which the page already prints.
+- **c**: `source_event_id` on the journal filters.
+
+Gates: lint, typecheck, format:check, admin suite **127 files**, `test:contract` 13/13, `next
+build`. Mutation-checked, each separately: grouping payouts into one bucket (summing across
+currencies) reddens 3; totalling only the first page reddens 2; removing the cap reddens 1;
+dropping a filter key reddens 2.
+
+### Two things worth remembering
+
+- **`test/marketing/template-form.test.tsx` failed once in a full run and passed alone and on a
+  full rerun** — a flake in #1010's marketing work, not mine, reported to the manager. Classified
+  before believing it, per the package CLAUDE.md rule.
+- Rendering a panel that contains a CSV button now pulls the export action (and through it
+  `server-only`) into the test module graph: the two finance screen suites needed
+  `vi.mock('server-only', () => ({}))`, like every other screen suite in the repo.
+
 ## In progress — #870 item 2 PR 2c, HQ Finance in place (planned 2026-12-06, NOT started)
 
 Branch `integration/admin-hq-finance` from main `7ed198f7`. **This commit is the plan only.**

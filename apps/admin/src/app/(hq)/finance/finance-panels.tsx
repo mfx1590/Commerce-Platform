@@ -2,9 +2,12 @@ import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import type { JournalLinePage, LegalEntityBooks, TrialBalance } from '@/lib/api/accounting-client';
 import { formatMoney } from '@/lib/forms/money';
+import { ExportJournalLinesButton } from './export-finance';
 import {
   ERP_STATES,
+  FINANCE_PAGE_SIZES,
   JOURNALS,
+  JOURNAL_FILTER_KEYS,
   REFERENCE_TYPES,
   balanceByCurrency,
   currenciesWithoutTotals,
@@ -12,6 +15,19 @@ import {
   referenceHref,
   type FinanceView,
 } from '@/lib/finance';
+
+/** The tab's query reduced to the keys the operation declares, as the export action takes them. */
+export function filtersOf(
+  current: Record<string, string | number | undefined>,
+  keys: readonly string[],
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const key of keys) {
+    const value = current[key];
+    if (value !== undefined && value !== '') out[key] = String(value);
+  }
+  return out;
+}
 
 const th = 'py-1 pr-4 font-medium';
 const td = 'py-1 pr-4';
@@ -241,6 +257,44 @@ function AccountRows({ trialBalance, currency }: { trialBalance: TrialBalance; c
   );
 }
 
+/**
+ * Rows per page, as links: one click applies it and it needs no javascript, the idiom the warehouse
+ * list uses. Always back to page 1 — page 7 of 25-row pages is not page 7 of 100-row pages — and
+ * everything else in the descriptor is carried along, so changing the size never drops a filter.
+ */
+export function FinancePageSize({
+  view,
+  current,
+  label,
+}: {
+  view: FinanceView;
+  /** The tab's own query, so its filters survive the change. */
+  current: Record<string, string | number | undefined>;
+  label: string;
+}) {
+  const chosen = view.limit ?? null;
+  return (
+    <nav aria-label={label} className="text-muted flex items-center gap-2 text-sm">
+      <span className="text-xs">Rows</span>
+      {FINANCE_PAGE_SIZES.map((size) =>
+        size === chosen ? (
+          <span key={size} aria-current="true" className="text-fg font-semibold">
+            {size}
+          </span>
+        ) : (
+          <Link
+            key={size}
+            href={financeHref(view, { ...current, limit: size, page: 1 })}
+            className="text-accent hover:underline"
+          >
+            {size}
+          </Link>
+        ),
+      )}
+    </nav>
+  );
+}
+
 /** The journal filters beyond the period (each one a declared `listJournalLines` parameter). */
 export function JournalFilters({ view }: { view: FinanceView }) {
   const select = (name: string, label: string, options: readonly string[], value?: string) => (
@@ -280,6 +334,14 @@ export function JournalFilters({ view }: { view: FinanceView }) {
           className="border-line w-72 rounded border px-2 py-1 font-mono text-xs"
         />
       </label>
+      <label className="flex flex-col">
+        <span className="text-muted text-xs">Source event id</span>
+        <input
+          name="source_event_id"
+          defaultValue={view.journal.source_event_id ?? ''}
+          className="border-line w-72 rounded border px-2 py-1 font-mono text-xs"
+        />
+      </label>
       {select('erp', 'ERP', ERP_STATES, view.journal.erp)}
     </>
   );
@@ -300,6 +362,20 @@ export function JournalPanel({ page, view }: { page: JournalLinePage; view: Fina
     financeHref(view, { ...(current as Record<string, string | number | undefined>), page: to });
   return (
     <div className="space-y-2">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <FinancePageSize view={view} current={current} label="Journal rows per page" />
+        {/*
+          A ledger export: account codes, dates and integer minor units, each row with its own
+          currency and no totals row. No personal data. The finance section is checked in the
+          action, before anything is read.
+        */}
+        {view.entity !== null && (
+          <ExportJournalLinesButton
+            legalEntityId={view.entity}
+            filters={filtersOf(current, JOURNAL_FILTER_KEYS)}
+          />
+        )}
+      </div>
       <table className="text-sm" aria-label="Journal lines">
         <thead className="text-muted text-left text-xs">
           <tr>

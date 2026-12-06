@@ -4,10 +4,13 @@
  * journal order reference opens the store's order.
  */
 import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { EntityList, JournalPanel, TrialBalancePanel } from '@/app/(hq)/finance/finance-panels';
 import type { JournalLinePage, TrialBalance } from '@/lib/api/accounting-client';
 import { readFinanceView } from '@/lib/finance';
+// The panels now render the CSV buttons, whose client module reaches the export action —
+// and through it `@/lib/api/accounting`, which is `server-only` (#870 item 2).
+vi.mock('server-only', () => ({}));
 
 const BRAND_D = '00000000-0000-4000-8000-0000000000d1';
 const STORE_D = '9f3c3c2a-42a5-4903-bb1d-fd47e4f6324e';
@@ -167,6 +170,22 @@ describe('JournalPanel', () => {
     tab: 'journal',
     journal: 'sales',
     currency: 'JPY',
+  });
+
+  it('offers 25 / 50 / 100 rows, keeps the journal filters, and starts at page 1 (#870 item 2)', () => {
+    render(<JournalPanel page={journal} view={view} />);
+    const sizes = screen.getByRole('navigation', { name: 'Journal rows per page' });
+    const hundred = within(sizes).getByRole('link', { name: '100' });
+    const url = new URL(hundred.getAttribute('href') ?? '', 'http://x');
+    expect(url.searchParams.get('limit')).toBe('100');
+    expect(url.searchParams.get('page')).toBe('1');
+    expect(url.searchParams.get('journal')).toBe('sales');
+    expect(url.searchParams.get('currency')).toBe('JPY');
+  });
+
+  it('offers the CSV export (account codes and integers, no personal data)', () => {
+    render(<JournalPanel page={journal} view={view} />);
+    expect(screen.getByRole('button', { name: /Export CSV/i })).toBeInTheDocument();
   });
 
   it('whole yen, an order reference links to the store order, ERP state per line', () => {
