@@ -58,11 +58,15 @@ const TOWEL: MerchandisingRule = {
   published_at: null,
 };
 
-function screenFor({ canAdmin = true, filters = {} as Record<string, string> } = {}) {
+function screenFor({
+  canAdmin = true,
+  filters = {} as Record<string, string>,
+  rules = [KITCHEN, TOWEL],
+} = {}) {
   return render(
     <RulesScreen
       storeId="s1"
-      rules={[KITCHEN, TOWEL]}
+      rules={rules}
       categories={[{ id: CAT, name: 'Kitchen' }]}
       categoriesError={null}
       products={{
@@ -93,6 +97,23 @@ describe('the rules list', () => {
     expect(rows[1]).toHaveTextContent('Search “towel”');
     expect(rows[1]).toHaveTextContent('Disabled');
     expect(rows[1]).toHaveTextContent('never published');
+  });
+
+  it('a rule that is off now says when it was LAST included, not that it is in the index', () => {
+    screenFor({
+      rules: [
+        KITCHEN,
+        { ...KITCHEN, id: '30000000-0000-4000-8000-000000000503', enabled: false },
+        { ...KITCHEN, id: '30000000-0000-4000-8000-000000000504', ends_at: '2026-11-24T00:00:00Z' },
+      ],
+    });
+    const cells = within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('cell')[5]!.textContent);
+    expect(cells[0]).not.toContain('last included');
+    expect(cells[1]).toMatch(/^last included 2026-11-20/);
+    expect(cells[2]).toMatch(/^last included 2026-11-20/);
   });
 
   it('filters go to the URL and apply to the full list', async () => {
