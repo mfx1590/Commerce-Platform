@@ -373,6 +373,98 @@ clean. `useSearchParams` in `DataTable` needs **no Suspense boundary**: every ad
 pages. Do not push to it again until the verdict.
 
 
+## In progress — axe in the e2e journeys (#995 item), PLANNED 2026-12-06, no code yet
+
+Branch `integration/admin-e2e-axe` from main. **Plan commit only**; the manager OKs before code.
+
+### First, a correction to my own #995 audit line
+
+I wrote that axe-core is "used in two unit tests and **zero** e2e specs". The unit half is right;
+the e2e half is wrong. **`apps/storefronts/brand-a/e2e/a11y.spec.ts` already exists** (#140) and it
+is the best version of this in the repo: nine public pages × WCAG 2.1 A/AA tags, per-page
+`disableRules`, a failure message that names the selector and the colour pair, a dedicated
+`color-contrast` regression test, and — the part worth copying most — **a test that pins the
+suppression list itself**, so a red build cannot be made green by quietly adding a rule id.
+`.github/workflows/ci.yml` says the same thing in a comment at the perf job. So this task is
+**extend a working pattern**, not introduce one.
+
+### What is and is not covered today
+
+| surface | axe in e2e | owner |
+| --- | --- | --- |
+| brand A storefront, 9 public pages | **yes** | me (window 10) |
+| brand A signed-in pages (account, checkout) | no — the file itself defers them to #143 | me |
+| brands B, C, D | **no** (no `a11y.spec.ts` at all) | me |
+| storefront-starter | no (ci.yml says so) | window 3 → REQUEST |
+| apps/admin, 11 specs / ~1,470 lines | **no, nothing** | admin work, integration branch |
+
+`@axe-core/playwright` is a devDependency of **brand-a only**; apps/admin has plain `axe-core` for
+unit tests.
+
+### The proposal
+
+**Rule set**: `['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']` — brand A's exact tags, which is
+WCAG 2.1 AA including 2.0 AA. Not `best-practice` (noisy, not a standard).
+
+**Reporting**: brand A's shape verbatim — build one string of `id (impact): help` plus each node's
+target selector and `failureSummary`, and assert it is `''`. The reason is the one brand A's comment
+gives: "2 violations" sends the reader to the trace, a selector and a colour pair send them to the
+token.
+
+**Admin states to scan (6).** Chosen as six distinct DOM shapes, not six pages of one shape, and
+each attached to an **existing** journey step so it costs a page load and not a sign-in:
+
+1. a list screen with the shared table at rest (`/{store}/catalog`);
+2. the same with the **bulk bar open** (rows ticked) — a region that only exists after interaction,
+   with a live count and typed confirmation;
+3. a **confirm dialog** open — "publishing asks first", or the refund confirm that states its
+   ceiling. Focus, labelling and the accessible name of a destructive button;
+4. a **refusal panel** — the 403 a store admin gets on an HQ section. Every state panel is supposed
+   to carry a heading and a next action, so this is a check that the pattern holds;
+5. a **form showing validation errors** — the promotion form, which validates per type before
+   anything is sent, or the price-list CSV preview that rejects a row;
+6. a **detail screen with panels** — an order detail, or the stock-item ledger opened under the
+   warehouse list.
+
+**Storefronts: yes, and they are the cheapest win.** Brands B, C, D get brand A's file adapted to
+their own locales and routes (no sign-in, no new fixtures). Brand A's deferred signed-in states
+(account, checkout) come after, since they need the customer-realm session its journey already
+builds. The starter is window 3's file: **REQUEST**, so it re-syncs into every brand.
+
+**Existing violations.** I do not know the count yet, and the first PR's first job is to find out —
+so the policy has to say what happens either way:
+
+- **Fix now** anything in code the PR's own window owns. Brand A's precedent is exactly this: the
+  only suppression in that file is a defect **inherited from the starter**, filed as REQUEST #286
+  with "delete this constant and re-sync when it lands" written next to it.
+- **A shrink-only list** for everything else, with brand A's four properties kept: per **page/state**
+  and never global; every entry naming its issue; the list **pinned by a test** that fails if it
+  grows; and `color-contrast` never suppressible anywhere. I would add a fifth — each entry carries
+  a date and an owning window — and a sixth: the pinning test asserts the file still names each
+  issue, so an entry cannot outlive its ticket silently.
+- If a state turns out to have many real violations, that is a finding to report, not something to
+  bury in a list: it would get its own issue and the state would be scanned in a later PR rather
+  than added with ten suppressions.
+
+**CI cost.** Nothing new is scheduled: `infra/ci/run-e2e.sh` already globs every
+`apps/*/playwright.config.*` **and** `apps/storefronts/*/...` (brands included by default since
+#295), so these run inside the existing e2e job. An `analyze()` is ~1–2s; the real cost is page
+loads, and a **sign-in through the real Keycloak** is the expensive one — hence attaching the admin
+scans to existing journey steps. Brands add ~9 page loads each with no sign-in. I will measure the
+actual delta in the first PR and report it rather than estimate it here.
+
+**First PR scope (recommended): apps/admin only.** `@axe-core/playwright` as a devDependency, one
+`e2e/a11y.spec.ts` modelled on brand A's (including the pinned-suppression test), the six states,
+real fixes for what the admin owns, and the measured CI delta in the PR body. Then PR 2: brands B,
+C, D. Then the starter REQUEST, and brand A's signed-in pages.
+
+### Note for the manager
+
+`test/marketing/template-form.test.tsx` (window 3/17's, from #1010): the flake, with the failing
+assertion, is in the message I sent — "a new updated_at under the open form > after its own save it
+says 'Saved', not that anything was dropped". Failed once in a full run, passed alone and on a full
+rerun.
+
 ## STOPPED on the owner's order (2026-12-04, 12:54Z) — PR 2 is NOT started
 
 Tree clean, everything pushed, nothing in flight. **#999 is MERGED** (10:57Z), so #870 item 2's two
