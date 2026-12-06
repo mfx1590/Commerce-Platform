@@ -49,6 +49,10 @@ export class FakeStripe implements StripeApi {
   outageNextCapture = false;
   /** Script the next refund to fail (then reset). */
   failNextRefund: string | null = null;
+  /** Script the next refund to be answered 409 `idempotency_key_in_use` (then reset): the first request still runs. */
+  keyInUseNextRefund = false;
+  /** Refund terms per idempotency key: like Stripe, the same key with other terms is `idempotency_error`. */
+  private readonly refundParams = new Map<string, string>();
   /** Script the next cancel to fail with a retryable 500 (then reset). */
   outageNextCancel = false;
   /** Stripe Tax: the rate the fake applies to every line and to shipping, in basis points. */
@@ -341,6 +345,29 @@ export class FakeStripe implements StripeApi {
 
   async createRefund(params: StripeParams, opts: StripeRequestOptions = {}): Promise<StripeRefund> {
     this.log({ method: 'createRefund', params, idempotencyKey: opts.idempotencyKey });
+    if (this.keyInUseNextRefund) {
+      // the first request under this key has not finished at Stripe yet
+      this.keyInUseNextRefund = false;
+      throw new StripeError(
+        409,
+        'There is currently another in-progress request using this Idempotent Key.',
+        'idempotency_error',
+        'idempotency_key_in_use',
+      );
+    }
+    // like Stripe: the same key with another intent or amount is refused, never replayed
+    const terms = JSON.stringify([params.payment_intent ?? null, params.amount ?? null]);
+    if (opts.idempotencyKey) {
+      const first = this.refundParams.get(opts.idempotencyKey);
+      if (first !== undefined && first !== terms) {
+        throw new StripeError(
+          400,
+          'Keys for idempotent requests can only be used with the same parameters they were first used with.',
+          'idempotency_error',
+        );
+      }
+      this.refundParams.set(opts.idempotencyKey, terms);
+    }
     const replayed = this.replay(opts.idempotencyKey, (id) => this.refunds.get(id));
     if (replayed) return replayed;
     if (this.failNextRefund) {

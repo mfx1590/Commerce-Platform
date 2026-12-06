@@ -725,20 +725,28 @@ async function refundCapturedForCancel(
  * money and nobody would notice. `order.metadata.refund_attention = { refund_id, reason, at }`, one `order.updated`
  * (`changed_fields: ['metadata']`) and one audit row (`order.refund_attention`), on the caller's transaction.
  * Idempotent per refund. Window 7's webhook calls it.
+ *
+ * `manual: true` marks a flag that no later refund resolves — two refund rows that contradict each other (the
+ * reconcile's key collision): only a human can clear it. The order has ONE flag: a manual flag is never replaced by
+ * an ordinary one (the order is already flagged; the failed refund keeps its own row and `refund.failed` event) and
+ * never cleared by `clearRefundAttentionInTx`.
  */
 export async function setRefundAttentionInTx(
   tx: Queryable,
   orderId: string,
-  attention: { refundId: string; reason: string },
+  attention: { refundId: string; reason: string; manual?: boolean },
   actor: Actor,
 ): Promise<void> {
   const o = await loadOrder(tx, orderId, true);
-  const current = o.metadata.refund_attention as { refund_id?: string } | undefined;
+  const current = o.metadata.refund_attention as
+    { refund_id?: string; manual?: boolean } | undefined;
   if (current?.refund_id === attention.refundId) return;
+  if (current?.manual && !attention.manual) return;
   const flag = {
     refund_id: attention.refundId,
     reason: attention.reason,
     at: new Date().toISOString(),
+    ...(attention.manual ? { manual: true } : {}),
   };
   await mergeOrderMetadataIn(tx, orderId, { refund_attention: flag });
   await transition(tx, orderId, {
@@ -752,6 +760,10 @@ export async function setRefundAttentionInTx(
  * #918: clears `refund_attention` when a later refund of the order succeeds (else the flag lies) — one
  * `order.updated` + one audit row (`order.refund_attention_cleared`, the refund that settled it). A no-op without
  * a flag. Window 7 calls it wherever a refund becomes `succeeded`.
+ *
+ * It clears only what a succeeded refund RESOLVES: the flag of a refund that failed (the money has now gone back).
+ * A `manual` flag (see `setRefundAttentionInTx`) is about rows that contradict each other; no refund — a sibling
+ * orphan, a later re-issue — resolves that, so it stays until a human has looked.
  */
 export async function clearRefundAttentionInTx(
   tx: Queryable,
@@ -760,8 +772,9 @@ export async function clearRefundAttentionInTx(
   actor: Actor,
 ): Promise<void> {
   const o = await loadOrder(tx, orderId, true);
-  const current = o.metadata.refund_attention as { refund_id?: string } | undefined;
-  if (!current) return;
+  const current = o.metadata.refund_attention as
+    { refund_id?: string; manual?: boolean } | undefined;
+  if (!current || current.manual) return;
   const { refund_attention: _cleared, ...rest } = o.metadata;
   await tx.query(`UPDATE "order" SET metadata = $2::jsonb, updated_at = now() WHERE id = $1`, [
     orderId,

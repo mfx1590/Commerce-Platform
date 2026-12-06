@@ -13,7 +13,7 @@ import { DevTokenVerifier, moduleAdminRouters } from '../src/http';
 import { closePool, initDb } from '../src/lib/db';
 import { addLineItem, createCart, updateCart } from '../src/modules/cart';
 import { completeCart, createPaymentSession, setPaymentProvider } from '../src/modules/checkout';
-import { getStoreOrder, setCancelRefunder } from '../src/modules/orders';
+import { getStoreOrder, setCancelRefunder, setRefundAttentionInTx } from '../src/modules/orders';
 import {
   capturePayment,
   createRefund,
@@ -376,6 +376,14 @@ describe('a reconciled orphan and the retry of its key are ONE refund (#932 revi
 
   const askedStripe = () => fake.calls.filter((c) => c.method === 'createRefund').length;
 
+  async function failedEvents(orderId: string) {
+    const r = await owner.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM outbox WHERE topic = 'refund.failed' AND payload->>'order_id' = $1`,
+      [orderId],
+    );
+    return r.rows[0]!.n;
+  }
+
   it('PARTIAL refund: lost answer → reconciled under its own key → the same-key retry replays it: one row, one refund.issued, Stripe asked once', async () => {
     const o = await capturedOrder();
     const input: RefundInput = {
@@ -508,6 +516,7 @@ describe('a reconciled orphan and the retry of its key are ONE refund (#932 revi
       [ORG, A, other.orderId],
     );
     const outside = fake.refundOutsideUs(o.intentId, 50, {
+      order_id: o.orderId, // the metadata names this order: the key and the return are then checked on their own
       idempotency_key: `${SEED_IDS.stores.brandB}:someone-elses-key`,
       return_id: foreign.rows[0]!.id,
     });
@@ -603,6 +612,206 @@ describe('a reconciled orphan and the retry of its key are ONE refund (#932 revi
       [o.orderId],
     );
     expect(flags.rows[0]!.n).toBe(1);
+
+    // The collision flag is for a human: nothing else may take it away (#932 review, round 2).
+    const collision = {
+      refund_id: created[0],
+      reason: `reconciled_refund_key_held_by:${failedId}`,
+      manual: true,
+    };
+    // (i) a sibling orphan of the same payment is reconciled
+    fake.refundOutsideUs(o.intentId, 10);
+    expect(
+      await reconcilePaymentRefunds(a, { paymentId: o.paymentId, api: fake, actor: system }),
+    ).toHaveLength(1);
+    expect((await orderOf(o.orderId)).metadata.refund_attention).toMatchObject(collision);
+    // (ii) a later refund succeeds
+    await createRefund(a, {
+      orderId: o.orderId,
+      amountMinor: 20,
+      reason: 'goodwill',
+      idempotencyKey: `later-${randomUUID()}`,
+      actor: staff,
+      requestedBy: SEED_IDS.users.storeAdmin,
+    });
+    expect((await orderOf(o.orderId)).metadata.refund_attention).toMatchObject(collision);
+    // (iii) an ordinary "a refund failed" flag does not replace it
+    await a.transaction((tx) =>
+      setRefundAttentionInTx(
+        tx,
+        o.orderId,
+        { refundId: randomUUID(), reason: 'some decline' },
+        system,
+      ),
+    );
+    expect((await orderOf(o.orderId)).metadata.refund_attention).toMatchObject(collision);
+    const cleared = await owner.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM audit_log WHERE entity_type = 'order' AND entity_id = $1
+         AND action = 'order.refund_attention_cleared'`,
+      [o.orderId],
+    );
+    expect(cleared.rows[0]!.n).toBe(0);
+  });
+
+  it('metadata that names ANOTHER order claims nothing: a crafted `<store>:return:<id>` cannot squat a return’s key', async () => {
+    const o = await capturedOrder();
+    const other = await capturedOrder();
+    const ret = await owner.query<{ id: string }>(
+      `INSERT INTO "return" (organization_id, store_id, order_id, status, reason)
+       VALUES ($1, $2, $3, 'received', 'the real return') RETURNING id`,
+      [ORG, A, other.orderId],
+    );
+    const returnId = ret.rows[0]!.id;
+    // a Dashboard refund on order o, dressed up as the return refund of the OTHER order
+    const crafted = fake.refundOutsideUs(o.intentId, 40, {
+      reason: 'return',
+      order_id: other.orderId,
+      idempotency_key: `${A}:return:${returnId}`,
+      return_id: returnId,
+    });
+    await reconcilePaymentRefunds(a, { paymentId: o.paymentId, api: fake, actor: system });
+    expect(await rowsOf(o.orderId)).toEqual([
+      expect.objectContaining({
+        idempotency_key: `${A}:reconciled_${crafted.id}`,
+        return_id: null,
+      }),
+    ]);
+    // the real return's refund still goes through under its own key
+    const real = await createRefund(a, {
+      orderId: other.orderId,
+      amountMinor: 70,
+      reason: 'return',
+      returnId,
+      idempotencyKey: `return:${returnId}`,
+      actor: system,
+    });
+    expect(real).toMatchObject({
+      replayed: false,
+      refund: { status: 'succeeded', return_id: returnId },
+    });
+  });
+
+  it('Stripe is still processing the first request under the key (409 idempotency_key_in_use): a 409 and NOTHING recorded; the retry then records the one refund', async () => {
+    const o = await capturedOrder();
+    const input: RefundInput = {
+      orderId: o.orderId,
+      amountMinor: 130,
+      reason: 'goodwill',
+      idempotencyKey: `inuse-${randomUUID()}`,
+      actor: staff,
+      requestedBy: SEED_IDS.users.storeAdmin,
+    };
+    await lostAnswer(input); // our timeout: Stripe has the request, we rolled back…
+    fake.keyInUseNextRefund = true; // …and Stripe has not finished it yet
+    const refused = await createRefund(a, input).catch((e: unknown) => e);
+    expect(refused).toMatchObject({
+      code: 'conflict',
+      details: { stripe_code: 'idempotency_key_in_use' },
+    });
+    expect(await rowsOf(o.orderId)).toEqual([]); // no `failed` row…
+    expect(await failedEvents(o.orderId)).toBe(0); // …and no refund.failed
+    const retried = await createRefund(a, input);
+    expect(retried).toMatchObject({ replayed: false, refund: { status: 'succeeded' } });
+    expect(await rowsOf(o.orderId)).toHaveLength(1);
+    expect(await issuedCount(o.orderId)).toBe(1);
+    expect(fake.refunds.size).toBe(1); // one refund at Stripe, whatever we were told in between
+  });
+
+  it('the same key with another amount (400 idempotency_error): a 409 and nothing recorded — never a `failed` refund', async () => {
+    const o = await capturedOrder();
+    const input: RefundInput = {
+      orderId: o.orderId,
+      amountMinor: 100,
+      reason: 'goodwill',
+      idempotencyKey: `terms-${randomUUID()}`,
+      actor: staff,
+      requestedBy: SEED_IDS.users.storeAdmin,
+    };
+    await lostAnswer(input);
+    const refused = await createRefund(a, { ...input, amountMinor: 120 }).catch((e: unknown) => e);
+    expect(refused).toMatchObject({
+      code: 'conflict',
+      details: { stripe_type: 'idempotency_error' },
+    });
+    expect(await rowsOf(o.orderId)).toEqual([]);
+    expect(await failedEvents(o.orderId)).toBe(0);
+    expect(fake.refunds.size).toBe(1);
+  });
+
+  it('a cancel whose refund is answered idempotency_key_in_use: 409, the order stays, no failed attempt is recorded — the next cancel sends the SAME key', async () => {
+    const o = await capturedOrder();
+    const cancel = () =>
+      request(app)
+        .post(`/admin/stores/${A}/orders/${o.orderId}/cancel`)
+        .set('Authorization', 'Bearer dev:seed-store-admin')
+        .send({ reason: 'customer request' });
+    fake.keyInUseNextRefund = true;
+    expect((await cancel()).status).toBe(409);
+    expect((await orderOf(o.orderId)).status).not.toBe('cancelled');
+    expect(await rowsOf(o.orderId)).toEqual([]);
+    expect(await failedEvents(o.orderId)).toBe(0);
+    expect((await cancel()).status).toBe(200);
+    const keys = fake.calls.filter((c) => c.method === 'createRefund').map((c) => c.idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]); // attempt 1 again: the first answer was not a refusal
+    expect(await rowsOf(o.orderId)).toEqual([expect.objectContaining({ status: 'succeeded' })]);
+  });
+
+  it('locks: the PSP is asked with no row lock held, and the write locks the ORDER before the PAYMENT', async () => {
+    const o = await capturedOrder();
+    // (1) while Stripe is being asked, someone else can lock both rows
+    fake.refundOutsideUs(o.intentId, 55);
+    let probed = false;
+    const probing = Object.assign(Object.create(fake) as FakeStripe, {
+      listRefunds: async (params: Parameters<FakeStripe['listRefunds']>[0]) => {
+        await owner.transaction(async (tx) => {
+          await tx.query(`SELECT 1 FROM "order" WHERE id = $1 FOR UPDATE NOWAIT`, [o.orderId]);
+          await tx.query(`SELECT 1 FROM payment WHERE id = $1 FOR UPDATE NOWAIT`, [o.paymentId]);
+        });
+        probed = true;
+        return fake.listRefunds(params);
+      },
+    });
+    expect(
+      await reconcilePaymentRefunds(a, { paymentId: o.paymentId, api: probing, actor: system }),
+    ).toHaveLength(1);
+    expect(probed).toBe(true);
+
+    // (2) another session holds the ORDER row: the reconcile waits for it and holds nothing else meanwhile
+    fake.refundOutsideUs(o.intentId, 56);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let held!: () => void;
+    const isHeld = new Promise<void>((resolve) => (held = resolve));
+    const holder = owner.transaction(async (tx) => {
+      await tx.query(`SELECT 1 FROM "order" WHERE id = $1 FOR UPDATE`, [o.orderId]);
+      held();
+      await gate;
+    });
+    await isHeld;
+    const run = reconcilePaymentRefunds(a, { paymentId: o.paymentId, api: fake, actor: system });
+    try {
+      await expect
+        .poll(
+          async () =>
+            (
+              await owner.query<{ n: number }>(
+                `SELECT count(*)::int AS n FROM pg_locks l JOIN pg_stat_activity s ON s.pid = l.pid
+                 WHERE NOT l.granted AND s.datname = current_database()`,
+              )
+            ).rows[0]!.n,
+          { timeout: 10_000 },
+        )
+        .toBeGreaterThan(0);
+      // blocked on the order — and the payment row is free (it would not be if the payment were locked first)
+      await owner.transaction((tx) =>
+        tx.query(`SELECT 1 FROM payment WHERE id = $1 FOR UPDATE NOWAIT`, [o.paymentId]),
+      );
+    } finally {
+      release();
+      await holder;
+    }
+    expect(await run).toHaveLength(1);
   });
 
   it('the database refuses a second row for one provider refund (0209)', async () => {

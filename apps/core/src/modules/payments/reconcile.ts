@@ -15,6 +15,7 @@
 import type { Queryable, ScopedClient } from '@platform/db';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
 import type { Actor } from '../../lib/audit';
+import { loadOrder } from '../orders';
 import { clearRefundAttentionInTx, setRefundAttentionInTx } from './orders-seam';
 import { REFUND_METADATA_KEY, REFUND_METADATA_RETURN } from './provider';
 import { refundIdempotencyKey, syncOrderPaymentStatus, type RefundReason } from './refunds';
@@ -148,37 +149,58 @@ async function returnOf(tx: Queryable, orderId: string, r: StripeRefund): Promis
   return found.rows[0]?.id ?? null;
 }
 
-/** Records the PSP's succeeded refunds of one payment that have no row of ours (see above). Returns the new row ids. */
+const PAYMENT_FOR_RECONCILE = `SELECT id, organization_id, store_id, order_id, provider, provider_payment_id,
+  amount_minor::text, status FROM payment WHERE id = $1`;
+
+/**
+ * Records the PSP's succeeded refunds of one payment that have no row of ours (see above). Returns the new row ids.
+ *
+ * Locks (#918 review): the PSP is asked BEFORE any transaction — no row lock is ever held across the network call —
+ * and the write transaction then locks in the one order every refund path uses: the ORDER row first, then the
+ * PAYMENT row (`createRefundIn`, the cancel). The list may be a moment old by then; that is safe in both directions:
+ * a refund recorded meanwhile is found by `provider_refund_id` under the locks, and one Stripe made after the list is
+ * picked up by the next `charge.refunded` or the CLI.
+ */
 export async function reconcilePaymentRefunds(
   client: ScopedClient,
   input: { paymentId: string; api: StripeApi; actor: Actor },
 ): Promise<string[]> {
+  const seen = await client.query<PaymentForReconcile>(PAYMENT_FOR_RECONCILE, [input.paymentId]);
+  const unlocked = seen.rows[0];
+  if (!unlocked || unlocked.provider !== 'stripe' || !unlocked.provider_payment_id) return [];
+  if (unlocked.status !== 'captured') return []; // only captured money can have been refunded
+  const list = await input.api.listRefunds({
+    payment_intent: unlocked.provider_payment_id,
+    limit: 100,
+  });
+  // pending: not money yet; failed: nothing moved
+  const succeeded = list.data.filter((r) => r.status === 'succeeded');
+  if (succeeded.length === 0) return [];
+
   return client.transaction(async (tx) => {
-    const p = await tx.query<PaymentForReconcile>(
-      `SELECT id, organization_id, store_id, order_id, provider, provider_payment_id, amount_minor::text, status
-       FROM payment WHERE id = $1 FOR UPDATE`,
-      [input.paymentId],
-    );
+    await loadOrder(tx, unlocked.order_id, true); // the order row first…
+    const p = await tx.query<PaymentForReconcile>(`${PAYMENT_FOR_RECONCILE} FOR UPDATE`, [
+      input.paymentId,
+    ]); // …then the payment row
     const payment = p.rows[0];
-    if (!payment || payment.provider !== 'stripe' || !payment.provider_payment_id) return [];
-    if (payment.status !== 'captured') return []; // only captured money can have been refunded
-    const list = await input.api.listRefunds({
-      payment_intent: payment.provider_payment_id,
-      limit: 100,
-    });
+    if (!payment || payment.status !== 'captured') return [];
     const store = await tx.query<{ legal_entity_id: string }>(
       `SELECT legal_entity_id FROM store WHERE id = $1`,
       [payment.store_id],
     );
     const created: string[] = [];
-    for (const r of list.data) {
-      if (r.status !== 'succeeded') continue; // pending: not money yet; failed: nothing moved
+    for (const r of succeeded) {
       const known = await tx.query(`SELECT 1 FROM refund WHERE provider_refund_id = $1`, [r.id]);
       if (known.rows.length > 0) continue; // ours, whatever its status (a pending row is never duplicated)
       const reason = REASONS.find((x) => x === r.metadata?.reason) ?? 'goodwill';
       const currency = r.currency.toUpperCase();
-      const { key, heldBy } = await originalKeyOf(tx, payment.store_id, r);
-      const returnId = await returnOf(tx, payment.order_id, r);
+      // The key and the return are taken from the metadata only when the metadata names THIS order: a refund
+      // made in the Dashboard on another order's payment cannot claim (and so block) this store's keys.
+      const ours = r.metadata?.order_id === payment.order_id;
+      const { key, heldBy } = ours
+        ? await originalKeyOf(tx, payment.store_id, r)
+        : { key: refundIdempotencyKey(payment.store_id, `reconciled_${r.id}`), heldBy: null };
+      const returnId = ours ? await returnOf(tx, payment.order_id, r) : null;
       const row = await tx.query<{ id: string }>(
         `INSERT INTO refund (organization_id, store_id, order_id, payment_id, return_id, amount_minor, currency,
            reason, status, provider_refund_id, idempotency_key)
@@ -230,12 +252,13 @@ export async function reconcilePaymentRefunds(
       );
       await clearRefundAttentionInTx(tx, payment.order_id, { refundId }, input.actor);
       // The PSP says this refund was made under a key that another row of ours holds: two rows now tell one
-      // story between them, and only a human can say which. Flag the order (audited), naming both rows.
+      // story between them, and only a human can say which. Flag the order (audited), naming both rows — a
+      // `manual` flag: no later refund clears it.
       if (heldBy) {
         await setRefundAttentionInTx(
           tx,
           payment.order_id,
-          { refundId, reason: `${KEY_COLLISION_REASON}:${heldBy}` },
+          { refundId, reason: `${KEY_COLLISION_REASON}:${heldBy}`, manual: true },
           input.actor,
         );
       }
