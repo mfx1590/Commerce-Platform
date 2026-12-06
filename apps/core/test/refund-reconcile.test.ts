@@ -500,9 +500,16 @@ describe('a reconciled orphan and the retry of its key are ONE refund (#932 revi
 
   it('metadata is the PSP’s, not ours: a key of another store or a return of another order is never adopted', async () => {
     const o = await capturedOrder();
+    // a REAL return — of another order of the same store
+    const other = await capturedOrder();
+    const foreign = await owner.query<{ id: string }>(
+      `INSERT INTO "return" (organization_id, store_id, order_id, status, reason)
+       VALUES ($1, $2, $3, 'received', 'another order') RETURNING id`,
+      [ORG, A, other.orderId],
+    );
     const outside = fake.refundOutsideUs(o.intentId, 50, {
       idempotency_key: `${SEED_IDS.stores.brandB}:someone-elses-key`,
-      return_id: randomUUID(),
+      return_id: foreign.rows[0]!.id,
     });
     await reconcilePaymentRefunds(a, { paymentId: o.paymentId, api: fake, actor: system });
     expect(await rowsOf(o.orderId)).toEqual([
