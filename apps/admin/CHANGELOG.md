@@ -2123,6 +2123,14 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - **`?user=a&user=b` is refused** rather than resolved to one of them.
 - `DataTable` takes `filterKeys`: the `keepParams` collision check now asks the filter keys the list
   is **configured** with, not the ones the current URL happens to set.
+- **A well-formed `?user=` that is nobody says so** and offers no Assign form. A 404 from
+  `listUserRoles` is the only unambiguous "no such staff user" the admin can get — the contract
+  documents none, and an unknown id answering 200 with no relations is indistinguishable from a real
+  person who has none. `getUser` (CONTRACT CHANGE #1013) is what settles it.
+- The staff search's **guard is tested against the real action** (`test/term-search.test.tsx`), not
+  a mock of it: five non-owner principals are refused with `listUsers` never called, and an owner's
+  request is pinned to the sort allow-list with the term in the body. Deleting the guard line now
+  reddens the suite — before, every test stayed green.
 
 ### Fixed — review nits from #997, #998, #1004 and #1005
 

@@ -33,7 +33,11 @@ vi.mock('@/lib/principal', () => ({
   }),
 }));
 
-const api = vi.hoisted(() => ({ listCustomers: vi.fn(), listOrders: vi.fn() }));
+const api = vi.hoisted(() => ({
+  listCustomers: vi.fn(),
+  listOrders: vi.fn(),
+  listUsers: vi.fn(),
+}));
 vi.mock('@/lib/api/admin', () => api);
 const exportLists = vi.hoisted(() => ({
   exportOrdersCsvAction: vi.fn(),
@@ -50,7 +54,8 @@ vi.mock('@/app/actions/bulk-capture', () => ({
   previewBulkCaptureAction: vi.fn(),
 }));
 
-const { searchCustomersAction, searchOrdersAction } = await import('@/app/actions/search-lists');
+const { searchCustomersAction, searchOrdersAction, searchStaffUsersAction } =
+  await import('@/app/actions/search-lists');
 const { MAX_SEARCH_TERM } = await import('@/lib/table/search-term');
 const { LIST_SEARCH_PERMISSIONS } = await import('@/lib/table/search-permissions');
 const { CustomersTable } = await import('@/app/(store)/[storeId]/customers/customers-table');
@@ -448,5 +453,91 @@ describe('the orders table: the term reaches export and bulk only by POST', () =
     );
     expect(push).not.toHaveBeenCalled();
     expect(leaks(everyAddress(container))).toEqual([]);
+  });
+});
+
+/**
+ * The HQ staff search (#1009 review). The other suites render the Roles page with the ACTION MOCKED,
+ * which proves the term leaves the URL but proves nothing about the guard: delete the guard line and
+ * every one of those tests stays green while a crafted POST hands out staff names and emails. These
+ * call the real action.
+ */
+describe('the staff search (HQ, POST)', () => {
+  const request = {
+    page: 1,
+    limit: 25,
+    sort: 'created_at' as string | null,
+    order: 'desc' as const,
+    filters: {},
+  };
+
+  beforeEach(() => {
+    api.listUsers.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        page: 1,
+        limit: 25,
+        total: 1,
+        items: [
+          {
+            id: SEED.users.storeAdmin,
+            email: 'store-admin@example.com',
+            display_name: 'Sam StoreAdmin',
+            status: 'active',
+            last_login_at: null,
+          },
+        ],
+      },
+    });
+  });
+
+  it.each(['storeAdmin', 'storeStaff', 'finance', 'operations', 'analyst'] as const)(
+    'refuses %s — the operation is owner on organization:hq — and does NOT call listUsers',
+    async (role) => {
+      principalOf.current = role;
+      const result = await searchStaffUsersAction('ada', request);
+      expect(result.status).toBe('error');
+      if (result.status === 'error') {
+        expect(result.refusal?.status).toBe(403);
+        expect(result.refusal?.error.message).toContain('owner on organization:hq');
+      }
+      // The point of the test: no staff name or email was read, let alone answered.
+      expect(api.listUsers).not.toHaveBeenCalled();
+    },
+  );
+
+  it('an owner gets the rows, with the term in the request and the sort allow-list applied', async () => {
+    principalOf.current = 'owner';
+    const result = await searchStaffUsersAction('ada', {
+      ...request,
+      // Not in `listUsers`' enum (email | display_name | created_at): it must not be forwarded.
+      sort: 'last_login_at',
+      // Neither of these is one of the list's URL filter keys; `q` is the term's and arrives as the
+      // argument, so a `q` smuggled in `filters` must not reach the API either.
+      filters: { user: SEED.users.storeAdmin, q: 'somebody else' },
+    });
+
+    expect(api.listUsers).toHaveBeenCalledWith({
+      q: 'ada',
+      sort: 'created_at',
+      order: 'desc',
+      page: 1,
+      limit: 25,
+    });
+    expect(result.status).toBe('success');
+    if (result.status === 'success') {
+      expect(result.data.rows[0]?.display_name).toBe('Sam StoreAdmin');
+      expect(result.data.total).toBe(1);
+    }
+  });
+
+  it.each([
+    ['empty', '   '],
+    ['too long', 'a'.repeat(MAX_SEARCH_TERM + 1)],
+  ])('refuses a %s term before the API', async (_name, term) => {
+    principalOf.current = 'owner';
+    expect(await searchStaffUsersAction(term, request)).toMatchObject({ status: 'error' });
+    expect(api.listUsers).not.toHaveBeenCalled();
   });
 });

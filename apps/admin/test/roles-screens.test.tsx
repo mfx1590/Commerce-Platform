@@ -320,6 +320,25 @@ describe('the roles screen', () => {
     expect(screen.getByRole('form', { name: /Assign/i })).toBeInTheDocument();
   });
 
+  it('a well-formed id that is nobody says so, and offers no Assign form', async () => {
+    // #1009 re-review. A 404 from `listUserRoles` is the only unambiguous "no such staff user" the
+    // admin can get today (the contract documents none; `getUser` — #1013 — is the real answer).
+    api.listUserRoles.mockResolvedValue({
+      ok: false,
+      status: 404,
+      error: { code: 'not_found', message: 'no such user' },
+    });
+    await renderPage({ user: '00000000-0000-4000-8000-0000000000ff' });
+
+    expect(screen.getByRole('heading', { name: 'No such staff user' })).toBeVisible();
+    expect(document.body).toHaveTextContent('No staff user with this id');
+    // Nothing to assign a relation to, so nothing is offered — and no error panel pretending the
+    // Admin API broke.
+    expect(screen.queryByRole('form', { name: /Assign/i })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Relations' })).toBeNull();
+    expect(screen.queryByText('What this person changed')).toBeNull();
+  });
+
   it('a service account selected off-page is still read-only (#860 by id)', async () => {
     const CRM = '00000000-0000-4000-8000-000000000061';
     await renderPage({ user: CRM });

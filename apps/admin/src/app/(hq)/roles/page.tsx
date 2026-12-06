@@ -116,6 +116,18 @@ export default async function RolesPage({
   // #860: a service account is shown read-only — its roles come from provision:service-accounts.
   const service = selected !== null && isServiceAccount(selected);
   const roles = selected !== null ? await listUserRoles(selected) : null;
+  /*
+   * A well-formed id that is nobody (#1009 re-review): a 404 from `listUserRoles` is the only
+   * unambiguous "no such staff user" the admin can get, so the panel says so and offers no Assign
+   * form — assigning a relation to an id that does not exist is not a thing to offer.
+   *
+   * **The contract documents no 404 on `listUserRoles`** (200 / 401 / 403 only), so this reads a
+   * status the core sends and the yaml does not promise. An unknown id that answers 200 with no
+   * relations is indistinguishable from a real person who simply has none — that is exactly what
+   * `getUser` (CONTRACT CHANGE #1013) settles, and until it lands the description says the id could
+   * not be confirmed rather than pretending it was.
+   */
+  const unknownUser = roles !== null && !roles.ok && roles.status === 404;
   const assignedStores =
     roles !== null && roles.ok
       ? [
@@ -159,98 +171,119 @@ export default async function RolesPage({
         {selected !== null && (
           <Card>
             <CardHeader
-              title={named?.display_name ?? `Selected: ${shortId(selected)}`}
+              title={
+                named?.display_name ??
+                (unknownUser ? 'No such staff user' : `Selected: ${shortId(selected)}`)
+              }
               description={
-                named !== undefined
-                  ? service
-                    ? `${named.email} — a service account: its relations and what it changed, read-only.`
-                    : `${named.email} — relations, and what this person changed.`
-                  : service
-                    ? `A service account, selected by id (${selected}): its relations and what it changed, read-only.`
-                    : `Selected by id (${selected}) — this person is not on the page of the list in view, so their name is not shown. Relations, and what they changed.`
+                unknownUser
+                  ? `Nothing is recorded for ${selected}. The person may have been removed since this link was made.`
+                  : named !== undefined
+                    ? service
+                      ? `${named.email} — a service account: its relations and what it changed, read-only.`
+                      : `${named.email} — relations, and what this person changed.`
+                    : service
+                      ? `A service account, selected by id (${selected}): its relations and what it changed, read-only.`
+                      : `Selected by id (${selected}) — this person is not on the page of the list in view, so their name is not shown. Relations, and what they changed.`
               }
             />
             <CardBody className="space-y-5">
-              {service && (
-                <p role="note" className="border-line rounded-md border px-3 py-2 text-sm">
-                  Service account: its roles are provisioned by{' '}
-                  <span className="font-mono">
-                    pnpm --filter @platform/auth-sdk provision:service-accounts
-                  </span>
-                  , not here. Nothing on this card can change them.
-                </p>
-              )}
-              {roles !== null && !roles.ok ? (
-                <RequestErrorPanel status={roles.status} error={roles.error} />
-              ) : roles !== null && roles.data.items.length === 0 ? (
+              {unknownUser ? (
                 <p className="text-muted text-sm">
-                  {service ? 'No relations provisioned.' : 'No relations yet — assign one below.'}
+                  No staff user with this id. Nothing to show and nothing to assign — the staff list
+                  above is the way back.
                 </p>
               ) : (
-                <ul className="divide-line divide-y text-sm" aria-label="Relations">
-                  {roles?.ok &&
-                    roles.data.items.map((assignment) => {
-                      const label = `${assignment.relation} on ${objectLabel(assignment)}`;
-                      return (
-                        <li key={assignment.id} className="flex flex-wrap items-center gap-3 py-2">
-                          <Badge>{assignment.relation}</Badge>
-                          <span>{objectLabel(assignment)}</span>
-                          <span className="text-muted text-xs">
-                            since {formatTime(assignment.created_at)}
-                          </span>
-                          {!service && (
-                            <span className="ml-auto">
-                              <RevokeAssignmentButton
-                                userId={selected}
-                                assignmentId={assignment.id}
-                                label={label}
-                              />
-                            </span>
-                          )}
-                        </li>
-                      );
-                    })}
-                </ul>
-              )}
-              {!service && (
-                <AssignRoleForm
-                  userId={selected}
-                  organizationId={organizationId}
-                  stores={storeOptions}
-                />
-              )}
-
-              <section className="space-y-2" aria-label="Audit entries">
-                <h3 className="text-sm font-semibold">What this person changed</h3>
-                {assignedStores.length === 0 ? (
-                  <p className="text-muted text-sm">
-                    Audit entries are listed per store; this person holds no store relation.
-                  </p>
-                ) : (
-                  audit.map(({ storeId, result }) => (
-                    <div key={storeId} className="space-y-1">
-                      <h4 className="text-muted text-xs">{storeLabel.get(storeId) ?? storeId}</h4>
-                      {!result.ok ? (
-                        <RequestErrorPanel status={result.status} error={result.error} />
-                      ) : result.data.items.length === 0 ? (
-                        <p className="text-muted text-sm">Nothing recorded.</p>
-                      ) : (
-                        <ul className="text-sm" aria-label={`Audit entries for ${storeId}`}>
-                          {result.data.items.map((entry: AuditEntry) => (
-                            <li key={entry.id} className="flex gap-3 py-0.5">
-                              <span className="text-muted font-mono text-xs">
-                                {formatTime(entry.created_at)}
+                <>
+                  {service && (
+                    <p role="note" className="border-line rounded-md border px-3 py-2 text-sm">
+                      Service account: its roles are provisioned by{' '}
+                      <span className="font-mono">
+                        pnpm --filter @platform/auth-sdk provision:service-accounts
+                      </span>
+                      , not here. Nothing on this card can change them.
+                    </p>
+                  )}
+                  {roles !== null && !roles.ok ? (
+                    <RequestErrorPanel status={roles.status} error={roles.error} />
+                  ) : roles !== null && roles.data.items.length === 0 ? (
+                    <p className="text-muted text-sm">
+                      {service
+                        ? 'No relations provisioned.'
+                        : 'No relations yet — assign one below.'}
+                    </p>
+                  ) : (
+                    <ul className="divide-line divide-y text-sm" aria-label="Relations">
+                      {roles?.ok &&
+                        roles.data.items.map((assignment) => {
+                          const label = `${assignment.relation} on ${objectLabel(assignment)}`;
+                          return (
+                            <li
+                              key={assignment.id}
+                              className="flex flex-wrap items-center gap-3 py-2"
+                            >
+                              <Badge>{assignment.relation}</Badge>
+                              <span>{objectLabel(assignment)}</span>
+                              <span className="text-muted text-xs">
+                                since {formatTime(assignment.created_at)}
                               </span>
-                              <span>{entry.action}</span>
-                              <span className="text-muted">{entry.entity_type}</span>
+                              {!service && (
+                                <span className="ml-auto">
+                                  <RevokeAssignmentButton
+                                    userId={selected}
+                                    assignmentId={assignment.id}
+                                    label={label}
+                                  />
+                                </span>
+                              )}
                             </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  ))
-                )}
-              </section>
+                          );
+                        })}
+                    </ul>
+                  )}
+                  {!service && (
+                    <AssignRoleForm
+                      userId={selected}
+                      organizationId={organizationId}
+                      stores={storeOptions}
+                    />
+                  )}
+
+                  <section className="space-y-2" aria-label="Audit entries">
+                    <h3 className="text-sm font-semibold">What this person changed</h3>
+                    {assignedStores.length === 0 ? (
+                      <p className="text-muted text-sm">
+                        Audit entries are listed per store; this person holds no store relation.
+                      </p>
+                    ) : (
+                      audit.map(({ storeId, result }) => (
+                        <div key={storeId} className="space-y-1">
+                          <h4 className="text-muted text-xs">
+                            {storeLabel.get(storeId) ?? storeId}
+                          </h4>
+                          {!result.ok ? (
+                            <RequestErrorPanel status={result.status} error={result.error} />
+                          ) : result.data.items.length === 0 ? (
+                            <p className="text-muted text-sm">Nothing recorded.</p>
+                          ) : (
+                            <ul className="text-sm" aria-label={`Audit entries for ${storeId}`}>
+                              {result.data.items.map((entry: AuditEntry) => (
+                                <li key={entry.id} className="flex gap-3 py-0.5">
+                                  <span className="text-muted font-mono text-xs">
+                                    {formatTime(entry.created_at)}
+                                  </span>
+                                  <span>{entry.action}</span>
+                                  <span className="text-muted">{entry.entity_type}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </section>
+                </>
+              )}
             </CardBody>
           </Card>
         )}

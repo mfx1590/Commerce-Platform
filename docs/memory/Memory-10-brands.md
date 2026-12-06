@@ -330,6 +330,33 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## In progress — #1009 re-review round 2 (2026-12-06 evening)
+
+Head pushed: see the commit this section ships with. `origin/main` merged clean earlier
+(012076bd). Round 2 was a BLOCK for **one missing test** — every fix from round 1 traced correct.
+
+1. **The guard was only ever tested through a mock of the action.** `test/roles-screens.test.tsx`
+   mocks `searchStaffUsersAction`, so deleting `refuseUnlessPermitted('listUsers', '')` left every
+   test green while a crafted POST would hand out staff names and emails. Now
+   `test/term-search.test.tsx` calls the **real** action: five non-owner principals refused with
+   `listUsers` never called, an owner's request pinned to the sort allow-list with the term in the
+   body and a smuggled `filters.q` dropped. Mutation-checked by deleting the guard line.
+2. **A well-formed `?user=` that is nobody** now says "No such staff user" and offers no Assign
+   form. Signal: a **404 from `listUserRoles`** — and the contract documents none for that
+   operation (200/401/403 only), so this reads a status the core sends and the yaml does not
+   promise. An unknown id answering 200 with no relations stays indistinguishable from a real
+   person with none; #1013 (`getUser`) is the only real fix. Said in the code, the CHANGELOG and to
+   the manager — not papered over.
+
+### Gotcha: `pnpm test` does not cover `test:contract`
+
+The first push went green on lint / typecheck / format:check / `pnpm test` / `next build` and then
+**CI failed**: `apps/admin/test-contract/{catalog,orders}.test.tsx` render a table and mock
+`next/navigation` without `useSearchParams`, which `DataTable` now calls. `test:contract` is a
+separate run, kept out of the unit suite on purpose so that stays hermetic. **Any change to a
+shared component needs `pnpm --filter @platform/admin test:contract` before the push** — it boots
+its own Prism on its own ports, so it is safe to run any time.
+
 ## In progress — #1009 BLOCK fix, the Roles page (2026-12-06)
 
 Branch `integration/admin-hq-tables` at `9399621f` (PR #1009, `keepParams` + HQ Roles). Opus
