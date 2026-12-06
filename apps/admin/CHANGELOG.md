@@ -2116,6 +2116,7 @@ Three new views under HQ › BI (`/bi/overview`, `/bi/products`, `/bi/inventory`
 - HQ › Audit: in UTC the time shows milliseconds.
 - HQ › Audit: the #1001 drift pin also counts a `$ref` parameter, so a shared parameter added to `listAuditLog` fails it.
 - HQ › Audit: the export note says "about 5,000": entries written while reading can take a file a little past it.
+
 ### Added — #870 wave 1 item 6 (D3): HQ segment templates, and a store segment from one (window 3; Opus review)
 
 - **HQ › Marketing › Segment templates:** a paged list, New template, and one page per template. Owners write; other HQ roles read.
