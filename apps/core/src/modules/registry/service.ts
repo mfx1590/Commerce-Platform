@@ -13,6 +13,12 @@ import {
   notFound,
   validationError,
 } from '../../lib/errors';
+import {
+  expectedUpdatedAt,
+  isFresh,
+  staleError,
+  type UpdatePrecondition,
+} from '../../lib/precondition';
 import { storeKeyCache } from '../../lib/store-key-cache';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
 import { purchasableProductCount, storeReadiness, type StoreReadinessReport } from './readiness';
@@ -362,7 +368,7 @@ export async function createStore(
 export async function updateStore(
   client: ScopedClient,
   id: string,
-  patch: StoreInput,
+  patch: StoreInput & UpdatePrecondition,
   actor: Actor = SYSTEM_ACTOR,
   opts: { registrar?: StoreRegistrar } = {},
 ): Promise<Store> {
@@ -376,15 +382,24 @@ export async function updateStore(
 async function updateStoreInTx(
   client: ScopedClient,
   id: string,
-  patch: StoreInput,
+  patch: StoreInput & UpdatePrecondition,
   actor: Actor,
   opts: { registrar?: StoreRegistrar },
 ): Promise<Store> {
   validateStoreInput(patch, 'update');
   const organizationId = organizationOf(client);
 
+  const expected = expectedUpdatedAt(patch);
+
   return client.transaction(async (tx) => {
     const before = await lockStore(tx, id);
+    // #975: `expected_updated_at` — the patch applies only to the store as the client read it. This writer may run
+    // no UPDATE of the store row at all (a patch of currencies / locales only), so the precondition is compared
+    // here, under the row lock `lockStore` holds until the commit: nothing can move `updated_at` in between, which
+    // is what comparing inside the UPDATE would give. Before the activation check: a stale form is told so first.
+    if (expected !== null && !(await isFresh(tx, 'store', id, expected))) {
+      throw staleError('store', expected, before.updated_at);
+    }
     // A move to `active` is activation (#413): same prerequisites as `activateStore`, same 409. Checked on the
     // rows as they are BEFORE this patch; an archived store cannot be revived through a status patch either.
     if (patch.status === 'active' && before.status !== 'active') {
@@ -413,10 +428,10 @@ async function updateStoreInTx(
       patch.currencies,
       patch.default_currency ?? before.default_currency,
     );
-    const after = await loadStore(tx, id);
+    let after = await loadStore(tx, id);
 
     const beforeStore = toStore(before);
-    const afterStore = toStore(after);
+    let afterStore = toStore(after);
     // The two sets are compared as sets: a new default only reorders them (default first).
     const comparable = (k: keyof Store, s: Store): string =>
       JSON.stringify(k === 'currencies' || k === 'locales' ? [...(s[k] ?? [])].sort() : s[k]);
@@ -424,6 +439,13 @@ async function updateStoreInTx(
       (k) => k !== 'updated_at' && comparable(k, beforeStore) !== comparable(k, afterStore),
     );
     if (changed.length === 0) return afterStore;
+    // #975: a change of the currency or locale SET alone writes only the child tables. The store was edited all the
+    // same, so its `updated_at` must move — otherwise another editor's precondition would still pass.
+    if (!sets.length) {
+      await tx.query(`UPDATE store SET updated_at = now() WHERE id = $1`, [id]);
+      after = await loadStore(tx, id);
+      afterStore = toStore(after);
+    }
 
     await writeAudit(tx, {
       organizationId,

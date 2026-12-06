@@ -9,6 +9,7 @@ import type { Queryable, ScopedClient } from '@platform/db';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
 import { SYSTEM_ACTOR, writeAudit, type Actor } from '../../lib/audit';
 import { conflict, mapPgError, notFound, validationError } from '../../lib/errors';
+import { expectedUpdatedAt, staleError, type UpdatePrecondition } from '../../lib/precondition';
 import {
   CAMPAIGN_SORT_FIELDS,
   CAMPAIGN_STATUSES,
@@ -276,10 +277,11 @@ export async function updateCampaign(
   client: ScopedClient,
   storeId: string,
   id: string,
-  input: CampaignInput,
+  input: CampaignInput & UpdatePrecondition,
   actor: Actor = SYSTEM_ACTOR,
 ): Promise<Campaign> {
   const v = normaliseCampaignInput(input);
+  const expected = expectedUpdatedAt(input);
   const organizationId = organizationOf(client);
   return client.transaction(async (tx) => {
     const before = toCampaign(await loadRow(tx, storeId, id));
@@ -288,12 +290,13 @@ export async function updateCampaign(
     if (before.status === 'ended') {
       throw conflict('an ended campaign cannot be edited', { status: before.status });
     }
+    // #975: with `expected_updated_at` the write applies only to the row as the client read it (see lib/precondition)
     const updated = await tx
       .query<CampaignRow>(
         `UPDATE campaign SET name = $3, type = $4, starts_at = $5, ends_at = $6, budget_minor = $7, currency = $8,
                              utm_source = $9, utm_medium = $10, utm_campaign = $11, promotion_id = $12,
                              segment_id = $13, landing_path = $14, external_ref = $15, metadata = $16
-          WHERE store_id = $1 AND id = $2
+          WHERE store_id = $1 AND id = $2 AND ($17::timestamptz IS NULL OR updated_at = $17::timestamptz)
          RETURNING ${COLUMNS}`,
         [
           storeId,
@@ -312,10 +315,15 @@ export async function updateCampaign(
           v.landing_path,
           v.external_ref,
           JSON.stringify(v.metadata),
+          expected,
         ],
       )
       .catch((e) => mapPgError(e, `campaign "${v.name}"`));
-    const after = toCampaign(updated.rows[0]!);
+    if (!updated.rows[0]) {
+      const current = await loadRow(tx, storeId, id); // 404 when it is gone
+      throw staleError('campaign', expected ?? '', current.updated_at);
+    }
+    const after = toCampaign(updated.rows[0]);
     await writeAudit(tx, {
       organizationId,
       storeId,
