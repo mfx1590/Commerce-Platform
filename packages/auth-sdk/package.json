@@ -34,7 +34,7 @@
     "@openfga/sdk": "0.9.8",
     "@platform/contracts": "workspace:*",
     "@platform/db": "workspace:*",
-    "jose": "^6.2.18"
+    "jose": "^6.2.19"
   },
   "devDependencies": {
     "@openfga/syntax-transformer": "0.2.3",

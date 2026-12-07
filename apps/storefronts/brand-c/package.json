@@ -21,7 +21,7 @@
     "@platform/contracts": "workspace:*",
     "@platform/ui": "workspace:*",
     "@stripe/react-stripe-js": "7.1.0",
-    "@stripe/stripe-js": "10.4.0",
+    "@stripe/stripe-js": "10.5.0",
     "next": "^15.5.28",
     "next-intl": "^4.16.2",
     "react": "^19.3.1",
