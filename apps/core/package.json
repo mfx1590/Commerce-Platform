@@ -19,7 +19,7 @@
     "catalog:republish": "tsx scripts/catalog-republish.ts"
   },
   "dependencies": {
-    "@clickhouse/client": "1.25.0",
+    "@clickhouse/client": "1.26.0",
     "@medusajs/cli": "2.21.2",
     "@medusajs/draft-order": "2.21.2",
     "@medusajs/framework": "2.21.2",
