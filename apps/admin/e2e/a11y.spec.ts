@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 import { AGAINST_CORE, stamped } from './api-mode';
 import { placeCoreOrder } from './core-order';
+import { signInAsOwner } from './owner';
 import { BRAND_A, signIn } from './staff';
 
 /**
@@ -74,9 +75,19 @@ const STATES = [
   'catalog list with rows selected',
   'order detail',
   'refund confirm dialog',
+  'cancel dialog with a reason and a note',
+  'settings confirmation, refund limit',
   'HQ refusal panel',
   'promotion form with validation errors',
 ] as const;
+
+/**
+ * The HQ states, which only an **owner** can reach — and only against the core, because Prism
+ * answers `/admin/me` with the store-admin example whatever token is sent (the reason
+ * `hq-roles.spec.ts`, `finance.spec.ts` and `bi/bi.spec.ts` all skip their owner halves there).
+ * A store admin gets the refusal panel instead, which the walk above already scans once.
+ */
+const OWNER_STATES = ['HQ BI', 'HQ Finance payouts with its totals', 'HQ audit log'] as const;
 
 /**
  * What this run can actually reach. The core cannot produce a refundable order (see above), so that
@@ -87,7 +98,9 @@ const EXPECTED_STATES: readonly string[] = AGAINST_CORE
   ? STATES.filter((state) => !(UNREACHABLE_AGAINST_CORE as readonly string[]).includes(state))
   : STATES;
 
-async function scan(page: Page, state: (typeof STATES)[number]): Promise<string> {
+type State = (typeof STATES)[number] | (typeof OWNER_STATES)[number];
+
+async function scan(page: Page, state: State): Promise<string> {
   const results = await new AxeBuilder({ page })
     .withTags(WCAG_AA)
     .disableRules([...(ALLOW[state] ?? [])])
@@ -138,7 +151,7 @@ test('the admin has no WCAG A/AA violations in the states this run can reach', a
    */
   const scanned: string[] = [];
   const found = new Map<string, string>();
-  const check = async (state: (typeof STATES)[number]) => {
+  const check = async (state: State) => {
     const detail = await scan(page, state);
     scanned.push(state);
     if (detail !== '') found.set(state, detail);
@@ -181,14 +194,45 @@ test('the admin has no WCAG A/AA violations in the states this run can reach', a
     await check('refund confirm dialog');
   });
 
-  await test.step('5. a refusal panel', async () => {
+  await test.step('5. the cancel dialog, with a reason and a note', async () => {
+    /*
+     * A second dialog, and deliberately a different one: the refund confirm is a question with two
+     * buttons, this is a FORM inside a dialog — a required select, an optional note, and an error
+     * that can appear under either. Opened and left unanswered; `orders-core.spec.ts` covers what
+     * cancelling does.
+     */
+    await page.getByRole('button', { name: 'Cancel order' }).click();
+    const form = page.getByRole('form', { name: 'Cancel order' });
+    await expect(form).toBeVisible();
+    await form.getByLabel('Reason').selectOption('customer_request');
+    await form.getByLabel('Note (optional)').fill('Scanned by the accessibility gate.');
+    await check('cancel dialog with a reason and a note');
+  });
+
+  await test.step('6. a settings card with its confirmation open', async () => {
+    /*
+     * The confirmation names what it is confirming (`settings-card-form.tsx`), so it is a region
+     * with its own label and content built from the change — a shape no other state here has. The
+     * refund limit is the card that always needs one: it is money support may hand back.
+     */
+    await page.goto(`/${BRAND_A}/settings`);
+    const card = page.getByRole('form', { name: 'Refunds settings' });
+    await expect(card).toBeVisible();
+    const limit = card.getByRole('spinbutton').first();
+    await limit.fill('1000');
+    await card.getByRole('button', { name: /^Save/ }).click();
+    await expect(page.getByRole('region', { name: /^Confirm the refunds change/ })).toBeVisible();
+    await check('settings confirmation, refund limit');
+  });
+
+  await test.step('7. a refusal panel', async () => {
     await page.goto('/roles');
     await page.waitForURL(/\/roles$/);
     await expect(page.getByRole('heading', { name: /do not have access/i })).toBeVisible();
     await check('HQ refusal panel');
   });
 
-  await test.step('6. a form showing validation errors', async () => {
+  await test.step('8. a form showing validation errors', async () => {
     await page.goto(`/${BRAND_A}/promotions/new`);
     await page.getByLabel(/^Name/).fill('Axe scan');
     await page.getByLabel(/^Code/).fill('axescan');
@@ -204,6 +248,59 @@ test('the admin has no WCAG A/AA violations in the states this run can reach', a
     ...EXPECTED_STATES,
   ]);
 
+  const report = [...found.entries()]
+    .map(([state, detail]) => `### ${state}\n${detail}`)
+    .join('\n\n');
+  expect(report, 'axe violations, by state').toBe('');
+});
+
+/**
+ * The HQ screens, as the owner who can open them.
+ *
+ * Separate from the walk above because it needs a different principal and a different sign-in
+ * (password + TOTP), and because Prism cannot answer as an owner at all — the whole test skips
+ * there rather than pretending. Three screens that look nothing like each other: BI's figure tiles
+ * and charts, Finance's payout table under its per-currency totals, and the audit log's own
+ * filters.
+ */
+test('the admin has no WCAG A/AA violations in the HQ states an owner reaches', async ({
+  page,
+}) => {
+  test.skip(!AGAINST_CORE, "core mode only: Prism's /admin/me is always the store-admin example");
+
+  const scanned: string[] = [];
+  const found = new Map<string, string>();
+  const check = async (state: State) => {
+    const detail = await scan(page, state);
+    scanned.push(state);
+    if (detail !== '') found.set(state, detail);
+  };
+
+  await test.step('HQ BI', async () => {
+    await signInAsOwner(page, '/bi');
+    await page.waitForURL(/\/bi$/);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await check('HQ BI');
+  });
+
+  await test.step('HQ Finance, payouts with their totals', async () => {
+    await page.goto('/finance?tab=payouts');
+    await page.waitForURL(/tab=payouts/);
+    // The summary only renders when the entity has payouts; the table is the state either way.
+    await expect(
+      page.getByRole('table', { name: 'Payouts' }).or(page.getByRole('status')),
+    ).toBeVisible();
+    await check('HQ Finance payouts with its totals');
+  });
+
+  await test.step('HQ audit log', async () => {
+    await page.goto('/audit');
+    await page.waitForURL(/\/audit$/);
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+    await check('HQ audit log');
+  });
+
+  expect(scanned, 'every HQ state was reached and scanned').toEqual([...OWNER_STATES]);
   const report = [...found.entries()]
     .map(([state, detail]) => `### ${state}\n${detail}`)
     .join('\n\n');
@@ -228,7 +325,6 @@ test('suppresses nothing, and cannot grow quietly', () => {
   // Whatever the list holds, the rule this kind of suite exists for is never in it.
   expect(Object.values(ALLOW).flat()).not.toContain('color-contrast');
   // A suppression can only ever be scoped to a state this suite actually scans.
-  expect(Object.keys(ALLOW).every((state) => (STATES as readonly string[]).includes(state))).toBe(
-    true,
-  );
+  const everyState = [...STATES, ...OWNER_STATES] as readonly string[];
+  expect(Object.keys(ALLOW).every((state) => everyState.includes(state))).toBe(true);
 });
