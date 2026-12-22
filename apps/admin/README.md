@@ -1593,3 +1593,15 @@ the core was fixed: change the screen's words too.
   and every rule that does NOT go out with the reason. It sends that list (per rule the six fields and the state);
   the action reads the rules again and publishes nothing when the set, a field or a state differs, for example because
   a rule started meanwhile. A change between that read and the publish is not caught: the API takes no list.
+
+## HQ › Warehouse's stock-item list
+
+The one list that is **not** the shared table, on purpose (#1014 holds the question). Three things
+to know before changing it:
+
+- Each row carries working forms (move stock, pool a variant, record a count). Flattening the list
+  deletes them; the first attempt did exactly that and the warehouse tests caught it.
+- `listStockItems` takes `sku`, `store_id`, `shared` and a page — **no `sort`**. `store_id` is
+  checked as a uuid before it is sent; an out-of-range `limit` falls back to the default.
+- The CSV export is a server action, so it checks the warehouse HQ section itself
+  (`refuseUnlessHqSection`) before any read — the page's guard does nothing for a crafted POST.
