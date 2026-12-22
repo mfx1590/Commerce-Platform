@@ -3,12 +3,14 @@
  * store-bound row is shown and sent back, the duplicate name on the name, the remount on a new
  * `updated_at`, and the typed delete.
  */
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
+import { startTransition } from 'react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NewTemplateForm, TemplateWorkspace } from '@/app/(hq)/marketing/templates/template-form';
 import { TemplatesTable } from '@/app/(hq)/marketing/templates/templates-table';
 import type { AdminComponents } from '@/lib/api/admin-client';
+import type { ActionResult } from '@/lib/forms/action-result';
 
 const push = vi.hoisted(() => vi.fn());
 const refresh = vi.hoisted(() => vi.fn());
@@ -162,17 +164,63 @@ describe('a new updated_at under the open form', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
+  // The save runs in an async transition. `user.click` returns before React has finished it, and a
+  // plain `rerender` landing then is held back: under load the old form was still on screen (the flake
+  // window 10 saw). These tests settle the save themselves, so nothing depends on the timing.
+  function heldSave() {
+    let settle!: () => void;
+    const update = vi.fn(
+      () =>
+        new Promise<ActionResult<typeof TEMPLATE>>((resolve) => {
+          settle = () => resolve({ status: 'success', data: TEMPLATE });
+        }),
+    );
+    return { update, settle: () => settle() };
+  }
+  const SAVED = { ...TEMPLATE, name: 'VIP!', updated_at: '2026-12-01T10:05:00Z' };
+
   it('after its own save it says "Saved", not that anything was dropped', async () => {
     const user = userEvent.setup();
-    const { rerender } = render(workspace());
+    const { update, settle } = heldSave();
+    const { rerender } = render(workspace({ update }));
     await user.type(screen.getByLabelText('Name'), '!');
     await user.click(screen.getByRole('button', { name: 'Save template' }));
-    expect(refresh).toHaveBeenCalled();
-    rerender(
-      workspace({ template: { ...TEMPLATE, name: 'VIP!', updated_at: '2026-12-01T10:05:00Z' } }),
-    );
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(refresh).not.toHaveBeenCalled();
+    await act(async () => settle());
+    expect(refresh).toHaveBeenCalledTimes(1);
+    await act(async () => rerender(workspace({ update, template: SAVED })));
+    expect(screen.getByLabelText('Name')).toHaveValue('VIP!');
     expect(screen.getByRole('status')).toHaveTextContent(/^Saved\./);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('also when the refreshed page arrives inside the save, as router.refresh() brings it', async () => {
+    const user = userEvent.setup();
+    const { update, settle } = heldSave();
+    const { rerender } = render(workspace({ update }));
+    refresh.mockImplementationOnce(() =>
+      startTransition(() => rerender(workspace({ update, template: SAVED }))),
+    );
+    await user.type(screen.getByLabelText('Name'), '!');
+    await user.click(screen.getByRole('button', { name: 'Save template' }));
+    await act(async () => settle());
+    expect(screen.getByLabelText('Name')).toHaveValue('VIP!');
+    expect(screen.getByRole('status')).toHaveTextContent(/^Saved\./);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('an edit made while the save runs is not called saved, and the remount says it was dropped', async () => {
+    const user = userEvent.setup();
+    const { update, settle } = heldSave();
+    const { rerender } = render(workspace({ update }));
+    await user.type(screen.getByLabelText('Name'), '!');
+    await user.click(screen.getByRole('button', { name: 'Save template' }));
+    await user.type(screen.getByLabelText('Description'), ' more');
+    await act(async () => settle());
+    await act(async () => rerender(workspace({ update, template: SAVED })));
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/changes were dropped/);
   });
 });
 

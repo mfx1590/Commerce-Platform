@@ -395,6 +395,94 @@ describe('order rows (#921, from the writers #920 added)', () => {
   });
 });
 
+describe('refund attention rows (#918: order.refund_attention / order.refund_attention_cleared)', () => {
+  const REFUND = '70000000-0000-4000-8000-000000000001';
+  const HOLDER = '70000000-0000-4000-8000-000000000002';
+  const flagged = (flag: unknown) =>
+    fieldChanges({
+      action: 'order.refund_attention',
+      entity_type: 'order',
+      before: {},
+      after: { refund_attention: flag, changed_fields: ['metadata'] },
+    });
+
+  it('a failed refund: the PSP’s failure code is shown, the ids and the time are not', () => {
+    expect(
+      flagged({
+        refund_id: REFUND,
+        reason: 'expired_or_canceled_card',
+        at: '2026-12-06T10:00:00Z',
+      }),
+    ).toEqual([
+      // `metadata` is only named by `changed_fields`: a name, never a value
+      { field: 'metadata', kind: 'redacted', before: null, after: null },
+      { field: 'refund_attention', kind: 'shown', before: null, after: 'expired_or_canceled_card' },
+    ]);
+  });
+
+  it('a key collision: a sentence instead of the code and the other refund’s id; says a person must clear it', () => {
+    const [, change] = flagged({
+      refund_id: REFUND,
+      reason: `reconciled_refund_key_held_by:${HOLDER}`,
+      at: '2026-12-06T10:00:00Z',
+      manual: true,
+    });
+    expect(change).toEqual({
+      field: 'refund_attention',
+      kind: 'shown',
+      before: null,
+      after: 'two refund rows share one key (cleared by a person only)',
+    });
+    expect(JSON.stringify(change)).not.toContain(HOLDER);
+  });
+
+  it('fails closed: a reason that is not a bare code, or a body of another shape, is redacted', () => {
+    const redacted = { field: 'refund_attention', kind: 'redacted', before: null, after: null };
+    for (const flag of [
+      { refund_id: REFUND, reason: `customer phoned: ${MARKER}` },
+      { refund_id: REFUND, reason: `Refund failed for ${MARKER}` },
+      { refund_id: REFUND, reason: `reconciled_refund_key_held_by:${MARKER}` },
+      { refund_id: REFUND, reason: `some_other_code:${HOLDER}` },
+      { refund_id: REFUND, reason: `a:${HOLDER}:${MARKER}` },
+      { refund_id: MARKER, reason: 'expired_or_canceled_card' },
+      { refund_id: REFUND, reason: 'expired_or_canceled_card', manual: MARKER },
+      { refund_id: REFUND },
+      [MARKER],
+      // plain text where the object should be: a field with a declared shape never prints a scalar
+      `call the customer: ${MARKER}`,
+      42,
+    ]) {
+      const changes = flagged(flag);
+      expect(changes.at(-1), JSON.stringify(flag)).toEqual(redacted);
+      expect(JSON.stringify(changes)).not.toContain(MARKER);
+    }
+  });
+
+  it('cleared: the two refund ids are shown — store-scoped uuids, like an exchange’s ids', () => {
+    expect(
+      fieldChanges({
+        action: 'order.refund_attention_cleared',
+        entity_type: 'order',
+        before: {},
+        after: {
+          failed_refund_id: REFUND,
+          settled_by_refund_id: HOLDER,
+          changed_fields: ['metadata'],
+        },
+      }),
+    ).toEqual([
+      { field: 'failed_refund_id', kind: 'shown', before: null, after: REFUND },
+      { field: 'metadata', kind: 'redacted', before: null, after: null },
+      { field: 'settled_by_refund_id', kind: 'shown', before: null, after: HOLDER },
+    ]);
+  });
+
+  it('both actions read as plain words', () => {
+    expect(actionVerb('order.refund_attention')).toBe('refund needs attention');
+    expect(actionVerb('order.refund_attention_cleared')).toBe('refund attention cleared');
+  });
+});
+
 describe('the three renderings of one change (#933 review)', () => {
   it('an explicitly null value still reads "none" — that word is reserved for it', () => {
     expect(
