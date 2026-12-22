@@ -301,13 +301,16 @@ const result = await readUnlessInvalid(query, () =>
 Admin API as an undeclared parameter.
 
 **Sort and filter values are checked against the contract (#870 item 2).** Every list passes its operation's
-sortable columns and its filter rules (`src/lib/table/filter-rules.ts`: text, uuid, enum, date-time, boolean,
-taken from the parameter's type in `admin-api.yaml`).
+sortable columns and its filter rules (`src/lib/table/filter-rules.ts`: text, uuid, enum, date-time, date, integer,
+boolean, taken from the parameter's type in `admin-api.yaml` or `accounting.yaml`).
 
 - **A sort the operation doesn't take falls back to the default, silently.** A sort can't show more than was
   asked for.
 - **A filter value that breaks its rule stops the read and is named** ("These filters can't be used", with Clear
-  filters). Dropping it would widen the result.
+  filters). Dropping it would widen the result. A filter given twice is named the same way.
+- **While a filter is refused, the page offers Clear filters and nothing else:** no export, search, bulk, page
+  size or paging, since each would act on the list without that filter. `DataTable` refuses to render its
+  controls for such a query too (#1040 review).
 - **Each path checks for itself, with the same rules:** the page (`readUnlessInvalid`), the POST searches
   (`search-lists.ts`), bulk "all matching" (`runStoreBulkAction`'s `filterRules`) and the CSV exports
   (`exportStoreList` / `exportHqList`, where the rules are required).

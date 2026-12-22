@@ -1,4 +1,5 @@
 import { StoreSectionGuard } from '@/components/shell/section-guard';
+import { paramsFromRecord, readUnlessInvalid } from '@/lib/table/filter-rules';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import Link from 'next/link';
@@ -28,10 +29,8 @@ export default async function SegmentsPage({
   const { storeId } = await params;
   const raw = await searchParams;
 
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
 
   const query = parseTableQuery(
     search,
@@ -41,7 +40,9 @@ export default async function SegmentsPage({
     SEGMENT_FILTER_RULES,
   );
   const [result, principal] = await Promise.all([
-    listSegments(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () =>
+      listSegments(storeId, toContractQuery(query, { sortable: true })),
+    ),
     loadPrincipal(),
   ]);
   const canAdmin =

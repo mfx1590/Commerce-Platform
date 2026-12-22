@@ -1,4 +1,5 @@
 import { HqSectionGuard } from '@/components/shell/section-guard';
+import { paramsFromRecord, readUnlessInvalid } from '@/lib/table/filter-rules';
 import { isServiceAccount } from '@/lib/roles';
 import { mayManageRoles } from '@/lib/roles/gate';
 import { forStaffUserRows } from '@/lib/roles/user-row';
@@ -79,10 +80,8 @@ export default async function RolesPage({
    * `searchStaffUsersAction` (POST), and `?user=` is not a filter — it is carried by `keepParams`
    * and never sent to the API.
    */
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
   const query = parseTableQuery(
     search,
     USER_URL_FILTER_KEYS,
@@ -92,7 +91,7 @@ export default async function RolesPage({
   );
 
   const [users, stores] = await Promise.all([
-    listUsers(toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () => listUsers(toContractQuery(query, { sortable: true }))),
     listStores({ limit: 100 }),
   ]);
   const storeOptions: StoreOption[] = stores.ok

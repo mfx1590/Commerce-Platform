@@ -2204,6 +2204,19 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - Tests: `list-params-drift` (new) pins every list's sortable columns, filters and filter types to `admin-api.yaml`
   and fails on a list that skips the checks; `list-validation` (new) refuses the same bad filter on each path. `js-yaml`
   (5.5.0, already in the lockfile through `@platform/contracts`) is a dev dependency of the admin for the drift test.
+- **#1040 review: a refused page offers Clear filters and nothing else.** Export, search, bulk, page-size and paging
+  controls used to stay on screen and act on the list WITHOUT the refused filter (`/orders?status=shipped` exported
+  every order). The pages render the refusal only, and `DataTable` does the same if a refused query reaches it.
+  HQ › Warehouse hides its page size and export while a filter is refused.
+- **A filter given twice is named**, not dropped and not narrowed to the first value (`?status=draft&status=published`
+  widened the list): on the pages, in the warehouse, and in the POST searches, which also name a non-string value.
+- **Store Inventory and pick lists are checked too:** a bad `warehouse_id` or `below_available` used to be dropped
+  (every warehouse listed); pick lists forwarded raw values. **HQ › Finance** read the wider ledger under an
+  "Ignored" note; a bad or repeated journal or payout filter now stops the read and is named.
+- New rule kinds `date` (a calendar day) and `integer`; a date-time on a day that doesn't exist (`2026-02-30T…`) is
+  refused. The drift table covers inventory, pick lists and the two Accounting lists, and fails on a list page that
+  doesn't read through `readUnlessInvalid`. Tests: `list-refusal-controls` (new) checks the rendered pages.
+
 ### Added — #870 item 2: HQ › Finance's journal and payouts, improved in place
 
 Page size, CSV and the one filter the screen was missing, on the existing panels — the same

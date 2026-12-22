@@ -40,6 +40,8 @@ export interface TableQueryDefaults {
 /** A minimal read-only view of URLSearchParams, so tests need no DOM. */
 export interface ReadableParams {
   get: (name: string) => string | null;
+  /** Every value of a key; when present, a filter given more than once is named invalid (it would widen). */
+  getAll?: (name: string) => string[];
 }
 
 function positiveInt(raw: string | null, fallback: number, max?: number): number {
@@ -69,8 +71,13 @@ export function parseTableQuery(
    */
   rules?: FilterRules,
 ): TableQuery {
-  const raw: Record<string, string> = {};
+  const raw: Record<string, string | string[]> = {};
   for (const key of filterKeys) {
+    const all = params.getAll?.(key) ?? [];
+    if (rules !== undefined && all.length > 1) {
+      raw[key] = all;
+      continue;
+    }
     const value = params.get(key);
     if (value !== null && value !== '') {
       raw[key] = value;
@@ -78,7 +85,14 @@ export function parseTableQuery(
   }
   const checked =
     rules === undefined
-      ? { filters: raw, invalid: [] as string[] }
+      ? {
+          filters: Object.fromEntries(
+            Object.entries(raw).filter(
+              (entry): entry is [string, string] => typeof entry[1] === 'string',
+            ),
+          ),
+          invalid: [] as string[],
+        }
       : checkFilters(
           raw,
           Object.fromEntries(Object.entries(rules).filter(([key]) => filterKeys.includes(key))),

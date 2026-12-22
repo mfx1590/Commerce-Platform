@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { paramsFromRecord, readUnlessInvalid } from '@/lib/table/filter-rules';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { ApiStatePanel, EmptyPanel } from '@/components/states/state-panel';
 import { Button } from '@/components/ui/button';
@@ -40,10 +41,8 @@ export default async function PromotionsPage({
 }) {
   const { storeId } = await params;
   const raw = await searchParams;
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
   const query = parseTableQuery(
     search,
     PROMOTION_FILTER_KEYS,
@@ -56,7 +55,9 @@ export default async function PromotionsPage({
   // Four reads in parallel, each failing alone: the report is window 17's route and the core may
   // not serve it yet; the store only supplies the locale.
   const [promotions, report, store, principal] = await Promise.all([
-    listPromotions(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () =>
+      listPromotions(storeId, toContractQuery(query, { sortable: true })),
+    ),
     getPromotionReport(storeId, range),
     getStore(storeId),
     loadPrincipal(),

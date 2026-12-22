@@ -1,5 +1,10 @@
 import Link from 'next/link';
-import { readUnlessInvalid } from '@/lib/table/filter-rules';
+import { InvalidFiltersPanel } from '@/components/states/state-panel';
+import {
+  invalidFiltersFailure,
+  paramsFromRecord,
+  readUnlessInvalid,
+} from '@/lib/table/filter-rules';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -30,10 +35,8 @@ export default async function CampaignsPage({
   const { storeId } = await params;
   const raw = await searchParams;
 
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
 
   const query = parseTableQuery(
     search,
@@ -66,19 +69,29 @@ export default async function CampaignsPage({
             }
           />
           <CardBody>
-            <CampaignsTable
-              storeId={storeId}
-              canAdmin={canAdmin}
-              rows={result.ok ? result.data.items : []}
-              total={result.ok ? result.data.total : 0}
-              query={query}
-              emptyAction={
-                <Link href={`/${storeId}/marketing/campaigns/new`}>
-                  <Button>Create the first campaign</Button>
-                </Link>
-              }
-              error={result.ok ? undefined : { status: result.status, error: result.error }}
-            />
+            {/* A filter that can't be used: only the refusal and Clear filters, no export, search, bulk or paging
+              that would act on the wider list (#1040 review). */}
+            {(query.invalidFilters ?? []).length > 0 ? (
+              <InvalidFiltersPanel
+                error={invalidFiltersFailure(query.invalidFilters ?? []).error}
+              />
+            ) : (
+              <>
+                <CampaignsTable
+                  storeId={storeId}
+                  canAdmin={canAdmin}
+                  rows={result.ok ? result.data.items : []}
+                  total={result.ok ? result.data.total : 0}
+                  query={query}
+                  emptyAction={
+                    <Link href={`/${storeId}/marketing/campaigns/new`}>
+                      <Button>Create the first campaign</Button>
+                    </Link>
+                  }
+                  error={result.ok ? undefined : { status: result.status, error: result.error }}
+                />
+              </>
+            )}
           </CardBody>
         </Card>
       </div>

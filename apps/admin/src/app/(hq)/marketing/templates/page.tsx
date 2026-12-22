@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { paramsFromRecord, readUnlessInvalid } from '@/lib/table/filter-rules';
 import { HqSectionGuard } from '@/components/shell/section-guard';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -18,13 +19,11 @@ export default async function TemplatesPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const raw = await searchParams;
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') params.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const params = paramsFromRecord(raw);
   const query = parseTableQuery(params, [], { sort: null, order: 'desc' }, [], {});
   const [result, principal] = await Promise.all([
-    listSegmentTemplates(toContractQuery(query)),
+    readUnlessInvalid(query, () => listSegmentTemplates(toContractQuery(query))),
     loadPrincipal(),
   ]);
   const canWrite =

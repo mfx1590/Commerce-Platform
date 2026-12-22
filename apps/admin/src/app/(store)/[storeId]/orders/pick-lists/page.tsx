@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { checkFilters, readUnlessInvalid } from '@/lib/table/filter-rules';
+import { PICK_LIST_FILTER_RULES } from './pick-lists.config';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
 import {
   ApiStatePanel,
@@ -42,12 +44,28 @@ export default async function PickListsPage({
     );
   }
 
-  const query: Record<string, string> = {};
-  for (const key of ['warehouse_id', 'status', 'page', 'limit'] as const) {
+  // Checked against `listPickLists`' types before the call (#1040 review): a bad or repeated filter is named and
+  // nothing is read, because dropping it would list every warehouse. Page and limit only ever narrow, so a bad one
+  // is simply left out.
+  const checked = checkFilters(
+    { warehouse_id: raw['warehouse_id'], status: raw['status'] },
+    PICK_LIST_FILTER_RULES,
+  );
+  const query: Record<string, string> = { ...checked.filters };
+  for (const key of ['page', 'limit'] as const) {
     const value = raw[key];
-    if (typeof value === 'string' && value !== '') query[key] = value;
+    if (
+      typeof value === 'string' &&
+      /^[1-9]\d{0,5}$/.test(value) &&
+      (key === 'page' || Number(value) <= 100)
+    ) {
+      query[key] = value;
+    }
   }
-  const [lists, warehouses] = await Promise.all([listPickLists(storeId, query), listWarehouses()]);
+  const [lists, warehouses] = await Promise.all([
+    readUnlessInvalid({ invalidFilters: checked.invalid }, () => listPickLists(storeId, query)),
+    listWarehouses(),
+  ]);
 
   return (
     <StoreSectionGuard storeId={storeId} id="orders">

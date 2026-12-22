@@ -241,7 +241,8 @@ async function StockItems({
   // dropped, which listed every store's items under a filter the reader thought was on: now nothing is read
   // and the filter is named (#870 item 2).
   const checked = checkFilters(
-    { sku: param(raw, 'sku'), store_id: param(raw, 'store_id'), shared: param(raw, 'shared') },
+    // The raw values, arrays included: a repeated filter is named, not turned into nothing (#1040 review).
+    { sku: raw['sku'], store_id: raw['store_id'], shared: raw['shared'] },
     STOCK_ITEM_FILTER_RULES,
   );
   const sku = checked.filters['sku'] ?? '';
@@ -368,14 +369,17 @@ async function StockItems({
             <input type="hidden" name="limit" value={String(limit)} />
           </form>
 
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <PageSize limit={limit} base={listBase} />
-            {/*
+          {/* While a filter is refused, no page size and no export: both would act on the wider list (#1040 review). */}
+          {checked.invalid.length > 0 ? null : (
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <PageSize limit={limit} base={listBase} />
+              {/*
               No PII and no money in these columns, so this list may be taken away as a file where
               the staff and customer lists may not. The gate is inside the action.
             */}
-            <ExportStockItemsButton filters={filters} />
-          </div>
+              <ExportStockItemsButton filters={filters} />
+            </div>
+          )}
 
           {!result.ok ? (
             <RequestErrorPanel status={result.status} error={result.error} />

@@ -14,6 +14,10 @@ export type FilterRule =
   | { kind: 'uuid' }
   | { kind: 'enum'; values: readonly string[] }
   | { kind: 'date-time' }
+  /** `format: date`: a calendar day, `YYYY-MM-DD`, that exists (no 2026-02-30). */
+  | { kind: 'date' }
+  /** `type: integer`: whole digits, optionally negative. */
+  | { kind: 'integer' }
   | { kind: 'boolean' };
 
 export type FilterRules = Readonly<Record<string, FilterRule>>;
@@ -22,6 +26,8 @@ export const text = (): FilterRule => ({ kind: 'text' });
 export const uuid = (): FilterRule => ({ kind: 'uuid' });
 export const oneOf = (values: readonly string[]): FilterRule => ({ kind: 'enum', values });
 export const dateTime = (): FilterRule => ({ kind: 'date-time' });
+export const day = (): FilterRule => ({ kind: 'date' });
+export const whole = (): FilterRule => ({ kind: 'integer' });
 export const flag = (): FilterRule => ({ kind: 'boolean' });
 
 /** The longest value any filter takes; the API caps its own strings, this keeps nonsense out of a request. */
@@ -30,6 +36,13 @@ export const MAX_FILTER_LENGTH = 200;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** RFC 3339, as the contract's `format: date-time`: a day, a time, and a zone. */
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A day that is on the calendar: `Date.parse` rolls 2026-02-30 over to March, so the round trip is checked. */
+function isCalendarDay(value: string): boolean {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
 
 export function isValidFilter(rule: FilterRule, value: string): boolean {
   if (value.length > MAX_FILTER_LENGTH) return false;
@@ -41,14 +54,18 @@ export function isValidFilter(rule: FilterRule, value: string): boolean {
     case 'enum':
       return rule.values.includes(value);
     case 'date-time':
-      return DATE_TIME.test(value) && !Number.isNaN(Date.parse(value));
+      return (
+        DATE_TIME.test(value) &&
+        isCalendarDay(value.slice(0, 10)) &&
+        !Number.isNaN(Date.parse(value))
+      );
+    case 'date':
+      return DATE.test(value) && isCalendarDay(value);
+    case 'integer':
+      return /^-?\d{1,15}$/.test(value);
     case 'boolean':
       return value === 'true' || value === 'false';
   }
-}
-
-export function filterKeysOf(rules: FilterRules): string[] {
-  return Object.keys(rules);
 }
 
 /** A key as a reader would say it: `category_id` → "category id". */
@@ -70,12 +87,28 @@ export function checkFilters(
   const invalid: string[] = [];
   for (const key of Object.keys(rules)) {
     if (!Object.hasOwn(filters, key)) continue;
-    const value = filters[key];
+    // `?status=a&status=b` arrives as an array. Keeping one of the two would pick for the reader, and dropping
+    // both would widen the list: it is named, like any other value that can't be used.
+    const raw = filters[key];
+    const value = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
     if (value === undefined || value === null || value === '') continue;
     if (typeof value === 'string' && isValidFilter(rules[key]!, value)) valid[key] = value;
     else invalid.push(key);
   }
   return { filters: valid, invalid };
+}
+
+/** A page's search params, every value kept: a repeated key stays repeated, so the check can name it. */
+export function paramsFromRecord(
+  raw: Readonly<Record<string, string | string[] | undefined>>,
+): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(raw)) {
+    for (const each of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
+      params.append(key, each);
+    }
+  }
+  return params;
 }
 
 /** The sentence a refused read shows, naming each filter. */

@@ -57,6 +57,18 @@ import {
   STOCK_ITEM_FILTER_RULES,
 } from '@/app/(hq)/warehouse/stock-items.config';
 
+import {
+  INVENTORY_FILTER_RULES,
+  INVENTORY_SORTS,
+} from '@/app/(store)/[storeId]/inventory/inventory.config';
+import { PICK_LIST_FILTER_RULES } from '@/app/(store)/[storeId]/orders/pick-lists/pick-lists.config';
+import {
+  JOURNAL_FILTER_KEYS,
+  JOURNAL_FILTER_RULES,
+  PAYOUT_FILTER_KEYS,
+  PAYOUT_FILTER_RULES,
+} from '@/lib/finance';
+
 interface Schema {
   type?: string;
   format?: string;
@@ -70,15 +82,19 @@ interface Parameter {
 }
 type Operation = { operationId?: string; parameters?: Parameter[] };
 
-const spec = load(
-  readFileSync(resolve(process.cwd(), '../../packages/contracts/openapi/admin-api.yaml'), 'utf8'),
-) as {
+type Spec = {
   paths: Record<string, Record<string, Operation> & { parameters?: Parameter[] }>;
   components: { parameters: Record<string, Parameter> };
 };
+const specOf = (file: string) =>
+  load(
+    readFileSync(resolve(process.cwd(), '../../packages/contracts/openapi', file), 'utf8'),
+  ) as Spec;
+const SPECS = { admin: specOf('admin-api.yaml'), accounting: specOf('accounting.yaml') };
 
 /** An operation's query parameters, `$ref`s resolved, the path's own parameters included. */
-function queryOf(operationId: string): Parameter[] {
+function queryOf(operationId: string, api: keyof typeof SPECS = 'admin'): Parameter[] {
+  const spec = SPECS[api];
   for (const item of Object.values(spec.paths)) {
     for (const [method, op] of Object.entries(item)) {
       if (method === 'parameters' || (op as Operation).operationId !== operationId) continue;
@@ -89,7 +105,7 @@ function queryOf(operationId: string): Parameter[] {
         .filter((p) => p.in === 'query');
     }
   }
-  throw new Error(`${operationId} is not in admin-api.yaml`);
+  throw new Error(`${operationId} is not in the ${api} spec`);
 }
 
 /** The rule a contract parameter calls for. */
@@ -97,6 +113,8 @@ function ruleFor(schema: Schema = {}): FilterRule {
   if (schema.enum !== undefined) return { kind: 'enum', values: schema.enum };
   if (schema.format === 'uuid') return { kind: 'uuid' };
   if (schema.format === 'date-time') return { kind: 'date-time' };
+  if (schema.format === 'date') return { kind: 'date' };
+  if (schema.type === 'integer') return { kind: 'integer' };
   if (schema.type === 'boolean') return { kind: 'boolean' };
   if (schema.type === 'string' && schema.format === undefined) return { kind: 'text' };
   throw new Error(`no rule for ${JSON.stringify(schema)}`);
@@ -110,6 +128,10 @@ const LISTS: {
   sortable: readonly string[];
   keys: readonly string[];
   rules: FilterRules;
+  /** Which spec: the Admin API unless said. */
+  api?: 'admin' | 'accounting';
+  /** Parameters the page never takes from the address, with why. */
+  notOffered?: readonly string[];
 }[] = [
   {
     operationId: 'listProducts',
@@ -168,28 +190,59 @@ const LISTS: {
   },
   // The templates page passes these inline: no sort, no filters.
   { operationId: 'listSegmentTemplates', sortable: [], keys: [], rules: {} },
+  {
+    operationId: 'listInventoryLevels',
+    sortable: INVENTORY_SORTS,
+    keys: Object.keys(INVENTORY_FILTER_RULES),
+    rules: INVENTORY_FILTER_RULES,
+    // `store_id` is the page's own store; `variant_id` is not offered.
+    notOffered: ['store_id', 'variant_id'],
+  },
+  {
+    operationId: 'listPickLists',
+    sortable: [],
+    keys: Object.keys(PICK_LIST_FILTER_RULES),
+    rules: PICK_LIST_FILTER_RULES,
+  },
+  {
+    operationId: 'listJournalLines',
+    api: 'accounting',
+    sortable: [],
+    keys: JOURNAL_FILTER_KEYS,
+    rules: JOURNAL_FILTER_RULES,
+  },
+  {
+    operationId: 'listPayouts',
+    api: 'accounting',
+    sortable: [],
+    keys: PAYOUT_FILTER_KEYS,
+    rules: PAYOUT_FILTER_RULES,
+  },
 ];
 
-describe.each(LISTS)('$operationId', ({ operationId, sortable, keys, rules }) => {
-  const query = queryOf(operationId);
+describe.each(LISTS)(
+  '$operationId',
+  ({ operationId, sortable, keys, rules, api, notOffered = [] }) => {
+    const query = queryOf(operationId, api).filter((p) => !notOffered.includes(p.name));
 
-  it('sorts by exactly the columns the operation sorts by (none, when it has no sort)', () => {
-    const sort = query.find((p) => p.name === 'sort');
-    expect([...sortable].sort()).toEqual([...(sort?.schema?.enum ?? [])].sort());
-  });
+    it('sorts by exactly the columns the operation sorts by (none, when it has no sort)', () => {
+      const sort = query.find((p) => p.name === 'sort');
+      expect([...sortable].sort()).toEqual([...(sort?.schema?.enum ?? [])].sort());
+    });
 
-  it('filters by exactly the operation’s filters, each with the rule its type calls for', () => {
-    const filters = query.filter((p) => !PAGING.includes(p.name));
-    expect([...keys].sort()).toEqual(filters.map((p) => p.name).sort());
-    expect(Object.keys(rules).sort()).toEqual([...keys].sort());
-    for (const parameter of filters) {
-      expect([parameter.name, rules[parameter.name]]).toEqual([
-        parameter.name,
-        ruleFor(parameter.schema),
-      ]);
-    }
-  });
-});
+    it('filters by exactly the operation’s filters, each with the rule its type calls for', () => {
+      const filters = query.filter((p) => !PAGING.includes(p.name));
+      expect([...keys].sort()).toEqual(filters.map((p) => p.name).sort());
+      expect(Object.keys(rules).sort()).toEqual([...keys].sort());
+      for (const parameter of filters) {
+        expect([parameter.name, rules[parameter.name]]).toEqual([
+          parameter.name,
+          ruleFor(parameter.schema),
+        ]);
+      }
+    });
+  },
+);
 
 describe('every list goes through the checks', () => {
   const SRC = resolve(process.cwd(), 'src');
@@ -224,6 +277,23 @@ describe('every list goes through the checks', () => {
     }
     return commas;
   };
+
+  it('every page that parses a list reads it through readUnlessInvalid (nothing read while a filter is refused)', () => {
+    const pages = files.filter(
+      (file) => file.endsWith('/page.tsx') && read(file).includes('parseTableQuery('),
+    );
+    expect(pages.length).toBeGreaterThanOrEqual(10);
+    for (const file of pages)
+      expect([file, read(file).includes('readUnlessInvalid(')]).toEqual([file, true]);
+    // The pages that check their own filters do the same.
+    for (const file of [
+      'app/(hq)/warehouse/page.tsx',
+      'app/(store)/[storeId]/inventory/page.tsx',
+      'app/(store)/[storeId]/orders/pick-lists/page.tsx',
+    ]) {
+      expect([file, read(file).includes('readUnlessInvalid(')]).toEqual([file, true]);
+    }
+  });
 
   it('every parseTableQuery call passes the sortable columns AND the filter rules', () => {
     const calls = files.flatMap((file) =>

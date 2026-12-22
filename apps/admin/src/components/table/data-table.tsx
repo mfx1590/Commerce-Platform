@@ -12,7 +12,8 @@ import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } f
 import { Button } from '@/components/ui/button';
 import { pageSizeOptions } from '@/lib/table/page-size';
 import { tableOwnedParams, usableKeepParams, withKeptParams } from '@/lib/table/keep-params';
-import { ApiStatePanel, EmptyPanel } from '@/components/states/state-panel';
+import { ApiStatePanel, EmptyPanel, InvalidFiltersPanel } from '@/components/states/state-panel';
+import { invalidFiltersFailure } from '@/lib/table/filter-rules';
 import type { AdminError } from '@/lib/api/admin-client';
 import {
   ariaSort,
@@ -192,6 +193,12 @@ export function DataTable<T>({
   const pages = pageCount(total, query.limit);
   const range = describeRange(query.page, query.limit, total);
   const selected = selectionCount(selection);
+
+  // A query with a filter that can't be used (#1040 review) gets no controls at all: search, export, bulk and
+  // paging would all act on the list WITHOUT that filter. The page shows this already; this is the second lock.
+  if ((query.invalidFilters ?? []).length > 0) {
+    return <InvalidFiltersPanel error={invalidFiltersFailure(query.invalidFilters ?? []).error} />;
+  }
 
   return (
     <div className="space-y-3">

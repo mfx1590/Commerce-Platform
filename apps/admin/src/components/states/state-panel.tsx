@@ -245,12 +245,6 @@ export function RequestErrorPanel({ status, error }: { status: number; error: Ad
 }
 
 /**
- * The single entry point: hand it any failed `ApiResult` and it picks the right panel.
- *
- * Screens should call this rather than branching on status themselves — that is what keeps the
- * pattern one pattern.
- */
-/**
  * The admin read nothing because a filter in the address can't be used (`lib/table/filter-rules.ts`). Leaving
  * the filter out would have shown more than was asked for, so the panel names it and offers a clean list.
  */
@@ -272,6 +266,12 @@ export function InvalidFiltersPanel({ error }: { error: AdminError }) {
   );
 }
 
+/**
+ * The single entry point: hand it any failed `ApiResult` and it picks the right panel.
+ *
+ * Screens should call this rather than branching on status themselves — that is what keeps the
+ * pattern one pattern.
+ */
 export function ApiStatePanel({
   status,
   error,

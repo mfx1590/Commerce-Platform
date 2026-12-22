@@ -1,5 +1,10 @@
 import { StoreSectionGuard } from '@/components/shell/section-guard';
-import { readUnlessInvalid } from '@/lib/table/filter-rules';
+import { InvalidFiltersPanel } from '@/components/states/state-panel';
+import {
+  invalidFiltersFailure,
+  paramsFromRecord,
+  readUnlessInvalid,
+} from '@/lib/table/filter-rules';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { listFeeds } from '../_api';
@@ -19,10 +24,8 @@ export default async function FeedsPage({
   const { storeId } = await params;
   const raw = await searchParams;
 
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
 
   const query = parseTableQuery(
     search,
@@ -43,13 +46,23 @@ export default async function FeedsPage({
             description="What Google Merchant and Meta fetch. Publishing regenerates the file; the channel picks it up on its own schedule."
           />
           <CardBody>
-            <FeedsTable
-              storeId={storeId}
-              rows={result.ok ? result.data.items : []}
-              total={result.ok ? result.data.total : 0}
-              query={query}
-              error={result.ok ? undefined : { status: result.status, error: result.error }}
-            />
+            {/* A filter that can't be used: only the refusal and Clear filters, no export, search, bulk or paging
+              that would act on the wider list (#1040 review). */}
+            {(query.invalidFilters ?? []).length > 0 ? (
+              <InvalidFiltersPanel
+                error={invalidFiltersFailure(query.invalidFilters ?? []).error}
+              />
+            ) : (
+              <>
+                <FeedsTable
+                  storeId={storeId}
+                  rows={result.ok ? result.data.items : []}
+                  total={result.ok ? result.data.total : 0}
+                  query={query}
+                  error={result.ok ? undefined : { status: result.status, error: result.error }}
+                />
+              </>
+            )}
           </CardBody>
         </Card>
       </div>

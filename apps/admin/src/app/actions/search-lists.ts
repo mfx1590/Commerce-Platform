@@ -85,12 +85,22 @@ function toQuery(
     if (typeof value === 'string' || typeof value === 'number') params.set(key, String(value));
   }
   const filters = source['filters'];
+  // A value that is not one string (a list, a number, an object) is not dropped: dropping it would search the
+  // wider list. Lists keep every value, so the parser names a repeated key; anything else is named here.
+  const unreadable: string[] = [];
   if (typeof filters === 'object' && filters !== null) {
     for (const [key, value] of Object.entries(filters as Record<string, unknown>)) {
-      if (typeof value === 'string') params.set(key, value);
+      if (typeof value === 'string') params.append(key, value);
+      else if (Array.isArray(value) && value.every((each) => typeof each === 'string')) {
+        for (const each of value) params.append(key, each);
+      } else if (value !== undefined && value !== null) unreadable.push(key);
     }
   }
-  return parseTableQuery(params, filterKeys, defaults, sortable, rules);
+  const query = parseTableQuery(params, filterKeys, defaults, sortable, rules);
+  const named = unreadable.filter((key) => filterKeys.includes(key));
+  return named.length === 0 || rules === undefined
+    ? query
+    : { ...query, invalidFilters: [...new Set([...(query.invalidFilters ?? []), ...named])] };
 }
 
 /** A filter that breaks its rule: nothing is read, because leaving it out would widen the result. */
