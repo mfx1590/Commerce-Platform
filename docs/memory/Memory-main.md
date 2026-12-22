@@ -18,6 +18,15 @@ How to run the project solo on Max 5x: docs/plan/solo-max5x-schedule.md · Owner
 
 ## Current status
 - **2026-11-16 ~09:45 local (08:45Z): MANAGER SESSION FOURTEEN STARTED (Opus 5.5, session id local_… titled "Manager session fourteen"). State at start; the handover bullet below still holds the PR order and window ids.**
+  - **12-22 ~21:00 local — STATE. READ THIS FIRST; supersedes the two 12-22 bullets below.**
+    - **MERGED 12-22 (11):** #1029, #1032, #1009, #932, #1031, #1017, #1039, #1011, #1042, #1046, #1040. Closed: #975 #967 #969 #972 #922 #1044 #1035 #1037 #286.
+    - **DOCKER IS STUCK (engine answers 500 since ~19:40; the owner is asked to quit and reopen it, or reboot).** When it is up: `docker start` the 15 commerce-platform-* containers, wait healthy, THEN the OWNER runs `pnpm db:migrate`: 0210, 0211, 0212 are PENDING on the dev DB (first try failed with an empty error only because Postgres was down). Verify afterwards; expected: brands A/B/C refund limits become `{EUR|GBP|USD: 5000}`, 2 cancelled orders get a code.
+    - **Window 1:** #985 (storefront honours merchandising rules) on `integration/store-merchandising-985`, 8 uncommitted files in wt-core, GO given; needs the DB. Plan and my 8 additions in Memory-1 and on #985: snapshot written by Publish, rules applied in the listing's SQL, no search provider. Migrations from 0213. Then window 4's admin commit on that branch.
+    - **Window 10:** #1047 DRAFT (BI scroll regions done; five more axe states written, walk NOT run: needs Docker). Then brand signed-in pages.
+    - **Window 4:** follow-up `admin/phase6-bulk-rules` (bulk actions refuse any filter they cannot check; merchandising gets rules). I read it myself.
+    - **Window 3:** idle.
+    - **Owner decisions open:** #1012 (guest orders' cancel notes cannot be erased; partly legal); 2 old `order.cancelled` events in the dev outbox hold free text (audit rows: 0), dev only.
+    - **Dependabot:** #1024, #1025 asked to rebase. #1024 needs brand A's subset-font provenance regenerated.
   - **12-22 ~18:20 local — STATE. READ THIS FIRST; supersedes the 12-22 ~15:00 bullet below.** Docker UP (owner). fga not reseeded (windows' .env ids stale, harmless so far). No demo running.
     - **MERGED 12-22:** #1029 (vite 7.3.8), #1032 (merge-queue fix), #1009, #932 (owner ran 0209 on the dev DB, verified), #1031, #1017. Queue 18 is on #1039.
     - **merge-queue.sh was WRONG until #1032:** it gave up after 10 min and merged with checks still running (14 of 17 PRs of 12-04..12-06 merged before their e2e finished; all passed afterwards). It now waits for every check except images/preview on the pushed head. "MERGE FAILED" was never a GitHub quirk. A CONFLICTING PR shows "no checks": that is the signal.
