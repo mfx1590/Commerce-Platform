@@ -278,3 +278,33 @@ describe('capture and label: the contract answers in words', () => {
     });
   });
 });
+
+describe('cancel: a refusal that names the note lands on the note (#922 review)', () => {
+  beforeEach(() => {
+    principalOf.current = 'owner';
+  });
+
+  it.each([400, 409])(
+    '%i with details.field "note" is a note error, not a form error',
+    async (status) => {
+      api.cancelOrder.mockResolvedValue({
+        ok: false,
+        status,
+        error: {
+          code: status === 409 ? 'conflict' : 'validation_error',
+          message: 'A note cannot be stored: this order’s customer was erased.',
+          details: { field: 'note' },
+        },
+      });
+      const result = await actions.cancelOrderAction(STORE, ORDER, {
+        reason_code: 'customer_request',
+        note: 'asked by phone',
+      });
+      expect(result).toMatchObject({
+        status: 'error',
+        fieldErrors: { note: 'A note cannot be stored: this order’s customer was erased.' },
+        formError: null,
+      });
+    },
+  );
+});

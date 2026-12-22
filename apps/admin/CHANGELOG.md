@@ -2247,3 +2247,5 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   (#972), and its drift pin now pins the core's `removed`.
 - Tests: the refund form per currency (absent, listed, unlisted, `{}`, unreadable, store admin, the chosen payment's
   currency), the settings card's two kinds of clear, and the action's currency check.
+- **Cancel note refused by the core** (#922 review): a refusal that names `note` (400 or 409, `details.field`), such as a
+  note on an order whose customer was erased, is shown on the note field and clears when the note is edited.

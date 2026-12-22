@@ -217,6 +217,36 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
     await waitFor(() => expect(refresh).toHaveBeenCalled());
   });
 
+  it('a refusal the core pins on the note (an erased customer) is shown ON the note, and nothing else', async () => {
+    const user = userEvent.setup();
+    const message = 'A note cannot be stored: this order’s customer was erased.';
+    actions.cancelOrderAction.mockResolvedValue({
+      status: 'error',
+      fieldErrors: { note: message },
+      formError: null,
+    });
+    render(
+      <OrderActions
+        storeId="store-1"
+        order={forActions(order())}
+        locale="en-GB"
+        permissions={ALL}
+        storeSettings={{}}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    await user.selectOptions(screen.getByLabelText(/^Reason/), 'customer_request');
+    const note = screen.getByLabelText('Note (optional)');
+    await user.type(note, 'asked by phone');
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel the order' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(note).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByText('Could not do that.')).toBeNull();
+    // Editing the note withdraws it, so the next attempt (without a note) is clean.
+    await user.clear(note);
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
   it('the cancel note: optional, at most 500 with a counter, and says where it goes', async () => {
     const user = userEvent.setup();
     actions.cancelOrderAction.mockResolvedValue(success(order({ status: 'cancelled' })));

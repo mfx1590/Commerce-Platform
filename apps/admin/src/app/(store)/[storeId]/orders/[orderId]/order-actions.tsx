@@ -70,6 +70,8 @@ export function OrderActions({
   // cancel
   const [reasonCode, setReasonCode] = useState('');
   const [note, setNote] = useState('');
+  // A refusal the core pins on the note (#922 review: it refuses a note on an order whose customer was erased).
+  const [noteError, setNoteError] = useState<string | null>(null);
   const noteTooLong = note.trim().length > CANCEL_NOTE_MAX;
   // refund
   const ceiling = refundableMinor(order);
@@ -94,7 +96,13 @@ export function OrderActions({
         return;
       }
       setRefusal(result.refusal);
-      setError(result.refusal === undefined ? (result.formError ?? 'Could not do that.') : null);
+      const onNote = result.fieldErrors?.['note'];
+      setNoteError(onNote ?? null);
+      setError(
+        result.refusal === undefined
+          ? (result.formError ?? (onNote === undefined ? 'Could not do that.' : null))
+          : null,
+      );
     });
   };
 
@@ -202,10 +210,18 @@ export function OrderActions({
               value={note}
               rows={3}
               aria-describedby={`cancel-note-${order.id}-help`}
-              aria-invalid={note.trim().length > CANCEL_NOTE_MAX}
-              onChange={(event) => setNote(event.currentTarget.value)}
+              aria-invalid={noteTooLong || noteError !== null}
+              onChange={(event) => {
+                setNote(event.currentTarget.value);
+                setNoteError(null);
+              }}
               className="border-line bg-surface rounded-md border px-3 py-2"
             />
+            {noteError !== null && (
+              <p role="alert" className="text-danger text-xs">
+                {noteError}
+              </p>
+            )}
             <p id={`cancel-note-${order.id}-help`} className="text-muted flex gap-2 text-xs">
               <span>{CANCEL_NOTE_PRIVACY}</span>
               <span
