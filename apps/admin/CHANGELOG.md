@@ -2204,6 +2204,7 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - Tests: `list-params-drift` (new) pins every list's sortable columns, filters and filter types to `admin-api.yaml`
   and fails on a list that skips the checks; `list-validation` (new) refuses the same bad filter on each path. `js-yaml`
   (5.5.0, already in the lockfile through `@platform/contracts`) is a dev dependency of the admin for the drift test.
+
 ### Added — HQ › Audit knows the two refund-attention actions (#918, PR #932; window 1 on an integration branch)
 
 - `AUDITED_ACTIONS` gains `order.refund_attention` and `order.refund_attention_cleared` (both on `order`), so the
