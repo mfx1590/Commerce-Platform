@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { ApiStatePanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
@@ -362,7 +363,7 @@ function RowsTable({
   if (lines.length === 0)
     return <p className="text-muted text-sm">No sales for this currency and these filters.</p>;
   return (
-    <div className="space-y-2 overflow-x-auto">
+    <ScrollRegion label={`By ${dimension}`} className="space-y-2">
       <table className="w-full text-sm" aria-label={`By ${dimension}`}>
         <thead className="text-muted text-left text-xs">
           <tr>
@@ -425,6 +426,6 @@ function RowsTable({
           Only the first rows are shown: the answer was cut at its row limit.
         </Notice>
       )}
-    </div>
+    </ScrollRegion>
   );
 }
