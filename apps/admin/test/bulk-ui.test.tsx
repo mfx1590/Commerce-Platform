@@ -17,6 +17,8 @@ import type { Selection } from '@/lib/table/selection';
 
 const router = vi.hoisted(() => ({ push: vi.fn(), refresh: vi.fn() }));
 vi.mock('next/navigation', () => ({
+  // `DataTable` reads the current query string (keepParams, #870 item 2).
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => router,
   usePathname: () => '/s/catalog',
 }));
