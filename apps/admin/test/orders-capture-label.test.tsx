@@ -267,7 +267,7 @@ describe('order status and refunds', () => {
         order={forActions(order({ payments: [payment(), second, authorised] }))}
         locale="en-GB"
         permissions={PERMS({ canRefund: true })}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Refund' }));

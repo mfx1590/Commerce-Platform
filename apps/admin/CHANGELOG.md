@@ -2233,3 +2233,17 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - **Audit export:** `reason_code` and `note_present` join the order allow-list, as on the screen.
 - Tests: `cancel-reasons` (new) pins the codes and the 500 limit to the yaml; the order screen, bulk, timeline,
   `term-search` and the Prism contract test send and read the new body.
+
+### Changed — #969 / #972: the support refund limit is per currency; `shipping.services` is gone
+
+- **Settings › Refunds:** one amount per store currency, sent as `{ EUR: 5000, JPY: 5000 }` (it sent one integer,
+  which the core now refuses). An empty box means support may not refund in that currency; "Remove the limit"
+  removes the whole setting (no ceiling at all). Both are confirmed against a diff that says which one it is. A
+  currency the store does not sell in is refused, by name.
+- **Refund form:** the limit is read for the refunded payment's currency. A support user is told before submitting
+  that they may not refund in a currency without an amount, or that an amount is above their limit, and the button
+  is held; a store admin is told and not held. The map used to read as "no limit".
+- **Settings › Shipping:** the read-only "Services offered … has no effect today" line is removed with the setting
+  (#972), and its drift pin now pins the core's `removed`.
+- Tests: the refund form per currency (absent, listed, unlisted, `{}`, unreadable, store admin, the chosen payment's
+  currency), the settings card's two kinds of clear, and the action's currency check.

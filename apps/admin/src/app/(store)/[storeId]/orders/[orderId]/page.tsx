@@ -8,7 +8,6 @@ import { formatMoney } from '@/lib/forms/money';
 import { orderPermissions, type OrderPermissions } from '@/lib/orders/permissions';
 import { orderStatusMeaning } from '@/lib/orders/lifecycle';
 import { forActions, forFulfilment, forLines, forPayments } from '@/lib/orders/projection';
-import { supportRefundLimitMinor } from '@/lib/orders/refunds';
 import { loadPrincipal } from '@/lib/principal';
 import { statusLabel, toneFor } from '../orders-table.config';
 import { AddressBlock } from './address-block';
@@ -73,7 +72,8 @@ export default async function OrderDetailPage({
     loadOrderPaymentActivity(storeId, paymentIds),
   ]);
   const locale = store.ok ? store.data.default_locale : 'en-GB';
-  const refundLimit = store.ok ? supportRefundLimitMinor(store.data.settings) : null;
+  // Resolved per payment currency in the refund form (#969); null when the store could not be read.
+  const storeSettings = store.ok ? (store.data.settings ?? {}) : null;
   const permissions = principal.ok ? orderPermissions(principal.data, storeId) : NO_PERMISSIONS;
   // Warehouses are only needed by the fulfilment forms; the call is HQ-gated, so it is made only
   // for a principal who may fulfil, and fails alone.
@@ -210,7 +210,7 @@ export default async function OrderDetailPage({
                 order={forActions(current)}
                 locale={locale}
                 permissions={permissions}
-                supportRefundLimitMinor={refundLimit}
+                storeSettings={storeSettings}
               />
             </CardBody>
           </Card>

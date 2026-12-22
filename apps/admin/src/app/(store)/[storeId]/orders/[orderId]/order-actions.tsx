@@ -21,7 +21,12 @@ import {
 import type { OrderPermissions } from '@/lib/orders/permissions';
 import type { OrderForActions } from '@/lib/orders/projection';
 import { cancellable, hasReturnableLines, returnable } from '@/lib/orders/quantities';
-import { idempotencyKeyHolder, refundableMinor } from '@/lib/orders/refunds';
+import {
+  idempotencyKeyHolder,
+  refundableMinor,
+  supportRefundLimit,
+  type RefundLimit,
+} from '@/lib/orders/refunds';
 
 type Open = 'cancel' | 'refund' | 'return' | null;
 
@@ -39,7 +44,7 @@ export function OrderActions({
   order,
   locale,
   permissions,
-  supportRefundLimitMinor,
+  storeSettings,
   mintKey,
 }: {
   storeId: string;
@@ -47,7 +52,8 @@ export function OrderActions({
   order: OrderForActions;
   locale: string;
   permissions: OrderPermissions;
-  supportRefundLimitMinor: number | null;
+  /** The store's settings, for the support refund limit (#969); null when the store could not be read. */
+  storeSettings: Record<string, unknown> | null;
   /** Test seam: how idempotency keys are minted. Defaults to a random one per attempt. */
   mintKey?: () => string;
 }) {
@@ -93,6 +99,15 @@ export function OrderActions({
   };
 
   const capturedPayments = order.payments.filter((payment) => payment.status === 'captured');
+  // #969: the limit is per currency, and the currency is the PAYMENT's being refunded.
+  const refundCurrency =
+    (paymentId === ''
+      ? capturedPayments[0]?.amount.currency
+      : capturedPayments.find((payment) => payment.id === paymentId)?.amount.currency) ??
+    order.currency;
+  const refundLimit = supportRefundLimit(storeSettings ?? null, refundCurrency);
+  // The ceiling binds `support`; a store admin is not limited by it (the core's refund router).
+  const limitedHere = permissions.canRefund && !permissions.canEditOrder;
   const canCancel = permissions.canEditOrder && cancellable(order);
   const canRefund = permissions.canRefund && ceiling > 0;
   const canReturn = permissions.canRequestReturn && hasReturnableLines(order);
@@ -240,15 +255,15 @@ export function OrderActions({
             );
           }}
         >
-          <p className="text-sm">
-            Up to {money(ceiling, order.currency)} can still be refunded
-            {supportRefundLimitMinor !== null && (
-              <>
-                ; <code className="text-xs">support</code> may refund up to{' '}
-                {money(supportRefundLimitMinor, order.currency)} per refund
-              </>
+          <p className="text-sm">Up to {money(ceiling, order.currency)} can still be refunded .</p>
+          <p
+            className={cn(
+              'text-sm',
+              limitedHere && refundLimit.kind === 'not_allowed' && 'text-danger',
             )}
-            .
+            role={limitedHere && refundLimit.kind === 'not_allowed' ? 'alert' : undefined}
+          >
+            {refundLimitSentence(refundLimit, money)}
           </p>
           <MoneyField
             label="Amount"
@@ -258,7 +273,14 @@ export function OrderActions({
             required
             {...(amountMinor !== null && amountMinor > ceiling
               ? { error: `At most ${money(ceiling, order.currency)}` }
-              : {})}
+              : limitedHere &&
+                  refundLimit.kind === 'limit' &&
+                  amountMinor !== null &&
+                  amountMinor > refundLimit.minor
+                ? {
+                    error: `Above what support may refund: at most ${money(refundLimit.minor, refundLimit.currency)}`,
+                  }
+                : {})}
           />
           <SelectField
             label="Reason"
@@ -287,7 +309,12 @@ export function OrderActions({
               type="submit"
               size="sm"
               disabled={
-                isPending || amountMinor === null || amountMinor < 1 || amountMinor > ceiling
+                isPending ||
+                amountMinor === null ||
+                amountMinor < 1 ||
+                amountMinor > ceiling ||
+                (limitedHere && refundLimit.kind === 'not_allowed') ||
+                (limitedHere && refundLimit.kind === 'limit' && amountMinor > refundLimit.minor)
               }
             >
               {amountMinor === null
@@ -372,4 +399,21 @@ export function OrderActions({
       )}
     </div>
   );
+}
+
+/** The support ceiling for this refund's currency, in words: "no ceiling" and "may not refund" are opposites. */
+function refundLimitSentence(
+  limit: RefundLimit,
+  money: (minor: number, currency: string) => string,
+): string {
+  switch (limit.kind) {
+    case 'none':
+      return 'The store sets no refund limit: support may refund any amount.';
+    case 'not_allowed':
+      return `The store's refund limit lists no amount for ${limit.currency}: support may not refund in ${limit.currency}. A store admin can.`;
+    case 'limit':
+      return `Support may refund up to ${money(limit.minor, limit.currency)} per refund in ${limit.currency}. A store admin is not limited.`;
+    case 'unreadable':
+      return "The store's refund limit could not be read, so it isn't shown. The server still applies it.";
+  }
 }

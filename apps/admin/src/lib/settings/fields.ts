@@ -27,7 +27,12 @@ export type SettingKind =
   /** Free strings, one per line: `shipping.carrier_account_ids`. */
   | 'textList'
   /** `{ NL: 'wh-eu' }` — `fulfillment.routing.countries`, written `NL = wh-eu` per line. */
-  | 'countryMap';
+  | 'countryMap'
+  /**
+   * `{ EUR: 5000, JPY: 5000 }` — one amount per store currency, each in THAT currency's minor units
+   * (`support_refund_limit_minor`, #969). A currency with no entry is not "no limit": it is "may not".
+   */
+  | 'currencyMoneyMap';
 
 export interface SettingField {
   /** Dotted path inside `store.settings`, exactly as the core reads it. */
@@ -182,17 +187,16 @@ export const SETTINGS_CARDS: readonly SettingsCard[] = [
     id: 'refunds',
     title: 'Refunds',
     description:
-      'The ceiling on what a support user may refund without a store admin. It does not limit a store admin. Changing this needs store admin.',
-    note: 'Entered in this store’s default currency. The core compares it against the refund amount as a plain number, without converting: on an order in another currency it acts as that many minor units of THAT currency. Issue #969 asks for the comparison to carry a currency.',
+      'The ceiling on what a support user may refund without a store admin, per refund, in each of the store’s currencies. It does not limit a store admin. Changing this needs store admin.',
+    note: 'One amount per currency, compared with the refunded payment’s own currency, never converted (#969). Two things are easy to confuse: a currency with NO amount means support may not refund in it at all, while having no limit set at all means support may refund any amount in any currency.',
     fields: [
       {
         path: 'support_refund_limit_minor',
-        defaultLabel: 'no ceiling at all',
+        defaultLabel: 'no limit set: support may refund any amount, in any currency',
         label: 'Support refund limit',
-        kind: 'integer',
+        kind: 'currencyMoneyMap',
         min: 0,
-        money: true,
-        hint: 'Per refund, not per order and not per day. Absent means support has no ceiling at all.',
+        hint: 'Per refund, not per order and not per day.',
       },
     ],
   },
@@ -343,12 +347,8 @@ export const NOT_EDITED_PATHS: readonly string[] = [
   'content',
   // Group keys: the core's own "this must be an object" checks, not fields.
   'shipping',
-  // Parsed by the core (`carrierConfigFor` puts it in `StoreCarrierConfig.services`) and then read
-  // by NOBODY: `rate-shopping.ts` builds the service list it shops from the store's
-  // `shipping_option` ROWS, and `manual-provider`'s `config.services` is its own
-  // `ManualCarrierConfig`, a different thing. So editing it here would change nothing at all —
-  // the Fable review of #971 caught the card claiming otherwise. A stored value is shown
-  // read-only on the card, labelled as having no effect, until the core issue is settled.
+  // #972: REMOVED by the core, which refuses it when written ("removed (never stored)") and dropped any
+  // stored value in a migration. Listed so the drift guard knows it was decided, not overlooked.
   'shipping.services',
   'shipping.default_parcel',
   'fulfillment',
@@ -415,8 +415,10 @@ export interface SettingChange {
 export function describeValue(
   field: SettingField,
   value: unknown,
-  money: (n: number) => string,
+  /** Minor units as an amount: in `currency` when given, else in the store's default currency. */
+  money: (n: number, currency?: string) => string,
 ): string {
+  if (field.kind === 'currencyMoneyMap') return describeCurrencyLimits(value, money);
   if (value === undefined || value === null) return 'not set';
   if (field.money && typeof value === 'number') return money(value);
   if (Array.isArray(value)) return value.length === 0 ? 'none' : value.join(', ');
@@ -444,6 +446,26 @@ export function describeValue(
 }
 
 /**
+ * The support refund limit in words (#969). Absent and `{}` are opposites, so neither may read as the
+ * other: absent is no ceiling anywhere, `{}` is no support refund anywhere.
+ */
+function describeCurrencyLimits(
+  value: unknown,
+  money: (n: number, currency?: string) => string,
+): string {
+  if (value === undefined || value === null) {
+    return 'not set: support may refund any amount, in any currency';
+  }
+  if (!isRecord(value)) return 'not shown (not a list of amounts per currency)';
+  const entries = Object.entries(value).sort(([a], [b]) => a.localeCompare(b));
+  if (entries.length === 0) return 'support may not refund in any currency';
+  const amounts = entries.map(([currency, minor]) =>
+    typeof minor === 'number' ? `${currency} ${money(minor, currency)}` : `${currency} (not shown)`,
+  );
+  return `${amounts.join(', ')}; support may not refund in any other currency`;
+}
+
+/**
  * What a save would change, for the confirmation step. Only paths whose value actually differs
  * appear: a form that re-submits every field must not ask the reader to confirm a non-change.
  */
@@ -451,7 +473,7 @@ export function changesOf(
   fields: readonly SettingField[],
   current: unknown,
   updates: Readonly<Record<string, unknown>>,
-  money: (n: number) => string,
+  money: (n: number, currency?: string) => string,
 ): SettingChange[] {
   const changes: SettingChange[] = [];
   for (const field of fields) {

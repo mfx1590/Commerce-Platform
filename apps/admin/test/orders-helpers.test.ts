@@ -16,7 +16,7 @@ import {
   isValidIdempotencyKey,
   refundableMinor,
   refundedMinor,
-  supportRefundLimitMinor,
+  supportRefundLimit,
 } from '@/lib/orders/refunds';
 import { orderTimeline } from '@/lib/orders/timeline';
 import { IDS, line, order, payment, refund, ret, shipment } from './fixtures/orders';
@@ -111,12 +111,39 @@ describe('refunds: the ceiling and the idempotency key', () => {
     expect(capturedMinor(mixed)).toBe(5337);
   });
 
-  it('reads the support ceiling from store settings when it is a whole number', () => {
-    expect(supportRefundLimitMinor({ support_refund_limit_minor: 5000 })).toBe(5000);
-    expect(supportRefundLimitMinor({ support_refund_limit_minor: '5000' })).toBeNull();
-    expect(supportRefundLimitMinor({ support_refund_limit_minor: 12.5 })).toBeNull();
-    expect(supportRefundLimitMinor({})).toBeNull();
-    expect(supportRefundLimitMinor(undefined)).toBeNull();
+  it('resolves the support ceiling per currency: absent, not listed, listed, unreadable (#969)', () => {
+    const limit = (settings: Record<string, unknown> | null | undefined, currency = 'EUR') =>
+      supportRefundLimit(settings, currency);
+    expect(limit({})).toEqual({ kind: 'none' });
+    expect(limit(undefined)).toEqual({ kind: 'none' });
+    expect(limit({ support_refund_limit_minor: { EUR: 5000 } })).toEqual({
+      kind: 'limit',
+      currency: 'EUR',
+      minor: 5000,
+    });
+    expect(limit({ support_refund_limit_minor: { EUR: 0 } })).toEqual({
+      kind: 'limit',
+      currency: 'EUR',
+      minor: 0,
+    });
+    expect(limit({ support_refund_limit_minor: { JPY: 5000 } })).toEqual({
+      kind: 'not_allowed',
+      currency: 'EUR',
+    });
+    expect(limit({ support_refund_limit_minor: {} })).toEqual({
+      kind: 'not_allowed',
+      currency: 'EUR',
+    });
+    // An old integer, a string, a negative or fractional amount: nothing is claimed.
+    for (const value of [5000, '5000', [], { EUR: -1 }, { EUR: 12.5 }, { EUR: '50' }]) {
+      expect(limit({ support_refund_limit_minor: value })).toEqual({ kind: 'unreadable' });
+    }
+    expect(limit(null)).toEqual({ kind: 'unreadable' });
+    // A currency named like a prototype property is not listed.
+    expect(limit({ support_refund_limit_minor: {} }, 'toString')).toEqual({
+      kind: 'not_allowed',
+      currency: 'toString',
+    });
   });
 
   it('a retry after a failure carries the SAME key; a success mints a new one', () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LineItemsPanel } from '@/app/(store)/[storeId]/orders/[orderId]/line-items-panel';
@@ -12,7 +12,7 @@ import type { ActionResult } from '@/lib/forms/action-result';
 import type { OrderPermissions } from '@/lib/orders/permissions';
 import { forActions, forFulfilment, forLines, forOrderRows } from '@/lib/orders/projection';
 import { DEFAULT_LIMIT, type TableQuery } from '@/lib/table/query-state';
-import { IDS, line, order, ret, shipment } from './fixtures/orders';
+import { IDS, line, order, payment, ret, shipment } from './fixtures/orders';
 
 const refresh = vi.hoisted(() => vi.fn());
 const push = vi.hoisted(() => vi.fn());
@@ -147,7 +147,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={NONE}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     expect(screen.queryByRole('button')).toBeNull();
@@ -161,7 +161,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     expect(screen.getByRole('button', { name: 'Cancel order' })).toBeInTheDocument();
@@ -180,7 +180,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         )}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull();
@@ -197,7 +197,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Cancel order' }));
@@ -226,7 +226,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Cancel order' }));
@@ -255,6 +255,93 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
     );
   });
 
+  describe('the support refund limit is per currency, by the PAYMENT refunded (#969)', () => {
+    const SUPPORT = { ...ALL, canEditOrder: false, canCapture: false };
+    const open = async (storeSettings: Record<string, unknown> | null, permissions = SUPPORT) => {
+      const user = userEvent.setup();
+      render(
+        <OrderActions
+          storeId="store-1"
+          order={forActions(order())}
+          locale="en-GB"
+          permissions={permissions}
+          storeSettings={storeSettings}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: 'Refund' }));
+      return user;
+    };
+
+    it('no setting at all: support has no ceiling, and says so', async () => {
+      await open({});
+      expect(
+        screen.getByText('The store sets no refund limit: support may refund any amount.'),
+      ).toBeInTheDocument();
+    });
+
+    it('a currency the setting does not list: support may not refund in it, said BEFORE submitting', async () => {
+      for (const settings of [
+        { support_refund_limit_minor: { JPY: 5000 } },
+        { support_refund_limit_minor: {} },
+      ]) {
+        await open(settings);
+        expect(screen.getByRole('alert')).toHaveTextContent(
+          "The store's refund limit lists no amount for EUR: support may not refund in EUR. A store admin can.",
+        );
+        expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeDisabled();
+        cleanup();
+      }
+    });
+
+    it('a listed currency: its ceiling, and an amount above it is held for support', async () => {
+      await open({ support_refund_limit_minor: { EUR: 2000, JPY: 9000 } });
+      expect(
+        screen.getByText(
+          'Support may refund up to €20.00 per refund in EUR. A store admin is not limited.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Above what support may refund: at most €20\.00/),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeDisabled();
+    });
+
+    it('goes by the currency of the payment chosen, not the order’s', async () => {
+      const user = userEvent.setup();
+      render(
+        <OrderActions
+          storeId="store-1"
+          order={forActions(
+            order({
+              payments: [
+                payment({ id: 'pay-eur' }),
+                payment({ id: 'pay-jpy', amount: { amount_minor: 9000, currency: 'JPY' } }),
+              ],
+            }),
+          )}
+          locale="en-GB"
+          permissions={SUPPORT}
+          storeSettings={{ support_refund_limit_minor: { EUR: 2000 } }}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: 'Refund' }));
+      expect(screen.queryByRole('alert')).toBeNull();
+      await user.selectOptions(screen.getByLabelText('Payment'), 'pay-jpy');
+      expect(screen.getByRole('alert')).toHaveTextContent('support may not refund in JPY');
+    });
+
+    it('a store admin is told the limit and is not held by it', async () => {
+      await open({ support_refund_limit_minor: {} }, ALL);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeEnabled();
+    });
+
+    it('a store that could not be read claims nothing', async () => {
+      await open(null);
+      expect(screen.getByText(/refund limit could not be read/)).toBeInTheDocument();
+    });
+  });
+
   it('a refund retried after a network failure reuses the idempotency key; the next refund gets a new one', async () => {
     const user = userEvent.setup();
     const minted = ['refund-attempt-alpha', 'refund-attempt-beta'];
@@ -271,7 +358,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={5000}
+        storeSettings={{ support_refund_limit_minor: { EUR: 5000 } }}
         mintKey={mintKey}
       />,
     );
@@ -279,7 +366,11 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
     await user.click(screen.getByRole('button', { name: 'Refund' }));
     // The ceiling and the support limit are both stated.
     expect(screen.getByText(/Up to €53\.37 can still be refunded/)).toBeInTheDocument();
-    expect(screen.getByText(/may refund up to €50\.00 per refund/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Support may refund up to €50\.00 per refund in EUR\. A store admin is not limited\./,
+      ),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Yes, refund/ }));
     await waitFor(() => expect(actions.createRefundAction).toHaveBeenCalledTimes(1));
@@ -316,7 +407,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Refund' }));
@@ -333,7 +424,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Refund' }));
@@ -360,7 +451,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         )}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Request return' }));

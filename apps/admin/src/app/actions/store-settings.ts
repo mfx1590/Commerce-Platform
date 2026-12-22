@@ -62,6 +62,12 @@ function schemaFor(field: SettingField): z.ZodTypeAny {
       // The core checks "array of strings"; an empty entry would be stored and read as a service
       // or an account id that matches nothing, so it is refused here rather than silently kept.
       return z.array(z.string().trim().min(1)).max(50);
+    case 'currencyMoneyMap':
+      // `{ EUR: 5000 }`: a currency code and whole minor units, 0 or more (the core's `currencyLimitMap`).
+      return z.record(
+        z.string().regex(/^[A-Z]{3}$/, 'A three-letter currency code.'),
+        z.number().int().min(0),
+      );
     case 'countryMap':
       // `{ NL: 'wh-eu' }` — the core requires an ISO-3166-1 alpha-2 key and a non-empty code.
       return z.record(
@@ -159,6 +165,21 @@ export async function saveStoreSettingsAction(
     return actionError({ fieldErrors: {}, formError: current.error.message }, refusalOf(current));
   }
   const store = current.data;
+  // #969: every currency in the refund limit must be one the store sells in. The core refuses the save too; saying
+  // it here names the currency on the field instead of a 422 about the whole settings object.
+  const limits = updates['support_refund_limit_minor'];
+  if (typeof limits === 'object' && limits !== null) {
+    const foreign = Object.keys(limits).filter((currency) => !store.currencies.includes(currency));
+    if (foreign.length > 0) {
+      return {
+        status: 'error',
+        fieldErrors: {
+          support_refund_limit_minor: `${foreign.join(', ')} ${foreign.length === 1 ? 'is' : 'are'} not a currency of this store (${[...store.currencies].sort().join(', ')}).`,
+        },
+        formError: 'Some fields are not valid.',
+      };
+    }
+  }
   if (store.updated_at !== loadedUpdatedAt) {
     return failure(
       'The store was changed since this page was opened (by someone else, or in another tab). Reload the page and try again — nothing was saved.',
