@@ -13,6 +13,7 @@ vi.mock('next/font/local', () => ({
 }));
 
 const { BRAND_PALETTE, brandTokens } = await import('@/brand/tokens');
+const { defaultTokens } = await import('@platform/ui');
 
 /**
  * Stonecrop's palette, measured (REQUEST #1035).
@@ -49,11 +50,23 @@ function contrast(a: string, b: string): number {
 /** As brand A's own theme test does: `BrandTokens.color` is optional in the type. */
 const color = brandTokens.color ?? {};
 
-/** Every surface this brand paints a field or a label on. */
-const SURFACES = [
-  { name: 'chalk (background)', hex: '#f6f7f5' },
-  { name: 'muted', hex: '#eceeea' },
-] as const;
+/**
+ * Every surface this brand paints a field or a label on, **read from the tokens that ship**
+ * (review of #1045). Hard-coded hexes here would be a second copy of the palette: the test would
+ * keep passing while the app moved, which is the exact failure this file exists to catch.
+ *
+ * `card` is in the list because a field inside a card sits on that surface — and brand B does not
+ * override it, so the surface it actually renders is the kit's own default. That is why the
+ * effective value is the brand's override **or** `defaultTokens`, exactly as the app resolves it; a
+ * test that read only `brandTokens.color` would silently skip every surface this brand inherits.
+ */
+const surface = (token: keyof typeof defaultTokens.color): string =>
+  (color[token] as string | undefined) ?? defaultTokens.color[token];
+
+const SURFACES = (['background', 'card', 'muted'] as const).map((token) => ({
+  name: token,
+  hex: surface(token),
+}));
 
 describe("Stonecrop's palette", () => {
   it('gives form fields a 3:1 boundary on every surface (WCAG 1.4.11)', () => {

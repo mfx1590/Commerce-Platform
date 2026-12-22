@@ -517,6 +517,33 @@ The commit went out **without** this section: the memory insert in the same comm
 anchor that only exists on the admin branches, and the `&&` chain still ran the commit and push. A
 failed edit must stop the commit — check the write landed before staging.
 
+## Done — #1046: the four a11y PRs as ONE branch (2026-12-22)
+
+`integration/a11y-gates` from main `9fd96575` (after #1039 landed), with #1034, #1038, #1041 and
+#1045 merged into it and the four originals closed as superseded. The manager's call, and the right
+one: all four edited Memory-10 and the admin CHANGELOG, so every merge broke the other three and I
+was re-resolving the same conflict four times over.
+
+All three merges came in **clean** — no conflicts at all — because #1034 and #1038 already carried
+main, and Memory-10 auto-merged.
+
+Two review fixes landed with it:
+
+- brand B's theme test read **hard-coded hexes** for its surfaces. They now come from the tokens,
+  resolved the way the app resolves them: the brand's override **or** `defaultTokens`. That matters
+  more than it sounds — brand B does not override `card` at all, so a test reading only
+  `brandTokens.color` would have skipped every inherited surface, and `card` is where a field inside
+  a card actually sits.
+- `packages/ui/test/palette-contrast.test.ts`'s four dated `hero-loop` exceptions are **deleted**,
+  and its suite passes with the list empty — which is the proof the brand copies no longer carry an
+  `/opacity` modifier.
+
+### The process lesson, from the manager and worth keeping
+
+**Update Memory-10 on the branch that merges first, or in one memory commit at the end of a batch.**
+Four parallel PRs each appending to the same memory file guarantees four conflicts. The same goes
+for a shared CHANGELOG.
+
 ## Done — #1035, window 3's contrast REQUEST, plus brand A's dead suppressions (2026-12-22)
 
 Branch `brands/contrast-1035` from main.
