@@ -350,8 +350,6 @@ describe('every list goes through the checks', () => {
     });
     expect(calls.length).toBeGreaterThanOrEqual(8);
     for (const [file, has] of calls) {
-      // The merchandising rules are filtered in memory: the API has no filters to send (#991).
-      if (file === 'app/actions/merchandising.ts') continue;
       // Where the function is defined, not called.
       if (file === 'lib/table/bulk-server.ts') continue;
       expect([file, has]).toEqual([file, true]);

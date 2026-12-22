@@ -64,25 +64,17 @@ export async function runStoreBulkAction<T>({
     return actionError(mapServerError({ status: principal.status, error: principal.error }));
   }
 
-  let checked: Record<string, string> | null = null;
-  if (selection.mode === 'all-matching' && filterRules !== undefined) {
-    const result = checkedQuery(selection.filters, filterKeys, filterRules);
+  let filters: Record<string, string> = {};
+  if (selection.mode === 'all-matching') {
+    // Always checked: without rules (`?? {}`) every filter is one this action can't check, so a value for any
+    // of them is refused rather than dropped (#1040 follow-up: a crafted `{ state: ['ended'] }` with the right
+    // total used to be dropped, and the action ran on every rule). The CHECKED values go downstream.
+    const result = checkedQuery(selection.filters, filterKeys, filterRules ?? {});
     if (result.invalid.length > 0) {
       return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(result.invalid) });
     }
-    // The CHECKED values go downstream, never the raw input (#1040 re-review).
-    checked = result.filters;
+    filters = result.filters;
   }
-  const allowed = new Set(filterKeys);
-  const filters =
-    selection.mode !== 'all-matching'
-      ? {}
-      : (checked ??
-        Object.fromEntries(
-          Object.entries(selection.filters).filter(
-            ([key, value]) => allowed.has(key) && typeof value === 'string',
-          ),
-        ));
   const resolved = await resolveSelection<T>(
     selection.mode === 'all-matching' ? { ...selection, filters } : selection,
     idOf,

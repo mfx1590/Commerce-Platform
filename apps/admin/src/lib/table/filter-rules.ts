@@ -107,8 +107,8 @@ export function checkFilters(
 
 /**
  * The query a server path may send, built from the CHECKED values only (#1040 re-review): the declared keys,
- * each value as `checkFilters` passed it. A declared key that has no rule is passed on as trimmed text when it is
- * one string, and named when it is anything else, so nothing that narrows is ever dropped.
+ * each value as `checkFilters` passed it. A declared key that has no rule can't be checked, so a value for it is
+ * named, never passed on raw and never dropped: dropping a filter widens what is acted on.
  */
 export function checkedQuery(
   filters: Readonly<Record<string, unknown>>,
@@ -126,8 +126,7 @@ export function checkedQuery(
     if (!Object.hasOwn(filters, key)) continue;
     const raw = filters[key];
     if (raw === undefined || raw === null) continue;
-    if (typeof raw !== 'string') invalid.push(key);
-    else if (raw.trim() !== '') out[key] = raw.trim();
+    if (typeof raw !== 'string' || raw.trim() !== '') invalid.push(key);
   }
   return { filters: out, invalid };
 }

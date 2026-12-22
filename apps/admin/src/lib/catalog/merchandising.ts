@@ -9,6 +9,7 @@
 
 import type { AdminComponents } from '../api/admin-client';
 import type { CsvCell } from '../table/csv';
+import { oneOf, text, uuid, type FilterRules } from '../table/filter-rules';
 
 export type MerchandisingRule = AdminComponents['MerchandisingRule'];
 export type MerchandisingScope = AdminComponents['MerchandisingScope'];
@@ -69,6 +70,18 @@ export function scopeLabel(
  */
 export const RULE_URL_FILTER_KEYS = ['scope', 'state', 'category_id'] as const;
 export const RULE_FILTER_KEYS = [...RULE_URL_FILTER_KEYS, 'q'] as const;
+
+/**
+ * What each in-memory filter may hold (#1040 follow-up). The API has no filters for the rules (#991), so these
+ * are the admin's own: the scope kinds, the states `ruleState` returns, a category id and the search text. The
+ * bulk actions and the page check them; a value that breaks one is named and nothing is acted on or read.
+ */
+export const RULE_FILTER_RULES: FilterRules = {
+  scope: oneOf(['category', 'query']),
+  state: oneOf(['live', 'disabled', 'scheduled', 'ended']),
+  category_id: uuid(),
+  q: text(),
+};
 
 export function filterRules(
   rules: readonly MerchandisingRule[],

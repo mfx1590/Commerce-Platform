@@ -666,3 +666,42 @@ describe('bulk on ticked rules knows the rules', () => {
     expect(api.deleteMerchandisingRule).not.toHaveBeenCalled();
   });
 });
+
+describe('bulk "all matching" checks its in-memory filters (#1040 follow-up)', () => {
+  const ended = rule({
+    id: '30000000-0000-4000-8000-000000000531',
+    ends_at: '2020-01-01T00:00:00.000Z',
+  });
+  const live = rule({ id: '30000000-0000-4000-8000-000000000532' });
+  const all = (filters: Record<string, unknown>, total = 2) =>
+    ({ mode: 'all-matching', filters, excluded: [], total }) as never;
+
+  beforeEach(() => {
+    api.listMerchandisingRules.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [ended, live] },
+    });
+    api.deleteMerchandisingRule.mockResolvedValue({ ok: true, status: 204, data: undefined });
+  });
+
+  it.each([
+    [{ state: ['ended'] }, 'state'],
+    [{ state: [] }, 'state'],
+    [{ state: 'gone' }, 'state'],
+    [{ scope: 'brand' }, 'scope'],
+    [{ category_id: 'kitchen' }, 'category id'],
+  ])('%j is refused before any read or delete', async (filters, names) => {
+    const result = await actions.bulkRulesAction(STORE, all(filters), 'delete');
+    expect(result).toMatchObject({ status: 'error', formError: expect.stringContaining(names) });
+    expect(api.listMerchandisingRules).not.toHaveBeenCalled();
+    expect(api.deleteMerchandisingRule).not.toHaveBeenCalled();
+  });
+
+  it('a good filter still narrows: only the ended rule is deleted', async () => {
+    const result = await actions.bulkRulesAction(STORE, all({ state: 'ended' }, 1), 'delete');
+    expect(result.status).toBe('success');
+    expect(api.deleteMerchandisingRule).toHaveBeenCalledTimes(1);
+    expect(api.deleteMerchandisingRule).toHaveBeenCalledWith(STORE, ended.id);
+  });
+});

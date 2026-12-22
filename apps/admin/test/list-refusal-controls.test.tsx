@@ -41,6 +41,8 @@ const api = vi.hoisted(() => ({
   listCycleCounts: vi.fn(),
   listStockItemMovements: vi.fn(),
   listStockItemReservations: vi.fn(),
+  listMerchandisingRules: vi.fn(),
+  listProductsByIds: vi.fn(),
 }));
 vi.mock('@/lib/api/admin', () => api);
 const marketing = vi.hoisted(() => ({ listCampaigns: vi.fn(), listFeeds: vi.fn() }));
@@ -69,6 +71,9 @@ const InventoryPage = (await import('@/app/(store)/[storeId]/inventory/page')).d
 const PickListsPage = (await import('@/app/(store)/[storeId]/orders/pick-lists/page')).default;
 const WarehousePage = (await import('@/app/(hq)/warehouse/page')).default;
 const FinancePage = (await import('@/app/(hq)/finance/page')).default;
+const MerchandisingPage = (await import('@/app/(store)/[storeId]/catalog/merchandising/page'))
+  .default;
+const { RULE_FILTER_RULES } = await import('@/lib/catalog/merchandising');
 const { searchOrdersAction } = await import('@/app/actions/search-lists');
 const { isValidFilter } = await import('@/lib/table/filter-rules');
 const { exportOrdersCsvAction } = await import('@/app/actions/export-lists');
@@ -404,6 +409,13 @@ const WALKED: {
     reads: () => [api.listCycleCounts, api.listStockItems],
   },
   {
+    name: 'merchandising',
+    render: (q) => storePage(MerchandisingPage, q),
+    base: {},
+    rules: RULE_FILTER_RULES,
+    reads: () => [api.listMerchandisingRules],
+  },
+  {
     name: 'journal',
     render: (q) => hqPage(FinancePage, q),
     base: { entity: ENTITY, tab: 'journal' },
@@ -419,7 +431,11 @@ const WALKED: {
   },
 ];
 /** Read from the address: the search term `q` never is on customers and orders (#946), so it is not walked. */
-const NOT_IN_ADDRESS: Record<string, readonly string[]> = { customers: ['q'], orders: ['q'] };
+const NOT_IN_ADDRESS: Record<string, readonly string[]> = {
+  customers: ['q'],
+  orders: ['q'],
+  merchandising: ['q'],
+};
 const CASES = WALKED.flatMap((list) =>
   Object.entries(list.rules)
     .filter(([key]) => !(NOT_IN_ADDRESS[list.name] ?? []).includes(key))
