@@ -1,10 +1,11 @@
 import Link from 'next/link';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
-import { RequestErrorPanel } from '@/components/states/state-panel';
+import { InvalidFiltersPanel, RequestErrorPanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { getProduct, listCategories, listMerchandisingRules } from '@/lib/api/admin';
 import { CATALOG_PERMISSIONS } from '@/lib/catalog/permissions';
-import { RULE_URL_FILTER_KEYS } from '@/lib/catalog/merchandising';
+import { RULE_FILTER_RULES, RULE_URL_FILTER_KEYS } from '@/lib/catalog/merchandising';
+import { checkFilters, invalidFiltersFailure } from '@/lib/table/filter-rules';
 import { holds } from '@/lib/permissions/rules';
 import { loadPrincipal } from '@/lib/principal';
 import { RulesScreen, type ProductRef } from './rules-screen';
@@ -44,11 +45,25 @@ export default async function MerchandisingPage({
 }) {
   const { storeId } = await params;
   const raw = await searchParams;
-  const filters: Record<string, string> = {};
-  for (const key of RULE_URL_FILTER_KEYS) {
-    const value = raw[key];
-    if (typeof value === 'string' && value !== '') filters[key] = value;
+  // Checked like every other list (#1040 follow-up): a repeated or bad filter used to be dropped, which showed
+  // every rule under a filter the reader thought was on. Now it is named, before any read.
+  const checked = checkFilters(
+    Object.fromEntries(RULE_URL_FILTER_KEYS.map((key) => [key, raw[key]])),
+    RULE_FILTER_RULES,
+  );
+  if (checked.invalid.length > 0) {
+    return (
+      <StoreSectionGuard storeId={storeId} id="catalog">
+        <Card>
+          <CardHeader title="Search merchandising" />
+          <CardBody>
+            <InvalidFiltersPanel error={invalidFiltersFailure(checked.invalid).error} />
+          </CardBody>
+        </Card>
+      </StoreSectionGuard>
+    );
   }
+  const filters: Record<string, string> = checked.filters;
 
   const [rules, categories, principal] = await Promise.all([
     listMerchandisingRules(storeId),

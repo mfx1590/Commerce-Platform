@@ -21,6 +21,7 @@ import {
   publishOutcomes,
   publishShown,
   RULE_FILTER_KEYS,
+  RULE_FILTER_RULES,
   ruleFields,
   ruleProblems,
   samePublish,
@@ -201,6 +202,7 @@ export async function bulkRulesAction(
     storeId,
     selection,
     filterKeys: RULE_FILTER_KEYS,
+    filterRules: RULE_FILTER_RULES,
     idOf: (rule) => rule.id,
     labelOf,
     listPage: (filters) => async (page, limit) => {

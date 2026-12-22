@@ -389,17 +389,14 @@ async function StockItems({
             <input type="hidden" name="limit" value={String(limit)} />
           </form>
 
-          {/* While a filter is refused, no page size and no export: both would act on the wider list (#1040 review). */}
-          {checked.invalid.length > 0 ? null : (
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <PageSize limit={limit} base={listBase} />
-              {/*
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <PageSize limit={limit} base={listBase} />
+            {/*
               No PII and no money in these columns, so this list may be taken away as a file where
               the staff and customer lists may not. The gate is inside the action.
             */}
-              <ExportStockItemsButton filters={filters} />
-            </div>
-          )}
+            <ExportStockItemsButton filters={filters} />
+          </div>
 
           {!result.ok ? (
             <RequestErrorPanel status={result.status} error={result.error} />

@@ -319,7 +319,8 @@ boolean, taken from the parameter's type in `admin-api.yaml` or `accounting.yaml
 - **`test/list-params-drift.test.ts` is the table:** per operation, the sortable columns, the filter keys and
   each filter's rule against the yaml (a `$ref` parameter counts). It also fails when a `parseTableQuery` call
   skips the columns or the rules, or a bulk action on an API list skips its rules.
-  - The merchandising rules are exempt: the API has no filters for them, and they are filtered in memory (#991).
+  - The merchandising rules are filtered in memory (the API has none, #991), with the admin's own rules
+    (`RULE_FILTER_RULES`). A bulk action given no rules refuses any filter rather than dropping it.
 
 **Sorting is server-driven, and opt-in per operation.** Admin API 0.2.0 added `sort`/`order` to the
 four list operations the admin app renders as tables (CONTRACT CHANGE #56), each with its own enum of

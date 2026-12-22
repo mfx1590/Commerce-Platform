@@ -557,6 +557,12 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     the `redirect_uri` matched the registered one — the only simulated hop is the browser itself.
 
 ## In progress
+- **12-22 #1040 APPROVED (2e51672a, merge queue).** Follow-up prepared on LOCAL `admin/bulk-rules-local` (cut from the
+  #1040 head): bulk always `checkedQuery(..., filterRules ?? {})`, strict (a key with no rule is named);
+  `RULE_FILTER_RULES` for merchandising (bulk + page refusal); dead warehouse ternary removed. Once #1040 merges:
+  `git switch -c admin/phase6-bulk-rules origin/main`, cherry-pick, gates, push, PR, report the head. Then wait for
+  window 1's #985 branch (admin commit: boosts notice only on rules with boosts, publish without index is a success,
+  "Hidden from this list or search"); the manager says when.
 - **12-22 #1040 re-review (BLOCK, close) addressed:** `checkedQuery` (checked values downstream in bulk + exports;
   every array named); Warehouse early-returns `RefusedSection` for items / item panel / cycle counts before any read
   (`STOCK_MOVEMENT_` / `STOCK_RESERVATION_` / `CYCLE_COUNT_FILTER_RULES`); trim in `checkFilters`; Finance provider

@@ -2419,3 +2419,12 @@ operations), so there is no bulk anywhere and nothing here writes.
   cancel `note`). By default the core's sentence stays the message, because the detail often holds the offending
   value: "unknown warehouse" next to `{ warehouse_id: <uuid> }` showed "Could not do that." An empty settings save
   is refused rather than answered "Saved".
+
+### Fixed — #1040 follow-up: a bulk action checks every filter, merchandising included
+
+- `runStoreBulkAction` always checks "all matching" filters (`filterRules ?? {}`): a filter it has no rule for is
+  refused, never dropped. The merchandising bulk passed no rules, so a crafted `{ state: ['ended'] }` with the
+  right total was dropped and could have deleted every rule.
+- Merchandising has its own rules for its in-memory filters (`RULE_FILTER_RULES`: scope, state, category id,
+  search text), used by the bulk action and the page, which now names a bad or repeated filter before any read.
+- The warehouse page's unreachable "refused" branch around the page size and export is gone (it returns early).
