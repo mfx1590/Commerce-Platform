@@ -35,10 +35,11 @@ const WCAG_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'];
  * Suppressed rule ids, per page. **Empty — measured, not assumed.**
  *
  * Brand A's suite carries two (`dlitem`, `definition-list`) for a defect inherited from the
- * starter's home page, filed as REQUEST #286. This brand's home page was scanned with nothing
- * suppressed and passed, in every locale it routes, so that markup is fixed and a suppression here
- * would be dead weight pinned in place by its own test. Brand A's is the same and can go: reported
- * rather than removed from here.
+ * starter's home page, filed as REQUEST #286. That markup is fixed: brand A's home page and brand
+ * B's both pass with nothing suppressed, in every locale they route — measured by emptying the list
+ * and running them, not inferred — and this suite passed in CI with nothing suppressed too. So a
+ * suppression here would be dead weight, pinned in place by its own test. Brand A's two are the
+ * same and can go: reported rather than removed from here.
  *
  * If one is ever needed: per page and never global, naming the issue that removes it with a date
  * and the window that owns the defect, and `color-contrast` — the rule this suite exists for —

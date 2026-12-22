@@ -14,9 +14,10 @@
   catalogue need not exist in another, and a 404 would turn the scan into a green test of an error
   page. Every page asserts its own status is under 400 for the same reason.
 - **Nothing is suppressed, and that is measured rather than assumed.** Brand A suppresses `dlitem`
-  and `definition-list` for a defect inherited from the starter's home page (REQUEST #286); this
-  brand's home page was scanned with nothing suppressed and passed, in every locale. The empty list
-  is pinned by a test so it cannot grow quietly, and `color-contrast` is never suppressible.
+  and `definition-list` for a defect inherited from the starter's home page (REQUEST #286). That
+  markup is fixed: brand A's home page and brand B's both pass with the list emptied, in every
+  locale they route, and this suite passed in CI with nothing suppressed. The empty list is pinned
+  by a test so it cannot grow quietly, and `color-contrast` is never suppressible.
 - `@axe-core/playwright` added as a devDependency, as brand A has it.
 
 ## Unreleased — 2026-11-13 · re-synced for #846 and #806
