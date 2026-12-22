@@ -329,3 +329,52 @@ describe('cancel: a refusal that names the note lands on the note (#922 review)'
     expect((result as { formError: string }).formError).toBeTruthy();
   });
 });
+
+describe('a detail that carries a VALUE is not shown as a message (#1011 re-review)', () => {
+  beforeEach(() => {
+    principalOf.current = 'owner';
+  });
+
+  // The core's own refusals, each with the offending value under the field's key: the sentence is the message.
+  it.each([
+    [
+      'shipment: unknown warehouse',
+      () =>
+        actions.createShipmentAction(STORE, ORDER, {
+          warehouse_id: IDS.warehouseEu,
+          carrier: 'manual',
+          items: [{ order_line_item_id: IDS.lineTee, quantity: 1 }],
+        }),
+      'createShipment' as const,
+      { message: 'unknown warehouse', details: { warehouse_id: IDS.warehouseEu } },
+    ],
+    [
+      'pack: parcel count',
+      () => actions.packShipmentAction(STORE, ORDER, IDS.shipment, { parcel_count: 1 }),
+      'packShipment' as const,
+      { message: 'parcel_count must be a positive integer', details: { parcel_count: '0' } },
+    ],
+    [
+      'return: no items',
+      () =>
+        actions.createReturnAction(STORE, ORDER, {
+          items: [{ order_line_item_id: IDS.lineTee, quantity: 1 }],
+        }),
+      'createReturn' as const,
+      { message: 'items must not be empty', details: { items: 'at least one' } },
+    ],
+  ])('%s: the core’s sentence, never the raw value on a field', async (_name, run, call, error) => {
+    (api as Record<string, ReturnType<typeof vi.fn>>)[call]!.mockResolvedValue({
+      ok: false,
+      status: 400,
+      error: { code: 'validation_error', ...error },
+    });
+    const result = await run();
+    expect(result).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining(error.message),
+    });
+    expect((result as { fieldErrors: Record<string, string> }).fieldErrors).toEqual({});
+    expect(JSON.stringify(result)).not.toContain(Object.values(error.details)[0]);
+  });
+});

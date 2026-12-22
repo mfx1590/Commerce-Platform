@@ -118,6 +118,11 @@ export async function saveStoreSettingsAction(
   const card = SETTINGS_CARDS.find((candidate) => candidate.id === cardId);
   if (card === undefined) return failure('That settings card does not exist.');
 
+  // Nothing sent is not "Saved": a form that meant to change something and sent nothing (an encoding that dropped
+  // it, #1011 review) must hear so.
+  if (Object.keys(values).length === 0) {
+    return failure('Nothing was sent to save, so nothing was saved. Change a field and try again.');
+  }
   // A path this card does not edit is not ignored: ignoring it would answer "Saved" for a change never made.
   const foreign = Object.keys(values).filter(
     (path) => !card.fields.some((field) => field.path === path),

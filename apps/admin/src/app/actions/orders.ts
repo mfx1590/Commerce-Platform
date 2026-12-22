@@ -100,7 +100,8 @@ export async function cancelOrderAction(
     ...(note === undefined ? {} : { note }),
   });
   if (result.ok) revalidateOrder(storeId, orderId);
-  return toActionResult(result, fieldNames(orderCancelSchema));
+  // The core refuses a note for an erased customer as `details.note: <sentence>` (#922): shown on the note.
+  return toActionResult(result, fieldNames(orderCancelSchema), ['note']);
 }
 
 export async function lowerLineItemAction(

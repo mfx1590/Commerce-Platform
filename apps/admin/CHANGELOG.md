@@ -2262,3 +2262,7 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - **The confirmation names each currency support loses**; the save sends `expected_updated_at` (409 `stale` is said).
 - **The core's note refusal** (`details.note`, an erased customer) is shown on the note, in the core's words.
 - The refund success message uses the payment's currency.
+- **#1011 re-review:** a detail keyed by a field is shown as that field's message only where the action opts in (the
+  cancel `note`). By default the core's sentence stays the message, because the detail often holds the offending
+  value: "unknown warehouse" next to `{ warehouse_id: <uuid> }` showed "Could not do that." An empty settings save
+  is refused rather than answered "Saved".

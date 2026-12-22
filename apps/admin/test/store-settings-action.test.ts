@@ -98,6 +98,16 @@ describe('what reaches the API', () => {
     expect(sent['payment']).toEqual({ invoice_allowed: true });
   });
 
+  it('nothing sent is not "Saved": an empty save is refused, and nothing is written', async () => {
+    const result = await saveStoreSettingsAction(STORE, 'refunds', {}, LOADED, []);
+    expect(result).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining('nothing was saved'),
+    });
+    expect(api.getStore).not.toHaveBeenCalled();
+    expect(api.updateStore).not.toHaveBeenCalled();
+  });
+
   it('refuses a path that does not belong to the named card, rather than answering "Saved" for it', async () => {
     const result = await saveStoreSettingsAction(
       STORE,
