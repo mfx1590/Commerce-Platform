@@ -692,9 +692,19 @@ the machine was still busy with the build's aftermath and the server had served 
 laptop the first documents then took 10 s, static chunks 10 s to first byte, and the first tests
 of a run timed out, while CI passed the same code every time. `scripts/e2e-server.mjs` now answers
 Playwright's readiness URL (`http://127.0.0.1:<port + 1000>/`, `E2E_READY_PORT` to override) only
-after a page **and** a static chunk have each answered in under a second twice in a row — not
-longer timeouts, which would have hidden the cold start instead of waiting it out. A server
+after the app's page **and** one of its static chunks have answered **correctly** twice in a row:
+the page 200 as this app's HTML (the locale's `lang`, a chunk referenced), the chunk 200 as
+JavaScript. The warm-up's own requests pay for the cold first render, so no spec does. A server
 already on the port is reused as before, but held to the same bar.
+
+There is **no speed threshold** (12-22). It used to require each answer under 1000 ms, twice in a row
+within 120 s. That was a proxy for "the cold work is done", and on a loaded machine it never came
+true while the app was serving correctly: brands C and D could not run at all, and brand B passed by
+luck. A check that gates merges must not depend on machine load. The deadline is 5 minutes after
+`next start` (60 s per request); a failure names each target that never answered correctly and what
+it last returned (`/en-GB answered 500`, `/_next/static/chunks/x.js answered 404`). Playwright's own
+`webServer` timeout (15 min) covers `next build` plus that, so the script's message is the one you
+see.
 
 **That spec refuses to pass vacuously.** Locally Playwright reuses a server that is already
 running on the port, and one you built with `pnpm build` has the same origin at build time and

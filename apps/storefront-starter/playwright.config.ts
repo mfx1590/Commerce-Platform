@@ -16,8 +16,8 @@ import { RUNTIME_SITE_URL } from './e2e/support/build-origin';
  */
 const APP_URL = process.env.E2E_BASE_URL ?? 'http://localhost:3100';
 /**
- * Where `scripts/e2e-server.mjs` says the app is ready — which it does only once a page and a static
- * chunk have each answered quickly twice in a row. Waiting on the app's own URL started the workers
+ * Where `scripts/e2e-server.mjs` says the app is ready — which it does only once the app's page and
+ * one of its static chunks have answered correctly twice in a row (no speed threshold: 12-22). Waiting on the app's own URL started the workers
  * on a cold server seconds after `next build`, and the first tests timed out on this laptop while
  * CI, with no start-up load, passed (#298 review). Keep in step with `readyPort` in the script.
  */
@@ -89,7 +89,10 @@ export default defineConfig({
       command: 'node scripts/e2e-server.mjs',
       url: READY_URL,
       reuseExistingServer: !process.env.CI,
-      timeout: 180_000,
+      // The outer bound: `next build` plus the script's own readiness deadline (5 min after start),
+      // so the script always fails first, with a message naming what never answered. Not a speed
+      // requirement: a loaded machine is slow, and that is not what this gate measures (12-22).
+      timeout: 900_000,
       // The server honours $PORT rather than hard-coding one (REQUEST #68), so the port is set here.
       env: {
         MOCK_API_URL: MOCK_URL,

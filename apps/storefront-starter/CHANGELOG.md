@@ -1,5 +1,32 @@
 # Changelog — @platform/storefront-starter
 
+## 0.16.8 — 2026-12-22 (window 3, e2e readiness: correct, not fast)
+
+- **The e2e server is ready when it serves the app correctly, not when it is quick.** The rule was
+  "a page and a chunk each under 1000 ms, twice in a row, within 120 s". On a loaded machine it never
+  came true while the app was serving fine: brands C and D could not run at all (even an untouched
+  `seo-head.spec.ts`), and brand B passed by luck (46 ms, then 1475 ms).
+  - **Why it was a speed rule (#298 review, `0e79a3ce`).** Playwright started its workers seconds
+    after `next build`, and the first specs timed out on 10-second cold first renders. The warm-up's
+    own requests are what fixed that: they pay for the cold work so no spec does. The 1000 ms was
+    only a proxy for "the cold work is done".
+  - **Now** (`scripts/e2e-warm.mjs`): the page answers 200 as this app's HTML (the locale's `lang`,
+    a `/_next/static/chunks/*.js` referenced), and one of those chunks answers 200 as JavaScript.
+    Both must pass twice in a row. Each request may take 60 s, and the deadline is 5 min after
+    `next start`. A failure names each target that never answered correctly and what it last
+    returned. A redirect still fails at once.
+  - Playwright's `webServer` timeout is now 15 min (it covers `next build` too), so the script's own
+    message is the one you see.
+  - **Proven against this app's production build**, with old and new on the same server:
+    - every answer delayed 1.5 s, with 200 busy processes on 22 cores: the old rule gave up after
+      124.6 s; the new one was ready in 12.2 s;
+    - a chunk the page loads moved away: never ready, "…/webpack-….js answered 400".
+  - **Brands get it in this PR:** `scripts/e2e-warm.mjs`, `scripts/e2e-server.mjs` and
+    `test/e2e-warm.test.ts` are copied byte for byte (they were identical before), plus the same
+    `playwright.config.ts` comment and timeout. No re-sync is needed.
+  - `scripts/warm-urls.mjs` keeps its speed rule on purpose: it warms URLs before a Lighthouse
+    measurement, where speed is the thing measured, and it gates no merge.
+
 ## 0.16.7 — 2026-12-22 (window 3, contrast matrix; @platform/ui 0.4.2)
 
 - **The hero video's pause/play button gets its background.** It was `bg-background/80`, which

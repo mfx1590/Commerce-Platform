@@ -14,14 +14,15 @@
  * app's own `http://localhost:<port>`). `e2e/runtime-origin.spec.ts` then asserts the build origin
  * is served nowhere. Any future route that bakes the origin in fails there, not in production.
  *
- * **Readiness is "warm", not "listening" (#298 review).** Playwright used to wait on `/` and start
+ * **Readiness is "serving this app", not "listening" (#298 review, 12-22).** Playwright used to wait on `/` and start
  * the workers the moment its response headers arrived — seconds after `next build` finished, while
  * the machine was still busy with the build's aftermath and the server had served nothing. On this
  * laptop that meant the first documents took 10 s and static chunks 10 s to first byte, and the
  * first tests of a run timed out before the server had warmed; CI, with no such start-up load,
- * passed the same code every time. Longer timeouts would have hidden that, not fixed it. Instead
- * this script answers Playwright's readiness URL only after a page **and** a static chunk have each
- * been served quickly twice in a row.
+ * passed the same code every time. So this script answers Playwright's readiness URL only after the
+ * app's page **and** one of its static chunks have answered correctly twice in a row: the warm-up
+ * pays for the cold first render, not a spec. It used to demand each answer under 1000 ms too, which
+ * a loaded machine never met (12-22): `scripts/e2e-warm.mjs` says why there is no timing threshold.
  *
  * A script rather than `SITE_URL=… next build && next start` in `playwright.config.ts`: that inline
  * syntax does not exist on Windows, where this repo is developed.
@@ -65,14 +66,14 @@ async function alreadyServing() {
   }
 }
 
-/** What Playwright polls. Nothing answers here until the app is warm. */
+/** What Playwright polls. Nothing answers here until the app serves its page and a chunk. */
 function serveReady() {
   const ready = createServer((_request, response) => {
     response.writeHead(200, { 'content-type': 'text/plain' });
     response.end('ready\n');
   });
   ready.listen(Number(readyPort), '127.0.0.1', () => {
-    console.error(`[e2e-server] ready: ${appUrl} is warm (readiness on :${readyPort})`);
+    console.error(`[e2e-server] ready: ${appUrl} is serving (readiness on :${readyPort})`);
   });
   return ready;
 }
@@ -82,7 +83,7 @@ async function main() {
 
   if (await alreadyServing()) {
     // Somebody's server is on the port already (a developer's, usually). Playwright would have
-    // reused it before this script existed; keep that, but still insist on warmth.
+    // reused it before this script existed; keep that, but still insist that it serves this app.
     console.error(`[e2e-server] reusing the server already on ${appUrl}; not building`);
   } else {
     // A clean data cache, every build (#327). `.next/cache/fetch-cache` outlives `next build`, so
