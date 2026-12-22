@@ -18,17 +18,12 @@ import { describe, expect, it } from 'vitest';
 const OWNS_THE_UTILITY = ['src/components/ui/scroll-region.tsx'];
 
 /**
- * HQ › BI v2 is **window 12's** (`docs/ownership.md`): three of its tables carry the same raw
- * wrapper and the same keyboard gap. Not fixed here, because this window does not write that
- * directory — filed for them instead, with this component to use. The exemption is listed by exact
- * path rather than as a glob, so a NEW raw wrapper under `_v2` still fails this test. The issue is
- * **#1036** — converting those three means deleting them from this list.
+ * **Empty.** HQ › BI v2's three tables were the last raw wrappers, exempt here while they waited for
+ * window 12 (#1036); they are converted now, so the exemption is gone with them. A list of dated
+ * exceptions is a promise to come back, and the promise is kept — which also means a raw
+ * `overflow-x-auto` anywhere under `src/**`, `_v2` included, now fails this test.
  */
-const FILED_ELSEWHERE = [
-  'src/app/(hq)/bi/_v2/components/inventory.tsx',
-  'src/app/(hq)/bi/_v2/components/overview.tsx',
-  'src/app/(hq)/bi/_v2/components/products.tsx',
-];
+const FILED_ELSEWHERE: readonly string[] = [];
 
 const sources = globSync('src/**/*.{ts,tsx}', { cwd: process.cwd() }).map((file) =>
   file.replace(/\\/g, '/'),
@@ -61,14 +56,17 @@ describe('sideways scrolling goes through ScrollRegion', () => {
     expect(component).toMatch(/label: string;/);
   });
 
-  it('the BI v2 exemption names the window it belongs to, so it cannot become a habit', () => {
-    const self = readFileSync(resolve(process.cwd(), 'test/scroll-regions.test.ts'), 'utf8');
-    expect(self).toContain("window 12's");
-    expect(self).toContain('docs/ownership.md');
-    // The issue that removes the exemption is named here, so an entry cannot outlive its ticket.
-    expect(self).toContain('#1036');
-    // Exempt by exact path: a new file under `_v2` is not covered by these three.
-    expect(FILED_ELSEWHERE.every((file) => file.endsWith('.tsx'))).toBe(true);
-    for (const file of FILED_ELSEWHERE) expect(sources).toContain(file);
+  it('exempts nothing at all, now that BI v2 is converted (#1036)', () => {
+    expect([...FILED_ELSEWHERE]).toEqual([]);
+    // The three that used to be here are real files that really use the component, which is what
+    // makes the empty list a fact rather than a deletion.
+    for (const file of [
+      'src/app/(hq)/bi/_v2/components/inventory.tsx',
+      'src/app/(hq)/bi/_v2/components/overview.tsx',
+      'src/app/(hq)/bi/_v2/components/products.tsx',
+    ]) {
+      expect(sources).toContain(file);
+      expect(readFileSync(resolve(process.cwd(), file), 'utf8')).toContain('<ScrollRegion');
+    }
   });
 });

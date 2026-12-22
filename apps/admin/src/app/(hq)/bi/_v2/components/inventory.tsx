@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { ApiStatePanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -272,7 +273,7 @@ export async function InventoryView({
           {data.rows.length === 0 ? (
             <p className="text-muted text-sm">No item matches these filters.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <ScrollRegion label="Inventory health">
               <table className="w-full text-sm" aria-label="Inventory health">
                 <thead className="text-muted text-left text-xs">
                   <tr>
@@ -364,7 +365,7 @@ export async function InventoryView({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollRegion>
           )}
           {pages > 1 && (
             <nav aria-label="Pages" className="flex items-center gap-3 text-sm">

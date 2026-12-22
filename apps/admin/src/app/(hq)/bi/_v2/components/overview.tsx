@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { ApiStatePanel, EmptyPanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -343,7 +344,7 @@ function Breakdown({
         ) : lines.length === 0 ? (
           <p className="text-muted text-sm">No rows for this currency and these filters.</p>
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollRegion label={`Breakdown by ${state.by}`}>
             <table className="w-full text-sm" aria-label={`Breakdown by ${state.by}`}>
               <thead className="text-muted text-left text-xs">
                 <tr>
@@ -406,7 +407,7 @@ function Breakdown({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollRegion>
         )}
         {result?.truncated && (
           <Notice tone="warning">
