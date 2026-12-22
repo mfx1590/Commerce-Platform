@@ -2191,6 +2191,17 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - No sort: `listStockItems` takes no `sort` parameter, so the list offers none rather than inventing
   an order the operation cannot honour.
 
+### Template form: the "Saved" test no longer flakes under load
+
+- `test/marketing/template-form.test.tsx`, "after its own save it says Saved", failed now and then in
+  full admin runs. Cause: the save runs in an async transition, `user.click` returns before React
+  has finished it, and a plain `rerender` arriving then was held back, so the old form was still
+  on screen. Not a product bug: the page itself already had "saved". The tests now hold the save
+  and settle it inside `act`.
+- Two new tests: the refreshed page arriving inside the save, as `router.refresh()` brings it,
+  still says "Saved"; an edit made while the save runs is not called saved, and the remount says
+  it was dropped.
+
 ### Added — HQ › Audit knows the two refund-attention actions (#918, PR #932; window 1 on an integration branch)
 
 - `AUDITED_ACTIONS` gains `order.refund_attention` and `order.refund_attention_cleared` (both on `order`), so the
