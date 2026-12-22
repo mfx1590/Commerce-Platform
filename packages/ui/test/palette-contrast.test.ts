@@ -13,7 +13,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { defaultTokens, type ColorTokens } from '../src/tokens';
+import { defaultTokens, type ColorTokens } from '../src/tokens.js';
 
 type Rgb = readonly [number, number, number];
 
