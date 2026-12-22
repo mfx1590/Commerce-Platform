@@ -197,8 +197,9 @@ const fixtures: Record<string, () => EventEnvelopeV1Base> = {
         legal_entity_id: ENTITY,
         amount_minor: 2500,
         currency: 'EUR',
-        // The schema's enum: return | cancellation | goodwill | chargeback — a controlled value, unlike
-        // order.cancelled.reason, which is free text. Neither is forwarded (see the tracking plan).
+        // The schema's enum: return | cancellation | goodwill | chargeback — a controlled value. So is
+        // order.cancelled.reason since #922 (the cancel reason CODE); events published before that carry free
+        // text there. Neither is forwarded (see the tracking plan).
         reason: 'return',
         provider_refund_id: 're-alpha',
         issued_at: '2026-10-24T10:00:00.000Z',

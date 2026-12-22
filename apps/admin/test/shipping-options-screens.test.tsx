@@ -46,6 +46,7 @@ const option = (over: Record<string, unknown> = {}) => ({
   sales_channel_id: null,
   rules: {},
   is_active: true,
+  updated_at: '2026-12-01T09:30:00.000Z',
   ...over,
 });
 const blocked = (missing: string[], shipping?: string[], tax?: string[]) => ({

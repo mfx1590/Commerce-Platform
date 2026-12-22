@@ -266,11 +266,13 @@ describe('order audit rows (#887)', () => {
     ]);
   });
 
-  it('cancel by a store admin: one order.cancel row (staff id, previous status, reason) after the void’s own payment_status row', async () => {
+  it('cancel by a store admin: one order.cancel row (staff id, previous status, the reason CODE and whether a note was given — never the note) after the void’s own payment_status row', async () => {
     const { orderId } = await place();
     const n = (await auditOf(orderId)).length;
+    const NOTE = 'customer asked by phone, call back on 0612345678';
     const res = await storeAdmin.post(`/admin/stores/${A}/orders/${orderId}/cancel`, {
-      reason: 'customer asked by phone',
+      reason_code: 'customer_request',
+      note: NOTE,
     });
     expect(res.status).toBe(200);
     const rows = (await auditOf(orderId)).slice(n);
@@ -287,15 +289,23 @@ describe('order audit rows (#887)', () => {
       before: { status: 'confirmed' },
       after: {
         status: 'cancelled',
-        reason: 'customer asked by phone',
-        changed_fields: ['cancel_reason', 'cancelled_at', 'status'],
+        reason_code: 'customer_request',
+        note_present: true,
+        changed_fields: ['cancel_reason', 'cancel_reason_code', 'cancelled_at', 'status'],
       },
     });
+    // #922: the note is on the order and nowhere in the append-only log — not as a value, not under another key
+    expect(rows[1]!.after).not.toHaveProperty('reason');
+    expect(JSON.stringify(await auditOf(orderId))).not.toContain('0612345678');
+    expect(JSON.stringify(await auditOf(orderId))).not.toContain('asked by phone');
     expect(rows.filter((r) => r.action === 'order.cancel')).toHaveLength(1);
     // re-cancel changes nothing and writes nothing
     expect(
-      (await storeAdmin.post(`/admin/stores/${A}/orders/${orderId}/cancel`, { reason: 'x' }))
-        .status,
+      (
+        await storeAdmin.post(`/admin/stores/${A}/orders/${orderId}/cancel`, {
+          reason_code: 'other',
+        })
+      ).status,
     ).toBe(200);
     expect((await auditOf(orderId)).length).toBe(n + 2);
     expectNoPii(await auditOf(orderId));
@@ -381,7 +391,8 @@ describe('order audit rows (#887)', () => {
         orderId,
       ]);
       const refused = await storeAdmin.post(`/admin/stores/${A}/orders/${orderId}/cancel`, {
-        reason: 'too late',
+        reason_code: 'other',
+        note: 'too late',
       });
       expect(refused.status).toBe(409);
       expect((await auditOf(orderId)).length).toBe(n);

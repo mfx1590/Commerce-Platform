@@ -25,8 +25,6 @@ const boolean: Check = (v) => (typeof v === 'boolean' ? null : 'boolean');
 const nonEmptyString: Check = (v) =>
   typeof v === 'string' && v.trim() !== '' ? null : 'non-empty string';
 const stringOrNull: Check = (v) => (v === null || typeof v === 'string' ? null : 'string or null');
-const nonNegativeInt: Check = (v) =>
-  typeof v === 'number' && Number.isInteger(v) && v >= 0 ? null : 'integer >= 0';
 const positiveInt: Check = (v) =>
   typeof v === 'number' && Number.isInteger(v) && v > 0 ? null : 'integer >= 1';
 const stringArray: Check = (v) =>
@@ -50,6 +48,21 @@ const countryCodeMap: Check = (v) =>
     ? null
     : 'object of ISO-3166-1 alpha-2 country → warehouse code';
 const derived: Check = () => 'derived by the server (never stored)';
+/**
+ * A key the core used to accept and no longer does (#972). It stays LISTED so that a write is refused: an unlisted
+ * key is "preserved untouched" by this module's own rule, which is how a setting nobody reads got stored.
+ */
+const removed: Check = () => 'removed (never stored)';
+const CURRENCY_CODE = /^[A-Z]{3}$/;
+/** `{ EUR: 5000, JPY: 5000 }` — per currency, in THAT currency's minor units (#969). */
+const currencyLimitMap: Check = (v) =>
+  isRecord(v) &&
+  Object.entries(v).every(
+    ([currency, n]) =>
+      CURRENCY_CODE.test(currency) && typeof n === 'number' && Number.isInteger(n) && n >= 0,
+  )
+    ? null
+    : 'object of store currency → integer >= 0';
 const textOfLength =
   (min: number, max: number): Check =>
   (v) =>
@@ -66,8 +79,15 @@ export const STORE_SETTINGS_SHAPES: Readonly<Record<string, Check>> = {
   payment: object,
   'payment.invoice_allowed': boolean,
   'payment.methods': derived,
-  // refunds (window 7, refund-router.ts): the ceiling for support's refunds; absent = no limit
-  support_refund_limit_minor: nonNegativeInt,
+  // refunds (window 7, refund-router.ts → createRefundIn), #969: the ceiling on what `support` may refund, PER
+  // CURRENCY, in that currency's minor units — never one integer compared against every currency.
+  //   setting absent                         → no ceiling
+  //   present, the payment's currency listed  → that ceiling
+  //   present, the currency NOT listed        → support may not refund in that currency (403). A missing entry
+  //                                            never means unlimited: `{}` refuses every support refund.
+  // Its keys must be currencies of the store (`currencyLimitProblems`, checked with the request's resulting set).
+  // Store admins and finance are never limited.
+  support_refund_limit_minor: currencyLimitMap,
   // fulfilment (window 8, fulfillment/registry.ts + routing.ts)
   fulfillment: object,
   'fulfillment.provider': nonEmptyString,
@@ -83,7 +103,8 @@ export const STORE_SETTINGS_SHAPES: Readonly<Record<string, Check>> = {
   shipping: object,
   'shipping.provider': nonEmptyString,
   'shipping.carrier_account_ids': stringArray,
-  'shipping.services': stringArray,
+  // #972: was accepted and read by nothing — the shipping options' own `service` decides what a carrier is asked
+  'shipping.services': removed,
   'shipping.default_parcel': object,
   'shipping.default_parcel.length_cm': positiveInt,
   'shipping.default_parcel.width_cm': positiveInt,
@@ -130,13 +151,47 @@ export function settingsProblems(settings: unknown): SettingsProblems {
   return problems;
 }
 
+export const SUPPORT_REFUND_LIMIT_PATH = 'support_refund_limit_minor';
+
 /**
- * Throws the contract's 422 `validation_error` (`details.settings`) when a listed key has the wrong shape.
+ * #969: every currency in `support_refund_limit_minor` must be a currency of the store — a limit for a currency
+ * the store does not sell in is a typo or a leftover, and either way nobody would see it apply. `currencies` is the
+ * set the store HAS AFTER the request (a patch may change settings, currencies, or both), so removing a currency
+ * that still has an entry is refused in that same request instead of leaving a dead entry behind. A value of the
+ * wrong shape is not this function's business (`settingsProblems` reports it).
+ */
+export function currencyLimitProblems(
+  settings: unknown,
+  currencies: readonly string[],
+): SettingsProblems {
+  const problems: SettingsProblems = {};
+  if (!isRecord(settings)) return problems;
+  const limits = settings[SUPPORT_REFUND_LIMIT_PATH];
+  if (!isRecord(limits)) return problems;
+  const allowed = new Set(currencies.map((c) => c.trim()));
+  for (const currency of Object.keys(limits)) {
+    if (!allowed.has(currency)) {
+      problems[`${SUPPORT_REFUND_LIMIT_PATH}.${currency}`] =
+        `a currency of the store (${[...allowed].sort().join(', ')})`;
+    }
+  }
+  return problems;
+}
+
+/**
+ * Throws the contract's 422 `validation_error` (`details.settings`) when a listed key has the wrong shape — and,
+ * when the store's `currencies` are given, when the support refund limit names a currency outside them.
  * The status is an explicit override: `validation_error` is 400 everywhere else (bad request shape); here the
  * body is well-formed JSON the contract allows, and it is the VALUE that cannot be processed (#413, #417).
  */
-export function validateStoreSettings(settings: unknown): void {
-  const problems = settingsProblems(settings);
+export function validateStoreSettings(
+  settings: unknown,
+  context: { currencies?: readonly string[] } = {},
+): void {
+  const problems = {
+    ...settingsProblems(settings),
+    ...(context.currencies ? currencyLimitProblems(settings, context.currencies) : {}),
+  };
   if (Object.keys(problems).length) {
     throw new AppError('validation_error', 'invalid store settings', { settings: problems }, 422);
   }

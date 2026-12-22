@@ -211,3 +211,27 @@ viewer `store:{id}` · `createTaxRate` / `updateTaxRate` / `deleteTaxRate` store
 (`@platform/db/testing`), seeds an organization and legal entity as the owner, then exercises every function as
 `platform_app` (RLS enforced): scope rules, one-primary/one-default invariants, key hashing, audit + outbox rows
 in the same transaction, and rollback when an event fails validation.
+
+## Update preconditions and store settings since #975 / #969 / #972 (PR #1011)
+
+- **`expected_updated_at`** (`updateStore`, `updateShippingOption`; helper: `src/lib/precondition.ts`). Optional. When
+  given, the write applies only if the row's `updated_at` is exactly that instant; otherwise 409 `stale`
+  (`details: { expected_updated_at, updated_at }`) and nothing is written. `updateShippingOption` carries the
+  comparison in its UPDATE. `updateStore` may run no UPDATE of the store row at all, so it compares under the row
+  lock `lockStore` takes (`FOR NO KEY UPDATE`, held to the commit) — the same guarantee — and before the
+  activation check, so a stale form is told so first. A shipping patch that carries only the precondition is a 400.
+- **What moves `store.updated_at`:** a real change of a store column; a change of the currency or locale SET, through
+  `updateStore`, `addCurrency` or `addLocale` (`touchStore`). **What does not:** an `updateStore` whose values equal
+  the stored ones (the UPDATE is conditional on `IS DISTINCT FROM`: no write, no audit row, no event); adding a
+  currency or locale that is already enabled; placing an order (@platform/db 0210).
+- **`support_refund_limit_minor`** is `{ <currency>: <minor units> }`. Absent = no ceiling for `support`. Present
+  with the payment's currency = that ceiling. Present without it = `support` may not refund in that currency; `{}`
+  refuses every support refund. Its keys must be currencies the store has AFTER the request
+  (`currencyLimitProblems`): removing a currency that still has an entry is a 422 on
+  `support_refund_limit_minor.<CUR>` unless the same request removes the entry. Store admins and finance are never
+  limited (payments module).
+- **`shipping.services`** is listed as `removed`: a write is a 422. It stays in `STORE_SETTINGS_SHAPES` on purpose —
+  a key that is not listed is preserved untouched, which is how it was stored without ever being read.
+- **The contract and this list are pinned together:** `settings-schema.test.ts` compares the `StoreSettings`
+  description in `packages/contracts/openapi/admin-api.yaml` with `STORE_SETTINGS_SHAPES` (every path, and the exact
+  expectation text a 422 returns). A new or changed path changes both files in one change.

@@ -45,9 +45,11 @@ export const SAFE_VALUE_FIELDS: Readonly<Record<string, readonly string[]>> = {
    * `orders/service.ts` (`transition` → status_change / update / cancel, and `auditOrder` → ship /
    * return), `orders/edits.ts` (the line edits) and `returns/service.ts` (`order.exchange_link`).
    *
-   * **`reason` is deliberately NOT here.** It is `order.cancel_reason`: free text somebody typed,
-   * which is exactly where a customer's name or a complaint ends up. It stays a field NAME until
-   * #922 decides what may be shown. `cart_id` is left out too — a uuid of a thing this screen
+   * **`reason` is deliberately NOT here, and never will be.** In `order.cancel` rows written before
+   * #922 it is the old free-text cancel reason: text somebody typed, which is exactly where a
+   * customer's name or a complaint ends up. The audit log is append-only, so those rows keep it; it
+   * stays a field NAME. Since #922 the core writes `reason_code` and `note_present` instead (both
+   * below) and no free text at all. `cart_id` is left out too — a uuid of a thing this screen
    * cannot open adds nothing to a one-line history.
    */
   order: [
@@ -69,6 +71,10 @@ export const SAFE_VALUE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // An exchange's whole content is the pair of ids it links; both are store-scoped, neither is PII.
     'return_id',
     'exchanged_order_id',
+    // #922: `order.cancel` records the reason CODE (an enum) and whether a note was given (a boolean) —
+    // never the note. The old free-text `reason` of earlier rows stays a field NAME (see above).
+    'reason_code',
+    'note_present',
     // #918, `orders/service.ts`. `order.refund_attention` writes ONE nested object,
     // `refund_attention: { refund_id, reason, at, manual? }` — summarised by `SHAPES` below, never
     // printed: the reason is a PSP failure code or the core's own collision code, and the renderer
@@ -327,6 +333,7 @@ const VERBS: Readonly<Record<string, string>> = {
   ship: 'shipped',
   return: 'return received',
   exchange_link: 'linked to an exchange',
+  cancel_note_erase: 'cancel note erased',
   // #918
   refund_attention: 'refund needs attention',
   refund_attention_cleared: 'refund attention cleared',

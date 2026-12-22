@@ -52,7 +52,6 @@ describe('per-store carrier configuration', () => {
       expect(carrierConfigFor(settings)).toEqual({
         provider: 'manual',
         carrierAccountIds: [],
-        services: [],
         defaultParcel: DEFAULT_PARCEL,
         labelFormat: 'pdf',
       });
@@ -65,6 +64,7 @@ describe('per-store carrier configuration', () => {
         shipping: {
           provider: 'easypost',
           carrier_account_ids: ['ca_1', ' ca_2 ', '', 7],
+          // #972: `shipping.services` is not part of the configuration any more — a leftover value is not read
           services: ['UPSGround'],
           default_parcel: { length_cm: 40, width_cm: 30, height_cm: 20, weight_g: 2500 },
           label_format: 'ZPL',
@@ -73,7 +73,6 @@ describe('per-store carrier configuration', () => {
     ).toEqual({
       provider: 'easypost',
       carrierAccountIds: ['ca_1', 'ca_2'],
-      services: ['UPSGround'],
       defaultParcel: { lengthCm: 40, widthCm: 30, heightCm: 20, weightG: 2500 },
       labelFormat: 'zpl',
     });
@@ -91,7 +90,6 @@ describe('per-store carrier configuration', () => {
     expect(config).toEqual({
       provider: 'manual',
       carrierAccountIds: [],
-      services: [],
       defaultParcel: DEFAULT_PARCEL,
       labelFormat: 'pdf',
     });

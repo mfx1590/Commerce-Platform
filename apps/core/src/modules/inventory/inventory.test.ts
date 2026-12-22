@@ -368,7 +368,7 @@ describe('release and consume', () => {
     expect(await level(v.id, EU)).toMatchObject({ reserved: 4 });
     expect(await level(v.id, US)).toMatchObject({ reserved: 2 });
     await confirmOrder(a, order.id, actor);
-    await cancelOrder(a, order.id, { reason: 'changed mind', actor });
+    await cancelOrder(a, order.id, { reasonCode: 'customer_request', note: 'changed mind', actor });
     expect(await level(v.id, EU)).toMatchObject({ on_hand: 4, reserved: 0, available: 4 });
     expect(await level(v.id, US)).toMatchObject({ on_hand: 4, reserved: 0, available: 4 });
     expect(await a.transaction((tx) => releaseForOrder(tx, order.id))).toBe(0); // idempotent

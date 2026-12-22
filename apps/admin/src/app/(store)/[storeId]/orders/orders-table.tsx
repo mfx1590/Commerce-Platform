@@ -9,6 +9,7 @@ import { DataTable } from '@/components/table/data-table';
 import { useTermSearch } from '@/components/table/use-term-search';
 import { searchOrdersAction } from '@/app/actions/search-lists';
 import { bulkCancelOrdersAction } from '@/app/actions/bulk-orders';
+import { CANCEL_REASON_CODES, CANCEL_REASON_LABELS } from '@/lib/orders/cancel-reasons';
 import { BulkCapture } from './bulk-capture';
 import { exportOrdersCsvAction } from '@/app/actions/export-lists';
 import { ExportCsvButton } from '@/components/table/export-csv';
@@ -199,9 +200,12 @@ export function OrdersTable({
                       run={(sent, reason) => bulkCancelOrdersAction(storeId, sent, reason)}
                       onClose={clear}
                       destructive
-                      reason={{
-                        label: 'Reason (sent with every order)',
-                        placeholder: 'e.g. out of stock',
+                      choice={{
+                        label: 'Reason (the same for every order; no note in bulk)',
+                        options: CANCEL_REASON_CODES.map((code) => ({
+                          value: code,
+                          label: CANCEL_REASON_LABELS[code],
+                        })),
                       }}
                       question={(_, words) =>
                         `Cancel ${words}? An authorised payment is voided. A payment already CAPTURED is NOT refunded by cancelling: those orders are marked "refund needed" in the results — download them as your refund list. Orders already cancelled are left as they are; the API refuses orders it can no longer cancel.`

@@ -154,6 +154,7 @@ const detail: Schemas['Order'] = {
     },
   ],
   cancel_reason: null,
+  cancel_reason_code: null,
   metadata: {},
 };
 

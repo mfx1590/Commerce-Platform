@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Admin API
-  version: 0.4.31
+  version: 0.4.32
   description: |
     API behind the admin application (Store view + HQ view). Every request carries a Keycloak staff-realm JWT.
     Store-scoped resources live under `/admin/stores/{storeId}/...`; the server checks the OpenFGA relation named
@@ -207,7 +207,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/StoreInput' }
+            schema: { $ref: '#/components/schemas/StoreUpdate' }
       responses:
         '200':
           description: OK
@@ -220,7 +220,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/ActivationBlocked' }
+        '409': { $ref: '#/components/responses/ActivationBlockedOrStale' }
         '422': { $ref: '#/components/responses/InvalidSettings' }
 
   /admin/stores/{storeId}/activate:
@@ -1724,9 +1724,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [reason]
+              required: [reason_code]
+              additionalProperties: false
               properties:
-                reason: { type: string }
+                reason_code: { $ref: '#/components/schemas/OrderCancelReasonCode' }
+                note:
+                  type: string
+                  maxLength: 500
+                  description: >-
+                    Optional free text. Stored on the order (`cancel_reason`) and nowhere else: the audit log records
+                    only that a note was given, no event carries it, and customer erasure removes it.
       responses:
         '200':
           description: OK
@@ -2560,6 +2567,7 @@ paths:
                         sales_channel_id: null,
                         rules: {},
                         is_active: true,
+                        updated_at: '2026-11-11T09:30:00.000Z',
                       },
                     ],
                 }
@@ -2599,6 +2607,7 @@ paths:
                   sales_channel_id: null,
                   rules: {},
                   is_active: true,
+                  updated_at: '2026-11-11T09:30:00.000Z',
                 }
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -2620,6 +2629,8 @@ paths:
         store a change that would leave a market country without an active option in the store's `default_currency`
         is refused with 409 `conflict` and `details.missing_shipping_countries` — the same rule activation enforces.
         Writes an audit row (before / after) and `store.updated` (`changed_fields: [shipping_options]`).
+        `expected_updated_at` makes the change conditional (409 `stale` when the option changed since); a body that
+        carries nothing else is a 400, like an empty one.
       x-permission: { relation: store_admin, object: 'store:{storeId}' }
       requestBody:
         required: true
@@ -2636,7 +2647,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409': { $ref: '#/components/responses/StaleOrConflict' }
 
   # ---------------------------------------------------------------- search (contracts-v0.4, CONTRACT CHANGE #162: merchandising rules)
   /admin/stores/{storeId}/merchandising/rules:
@@ -3738,7 +3749,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/CampaignInput' }
+            schema: { $ref: '#/components/schemas/CampaignUpdate' }
       responses:
         '200':
           description: OK
@@ -3751,6 +3762,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StaleOrConflict' }
     delete:
       tags: [marketing]
       operationId: deleteCampaign
@@ -3931,7 +3943,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/SegmentInput' }
+            schema: { $ref: '#/components/schemas/SegmentUpdate' }
       responses:
         '200':
           description: OK
@@ -3944,6 +3956,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StaleOrConflict' }
     delete:
       tags: [marketing]
       operationId: deleteSegment
@@ -4119,7 +4132,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/ProductFeedInput' }
+            schema: { $ref: '#/components/schemas/ProductFeedUpdate' }
       responses:
         '200':
           description: OK
@@ -4132,6 +4145,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StaleOrConflict' }
     delete:
       tags: [marketing]
       operationId: deleteFeed
@@ -4732,7 +4746,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/SegmentInput' }
+            schema: { $ref: '#/components/schemas/SegmentUpdate' }
       responses:
         '200':
           description: OK
@@ -4745,6 +4759,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StaleOrConflict' }
     delete:
       tags: [marketing]
       operationId: deleteSegmentTemplate
@@ -5850,6 +5865,45 @@ components:
                   missing_shipping_countries: [JP],
                 },
             }
+    ActivationBlockedOrStale:
+      description: >-
+        Either the store cannot become active (`code: conflict`; `details.missing` lists the absent prerequisites, or
+        `details.status` is `archived`), or the store changed since `expected_updated_at` (`code: stale`; nothing was
+        written). Told apart by `code`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          examples:
+            blocked:
+              value:
+                code: conflict
+                message: store is not ready to activate
+                details:
+                  missing:
+                    [primary_domain, publishable_key, tax_rates, shipping_options, payment_method]
+                  missing_tax_countries: [BE, DE]
+                  missing_shipping_countries: [JP]
+            stale:
+              value:
+                code: stale
+                message: the store changed since expected_updated_at
+                details:
+                  expected_updated_at: '2026-12-01T09:30:00.000Z'
+                  updated_at: '2026-12-01T09:31:12.345Z'
+    StaleOrConflict:
+      description: >-
+        Either the record changed since `expected_updated_at` (`code: stale`) — changed by anyone or by any
+        background job (a segment refresh, a feed publish) — and nothing was written; or another conflict of this
+        operation (`code: conflict`). Told apart by `code`.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example:
+            code: stale
+            message: the record changed since expected_updated_at
+            details:
+              expected_updated_at: '2026-12-01T09:30:00.000Z'
+              updated_at: '2026-12-01T09:31:12.345Z'
     InvalidSettings:
       description: A `store.settings` value has the wrong shape — `details.settings` maps each offending key to what was expected
       content:
@@ -5864,7 +5918,7 @@ components:
                   settings:
                     {
                       'payment.invoice_allowed': boolean,
-                      support_refund_limit_minor: 'integer >= 0',
+                      support_refund_limit_minor: 'object of store currency → integer >= 0',
                     },
                 },
             }
@@ -5877,7 +5931,7 @@ components:
         code:
           {
             type: string,
-            description: 'validation_error, unauthorized, forbidden, not_found, conflict, last_live_key, out_of_stock, payment_failed, provider_unsupported, unavailable, expired, internal, method_not_allowed, payload_too_large, ai_disabled, ai_budget_exceeded, ai_rate_limited, ai_refused, ai_unavailable, ai_invalid_draft, ai_tool_limit',
+            description: 'validation_error, unauthorized, forbidden, not_found, conflict, last_live_key, out_of_stock, payment_failed, provider_unsupported, unavailable, expired, internal, method_not_allowed, payload_too_large, stale, ai_disabled, ai_budget_exceeded, ai_rate_limited, ai_refused, ai_unavailable, ai_invalid_draft, ai_tool_limit',
           }
         message: { type: string }
         details: { type: object, additionalProperties: true }
@@ -5971,12 +6025,77 @@ components:
         content_space_id: { type: [string, 'null'] }
         search_index: { type: [string, 'null'] }
         theme: { type: object, additionalProperties: true }
-        settings:
-          {
-            type: object,
-            additionalProperties: true,
-            description: 'Free-form, but every key the core reads (listed in apps/core/src/modules/registry/README.md) is checked by shape: a wrong type answers 422 validation_error with details.settings naming the key. Unknown keys are preserved.',
-          }
+        settings: { $ref: '#/components/schemas/StoreSettings' }
+    StoreSettings:
+      type: object
+      additionalProperties: true
+      description: |-
+        Free-form, but the paths below are read by the core and checked on every write (`createStore`,
+        `onboardStore`, `updateStore`): a wrong shape answers 422 `validation_error`, and `details.settings` maps
+        each offending path to what was expected. Any other key is stored untouched. `updateStore` replaces
+        `settings` as a whole.
+
+            payment.invoice_allowed            boolean
+            payment.methods                    derived by the server (never stored)
+            support_refund_limit_minor         object of store currency → integer >= 0
+            fulfillment.provider               non-empty string
+            fulfillment.routing.default        string or null
+            fulfillment.routing.countries      object of ISO-3166-1 alpha-2 country → warehouse code
+            tax.provider                       one of table, stripe
+            tax.prices_include_tax             boolean
+            tax.shipping_taxable               boolean
+            shipping.provider                  non-empty string
+            shipping.carrier_account_ids       array of strings
+            shipping.services                  removed (never stored)
+            shipping.default_parcel.length_cm  integer >= 1
+            shipping.default_parcel.width_cm   integer >= 1
+            shipping.default_parcel.height_cm  integer >= 1
+            shipping.default_parcel.weight_g   integer >= 1
+            shipping.label_format              non-empty string
+            fraud.providers                    array of rules | radar
+            fraud.velocity.max_orders          integer >= 1
+            fraud.velocity.window_minutes      integer >= 1
+            fraud.country_mismatch             one of review, allow
+            fraud.radar_highest                one of block, review
+            content.brand_voice                string of 1–500 characters
+            content.audience                   string of 1–200 characters
+
+        `payment.methods` is derived by the server and refused when written. `shipping.services` was removed
+        (the shipping options' own `service` decides what a carrier is asked for) and is refused when written.
+
+        `support_refund_limit_minor` is the ceiling on what `support` may refund, per currency, in THAT currency's
+        minor units, e.g. `{ EUR: 5000, JPY: 5000 }`. Setting absent: no ceiling. Setting present and the payment's
+        currency in the map: that ceiling. Setting present and the currency NOT in the map: a `support` refund in
+        that currency is refused (403) — a missing entry never means unlimited, so `{}` refuses every support
+        refund. Its keys must be currencies of the store (422 otherwise). Store admins and finance are never limited.
+    ExpectedUpdatedAt:
+      type: string
+      format: date-time
+      description: >-
+        Optional precondition of an update. When given, the update applies only if the record's `updated_at` is
+        exactly this instant; otherwise 409 `stale` and nothing is written. `updated_at` has millisecond precision:
+        send the value exactly as the API returned it. The record counts as changed when anyone or any background job
+        (a segment refresh, a feed publish) has written it since.
+    UpdatePrecondition:
+      type: object
+      properties:
+        expected_updated_at: { $ref: '#/components/schemas/ExpectedUpdatedAt' }
+    StoreUpdate:
+      allOf:
+        - $ref: '#/components/schemas/StoreInput'
+        - $ref: '#/components/schemas/UpdatePrecondition'
+    CampaignUpdate:
+      allOf:
+        - $ref: '#/components/schemas/CampaignInput'
+        - $ref: '#/components/schemas/UpdatePrecondition'
+    SegmentUpdate:
+      allOf:
+        - $ref: '#/components/schemas/SegmentInput'
+        - $ref: '#/components/schemas/UpdatePrecondition'
+    ProductFeedUpdate:
+      allOf:
+        - $ref: '#/components/schemas/ProductFeedInput'
+        - $ref: '#/components/schemas/UpdatePrecondition'
     Store:
       type: object
       required:
@@ -6028,7 +6147,7 @@ components:
         search_index: { type: [string, 'null'] }
         psp_account_id: { type: [string, 'null'] }
         theme: { type: object, additionalProperties: true }
-        settings: { type: object, additionalProperties: true }
+        settings: { $ref: '#/components/schemas/StoreSettings' }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     StoreReadiness:
@@ -6161,12 +6280,7 @@ components:
           properties:
             hostname: { type: string }
         theme: { type: object, additionalProperties: true }
-        settings:
-          {
-            type: object,
-            additionalProperties: true,
-            description: 'Same shape check as StoreInput.settings (422 on a wrong type); unknown keys preserved.',
-          }
+        settings: { $ref: '#/components/schemas/StoreSettings' }
     ApiKeyCreated:
       allOf:
         - $ref: '#/components/schemas/ApiKey'
@@ -6839,6 +6953,7 @@ components:
               shipments,
               returns,
               cancel_reason,
+              cancel_reason_code,
               metadata,
             ]
           properties:
@@ -6862,7 +6977,14 @@ components:
             refunds: { type: array, items: { $ref: '#/components/schemas/Refund' } }
             shipments: { type: array, items: { $ref: '#/components/schemas/Shipment' } }
             returns: { type: array, items: { $ref: '#/components/schemas/Return' } }
-            cancel_reason: { type: [string, 'null'] }
+            cancel_reason:
+              type: [string, 'null']
+              description: The optional note given with the cancellation (free text, at most 500 characters); null when none was given or after customer erasure.
+            cancel_reason_code:
+              oneOf:
+                - { $ref: '#/components/schemas/OrderCancelReasonCode' }
+                - type: 'null'
+              description: Why the order was cancelled; null while it is not cancelled.
             metadata: { type: object, additionalProperties: true }
 
     StockItem:
@@ -7065,6 +7187,10 @@ components:
           }
         would_status: { type: string, enum: [applied, flagged] }
         computed_at: { type: string, format: date-time }
+    OrderCancelReasonCode:
+      type: string
+      enum: [customer_request, payment_failed, fraud, out_of_stock, duplicate, other]
+      description: Why an order was cancelled. Recorded on the order, in the audit log and in `order.cancelled` (as its `reason`).
     ShippingOptionInput:
       type: object
       required: [code, name, price_minor, currency, countries]
@@ -7082,7 +7208,19 @@ components:
     ShippingOption:
       type: object
       required:
-        [id, code, name, carrier, service, price, countries, sales_channel_id, rules, is_active]
+        [
+          id,
+          code,
+          name,
+          carrier,
+          service,
+          price,
+          countries,
+          sales_channel_id,
+          rules,
+          is_active,
+          updated_at,
+        ]
       properties:
         id: { type: string, format: uuid }
         code: { type: string }
@@ -7094,6 +7232,7 @@ components:
         sales_channel_id: { type: [string, 'null'], format: uuid }
         rules: { type: object, additionalProperties: true }
         is_active: { type: boolean }
+        updated_at: { type: string, format: date-time }
     ShippingOptionPatch:
       type: object
       additionalProperties: false
@@ -7107,6 +7246,7 @@ components:
         sales_channel_id: { type: ['string', 'null'], format: uuid }
         rules: { type: object, additionalProperties: true }
         is_active: { type: boolean }
+        expected_updated_at: { $ref: '#/components/schemas/ExpectedUpdatedAt' }
 
     Customer:
       type: object
@@ -9050,7 +9190,7 @@ components:
         search_index: brand-a_products
         psp_account_id: null
         theme: { color: { primary: '#1E40AF', primaryForeground: '#ffffff' } }
-        settings: { support_refund_limit_minor: 5000 }
+        settings: { support_refund_limit_minor: { EUR: 5000, GBP: 4500 } }
         created_at: '2026-09-04T00:00:00Z'
         updated_at: '2026-09-04T00:00:00Z'
     StoreOnboardedBrandC:
@@ -9360,6 +9500,7 @@ components:
         shipments: []
         returns: []
         cancel_reason: null
+        cancel_reason_code: null
         metadata: {}
     CampaignAutumn:
       value:

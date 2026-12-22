@@ -20,8 +20,10 @@ import { loadOrder, loadOrderLines, renderAdminOrder } from './read-model';
 import { assertNotHeldByFraud, isHeldByFraud } from './fraud-flag';
 import { CancelRefundRefused, currentCancelRefunder } from './cancel-refund';
 import { allowed } from './transitions';
+import { CANCEL_NOTE_MAX, ORDER_CANCEL_REASON_CODES } from './types';
 import type {
   AdminOrder,
+  CancelOrderInput,
   FulfillmentStatus,
   LineQuantity,
   OrderRow,
@@ -31,6 +33,43 @@ import type {
 } from './types';
 
 const FIELDS: readonly StatusField[] = ['status', 'payment_status', 'fulfillment_status'];
+
+/**
+ * The cancel note as stored (#922): trimmed; absent or empty → null; longer than `CANCEL_NOTE_MAX` → 400. The
+ * length is counted in Unicode CODE POINTS, as the contract's `maxLength` and Postgres count it — `.length` counts
+ * UTF-16 units, so 251 emoji would pass the contract and be refused here.
+ */
+function cancelNoteOf(note: string | null | undefined): string | null {
+  if (note === undefined || note === null) return null;
+  if (typeof note !== 'string') throw validationError('invalid cancel note', { note: 'string' });
+  const trimmed = note.trim();
+  if (Array.from(trimmed).length > CANCEL_NOTE_MAX) {
+    throw validationError('cancel note too long', {
+      note: `at most ${CANCEL_NOTE_MAX} characters`,
+    });
+  }
+  return trimmed === '' ? null : trimmed;
+}
+
+const NOTE_REFUSED_ERASED = 'this customer was erased; no note can be kept';
+
+/**
+ * #922: may this order keep a cancel note? Not when its customer has been erased — erasure removes the notes of a
+ * customer ONCE, so a note written afterwards would stay for good. A guest order (no `customer_id`) may (#1012).
+ *
+ * The customer row is read `FOR SHARE`, under the order's row lock the caller holds. That makes the answer hold
+ * until this transaction ends: `eraseCustomer` locks the customer row (`FOR NO KEY UPDATE`) before it sweeps the
+ * notes, so either the erasure waits for this cancel and then removes its note, or this read waits for the erasure
+ * and sees `erased`. A customer row that cannot be read at all counts as erased (fail closed).
+ */
+async function mayKeepCancelNote(tx: Queryable, order: OrderRow): Promise<boolean> {
+  if (!order.customer_id) return true;
+  const r = await tx.query<{ status: string }>(
+    `SELECT status FROM customer WHERE id = $1 AND store_id = $2 FOR SHARE`,
+    [order.customer_id, order.store_id],
+  );
+  return r.rows[0] !== undefined && r.rows[0].status !== 'erased';
+}
 
 function totalsOf(o: OrderRow) {
   return {
@@ -74,9 +113,22 @@ export async function transition(
   }
   const now = change.occurredAt ?? new Date();
   if (change.status === 'cancelled') {
+    // #922: a cancel carries a reason CODE; the free text is an optional, bounded note
+    if (!change.cancel || !ORDER_CANCEL_REASON_CODES.includes(change.cancel.reasonCode)) {
+      throw validationError('a cancel needs a reason code', {
+        reason_code: `one of ${ORDER_CANCEL_REASON_CODES.join(', ')}`,
+      });
+    }
+    const note = cancelNoteOf(change.cancel.note);
+    // the one place the note is written: whoever the caller is, an erased customer's order never gets one
+    if (note !== null && !(await mayKeepCancelNote(tx, before))) {
+      throw validationError(NOTE_REFUSED_ERASED, { note: NOTE_REFUSED_ERASED });
+    }
     set('cancelled_at', now);
-    set('cancel_reason', change.reason ?? null);
-    changed.push('cancelled_at', 'cancel_reason');
+    set('cancel_reason_code', change.cancel.reasonCode);
+    set('cancel_reason', note);
+    changed.push('cancelled_at', 'cancel_reason_code');
+    if (note !== null) changed.push('cancel_reason');
   }
   if (change.status === 'completed') {
     set('completed_at', now);
@@ -133,7 +185,9 @@ export async function transition(
         legal_entity_id: legal.rows[0]!.legal_entity_id,
         currency: after.currency,
         totals: totalsOf(after),
-        reason: after.cancel_reason,
+        // #922: `reason` carries the CODE. The note never leaves this module: an event is copied to every consumer
+        // and kept, where no erasure reaches it.
+        reason: after.cancel_reason_code,
         cancelled_at: now.toISOString(),
       },
     });
@@ -172,7 +226,10 @@ export async function transition(
     before: Object.fromEntries(moved.map((f) => [f, before[f]])),
     after: {
       ...Object.fromEntries(moved.map((f) => [f, after[f]])),
-      ...(change.status === 'cancelled' ? { reason: after.cancel_reason } : {}),
+      // #922: the audit log is append-only — it gets the code and WHETHER a note was given, never the note's text
+      ...(change.status === 'cancelled'
+        ? { reason_code: after.cancel_reason_code, note_present: after.cancel_reason !== null }
+        : {}),
       changed_fields: [...new Set([...changed, ...extra])].sort(),
       ...(change.audit?.after ?? {}),
     },
@@ -579,7 +636,7 @@ interface AuthorizedPayment {
 export async function cancelOrder(
   client: ScopedClient,
   orderId: string,
-  input: { reason: string; actor: Actor },
+  input: CancelOrderInput,
 ): Promise<AdminOrder> {
   try {
     return await client.transaction(async (tx) => {
@@ -601,10 +658,27 @@ export async function cancelOrder(
 export async function cancelOrderInTx(
   tx: Queryable,
   orderId: string,
-  input: { reason: string; actor: Actor },
+  input: CancelOrderInput,
 ): Promise<void> {
+  // #922: refused before anything is voided or refunded — a bad code or an over-long note is a 400, not a
+  // half-done cancel that rolls back after the PSP was asked
+  if (!ORDER_CANCEL_REASON_CODES.includes(input.reasonCode)) {
+    throw validationError('invalid cancel reason code', {
+      reason_code: `one of ${ORDER_CANCEL_REASON_CODES.join(', ')}`,
+    });
+  }
+  let note = cancelNoteOf(input.note);
   const o = await loadOrder(tx, orderId, true);
   if (o.status === 'cancelled') return;
+  // An erased customer's order keeps no note. A person who typed one is TOLD (400 naming the field) — before
+  // anything is voided or refunded — rather than have it dropped; only a caller that says so (`drop`: the payment
+  // webhook, whose note is the provider's own reason token) cancels with the code alone.
+  if (note !== null && !(await mayKeepCancelNote(tx, o))) {
+    if (input.noteForErasedCustomer !== 'drop') {
+      throw validationError(NOTE_REFUSED_ERASED, { note: NOTE_REFUSED_ERASED });
+    }
+    note = null;
+  }
   if (o.fulfillment_status !== 'unfulfilled') {
     throw conflict('order has shipped; cancel is no longer possible (use a return)', {
       field: 'fulfillment_status',
@@ -634,7 +708,8 @@ export async function cancelOrderInTx(
         storeId: o.store_id,
         providerPaymentId: p.provider_payment_id,
         idempotencyKey: `${p.idempotency_key}:void`,
-        reason: input.reason,
+        // the CODE only (#922): the note is free text and never goes to a payment provider
+        reason: input.reasonCode,
       });
       if (result.status !== 'voided') {
         throw new AppError(
@@ -666,7 +741,7 @@ export async function cancelOrderInTx(
   }
   await transition(tx, orderId, {
     status: 'cancelled',
-    reason: input.reason,
+    cancel: { reasonCode: input.reasonCode, note },
     actor: input.actor,
     // #887: the cancel's audit row links the refund(s) the cancel made (#905)
     ...(refundIds.length > 0 ? { audit: { after: { refund_ids: refundIds } } } : {}),
@@ -791,6 +866,46 @@ export async function clearRefundAttentionInTx(
       },
     },
   });
+}
+
+/**
+ * #922, customer erasure: removes the free-text cancel note of every order of the customer. The orders stay (legal
+ * retention) and so does the reason CODE; the note is the one free-text field on an order staff may have typed
+ * personal details into. Per order that had a note: `cancel_reason` → NULL, one `order.updated`
+ * (`changed_fields: ['cancel_reason']`) and one audit row (`order.cancel_note_erase`) with no content. Idempotent: a
+ * second run finds no note — and it IS run again for a customer who is already erased (see `eraseIn`), so a note
+ * that reached such an order some other way does not stay. Returns how many orders changed. Called by the customers
+ * module's `eraseCustomer`, on its transaction — only this module writes `"order"`. Orders placed as a guest (no
+ * `customer_id`) are not reached: there is no customer to erase them through (#1012).
+ *
+ * SCOPE. The statement names the customer's store as well as the customer. Row security already confines it — the
+ * `tenant_isolation` policy on `"order"` is `organization_id = app.current_organization_id() AND
+ * app.can_access_store(store_id)`, FORCE'd, and the caller's transaction is a tenant client's — and a customer row
+ * belongs to exactly one store, so its orders do too. The explicit `store_id` makes that hold on an
+ * organization-scope client as well (HQ, jobs: `eraseCustomerIdentity`), where the policy alone would let the
+ * statement reach every store of the organization.
+ */
+export async function eraseCancelNotesForCustomer(
+  tx: Queryable,
+  customer: { storeId: string; customerId: string },
+  actor: Actor,
+): Promise<number> {
+  const withNote = await tx.query<{ id: string }>(
+    `SELECT id FROM "order"
+      WHERE customer_id = $1 AND store_id = $2 AND cancel_reason IS NOT NULL ORDER BY id FOR UPDATE`,
+    [customer.customerId, customer.storeId],
+  );
+  for (const { id } of withNote.rows) {
+    await tx.query(`UPDATE "order" SET cancel_reason = NULL, updated_at = now() WHERE id = $1`, [
+      id,
+    ]);
+    await transition(tx, id, {
+      changed_fields: ['cancel_reason'],
+      actor,
+      audit: { action: 'order.cancel_note_erase' },
+    });
+  }
+  return withNote.rows.length;
 }
 
 export type { PaymentStatus };

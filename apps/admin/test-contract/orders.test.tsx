@@ -90,7 +90,10 @@ describe('the wrappers reach the paths the spec documents', () => {
   });
 
   it('cancels (200 with the order), refunds (201), requests a return (201)', async () => {
-    const cancelled = await api.cancelOrder(SEED_STORE_ID, ORDER_ID, { reason: 'contract test' });
+    const cancelled = await api.cancelOrder(SEED_STORE_ID, ORDER_ID, {
+      reason_code: 'other',
+      note: 'contract test',
+    });
     if (!cancelled.ok) throw new Error(`cancelOrder failed: ${cancelled.status}`);
     expect(cancelled.data).toHaveProperty('status');
 
@@ -280,13 +283,11 @@ describe("the spec's documented refusals on the order operations", () => {
       403,
       `/admin/stores/${SEED_STORE_ID}/orders/${ORDER_ID}/cancel`,
       'POST',
-      {
-        reason: 'x',
-      },
+      { reason_code: 'duplicate' },
     );
     if (result.ok) throw new Error('expected a refusal');
     expect(result.status).toBe(403);
-    const mapped = toActionResult(result, ['reason']);
+    const mapped = toActionResult(result, ['reason_code', 'note']);
     if (mapped.status !== 'error') throw new Error('expected error');
     expect(mapped.refusal?.status).toBe(403);
 

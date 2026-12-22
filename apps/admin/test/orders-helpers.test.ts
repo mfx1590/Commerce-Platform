@@ -16,7 +16,7 @@ import {
   isValidIdempotencyKey,
   refundableMinor,
   refundedMinor,
-  supportRefundLimitMinor,
+  supportRefundLimit,
 } from '@/lib/orders/refunds';
 import { orderTimeline } from '@/lib/orders/timeline';
 import { IDS, line, order, payment, refund, ret, shipment } from './fixtures/orders';
@@ -111,12 +111,39 @@ describe('refunds: the ceiling and the idempotency key', () => {
     expect(capturedMinor(mixed)).toBe(5337);
   });
 
-  it('reads the support ceiling from store settings when it is a whole number', () => {
-    expect(supportRefundLimitMinor({ support_refund_limit_minor: 5000 })).toBe(5000);
-    expect(supportRefundLimitMinor({ support_refund_limit_minor: '5000' })).toBeNull();
-    expect(supportRefundLimitMinor({ support_refund_limit_minor: 12.5 })).toBeNull();
-    expect(supportRefundLimitMinor({})).toBeNull();
-    expect(supportRefundLimitMinor(undefined)).toBeNull();
+  it('resolves the support ceiling per currency: absent, not listed, listed, unreadable (#969)', () => {
+    const limit = (settings: Record<string, unknown> | null | undefined, currency = 'EUR') =>
+      supportRefundLimit(settings, currency);
+    expect(limit({})).toEqual({ kind: 'none' });
+    expect(limit(undefined)).toEqual({ kind: 'none' });
+    expect(limit({ support_refund_limit_minor: { EUR: 5000 } })).toEqual({
+      kind: 'limit',
+      currency: 'EUR',
+      minor: 5000,
+    });
+    expect(limit({ support_refund_limit_minor: { EUR: 0 } })).toEqual({
+      kind: 'limit',
+      currency: 'EUR',
+      minor: 0,
+    });
+    expect(limit({ support_refund_limit_minor: { JPY: 5000 } })).toEqual({
+      kind: 'not_allowed',
+      currency: 'EUR',
+    });
+    expect(limit({ support_refund_limit_minor: {} })).toEqual({
+      kind: 'not_allowed',
+      currency: 'EUR',
+    });
+    // An old integer, a string, a negative or fractional amount: nothing is claimed.
+    for (const value of [5000, '5000', [], { EUR: -1 }, { EUR: 12.5 }, { EUR: '50' }]) {
+      expect(limit({ support_refund_limit_minor: value })).toEqual({ kind: 'unreadable' });
+    }
+    expect(limit(null)).toEqual({ kind: 'unreadable' });
+    // A currency named like a prototype property is not listed.
+    expect(limit({ support_refund_limit_minor: {} }, 'toString')).toEqual({
+      kind: 'not_allowed',
+      currency: 'toString',
+    });
   });
 
   it('a retry after a failure carries the SAME key; a success mints a new one', () => {
@@ -170,29 +197,48 @@ describe('timeline: one story in time order', () => {
     expect(entries[entries.length - 1]?.at).toBeNull();
   });
 
-  it('adds a cancelled entry with the reason when the order was cancelled', () => {
-    const cancelled = order({ status: 'cancelled', cancel_reason: 'customer changed mind' });
-    const last = orderTimeline(cancelled, () => '').at(-1);
-    expect(last?.title).toBe('Order cancelled');
-    expect(last?.detail).toBe('customer changed mind');
+  it('adds a cancelled entry from the reason code, with the note when there is one (#922)', () => {
+    const entryOf = (over: Parameters<typeof order>[0]) =>
+      orderTimeline(order({ status: 'cancelled', ...over }), () => '').at(-1);
+    // A cancellation without a note still shows: the entry is driven by the code.
+    expect(entryOf({ cancel_reason_code: 'out_of_stock', cancel_reason: null })).toMatchObject({
+      title: 'Order cancelled',
+      detail: 'Out of stock',
+    });
+    expect(
+      entryOf({ cancel_reason_code: 'customer_request', cancel_reason: 'changed their mind' })
+        ?.detail,
+    ).toBe('Customer asked · changed their mind');
+    // Cancelled before codes existed: the old text, under "Other".
+    expect(
+      entryOf({ cancel_reason_code: null, cancel_reason: 'customer changed mind' })?.detail,
+    ).toBe('Other · customer changed mind');
+    // Not cancelled: no entry.
+    expect(
+      orderTimeline(order({ cancel_reason_code: null, cancel_reason: null }), () => '').some(
+        (entry) => entry.title === 'Order cancelled',
+      ),
+    ).toBe(false);
   });
 });
 
 describe('permissions: which order actions each seeded role may be offered', () => {
-  const table: [PrincipalKey, boolean, boolean, boolean][] = [
-    // role, canEditOrder (store_admin), canRefund (support), canFulfil (operations on HQ)
+  const table: [PrincipalKey, boolean, boolean, boolean, boolean][] = [
+    // role, canEditOrder (store_admin), canRefund (support), canFulfil (operations on HQ),
+    // refundUnlimited (store_admin on the store or finance on the organization: refund-router.ts).
     // owner implies finance/operations/analyst/support on the organization (ADR 0002).
-    ['owner', true, true, true],
-    ['finance', false, false, false],
-    ['operations', false, false, true],
-    ['support', false, true, false],
-    ['analyst', false, false, false],
-    ['storeAdmin', true, true, false],
-    ['storeStaff', false, false, false],
-    ['unassigned', false, false, false],
+    ['owner', true, true, true, true],
+    ['finance', false, false, false, true],
+    ['operations', false, false, true, false],
+    ['support', false, true, false, false],
+    ['analyst', false, false, false, false],
+    ['storeAdmin', true, true, false, true],
+    ['storeStaff', false, false, false, false],
+    ['unassigned', false, false, false, false],
   ];
 
-  it.each(table)('%s', (role, edit, refundOk, fulfil) => {
+  it.each(table)('%s', (role, edit, refundOk, fulfil, unlimited) => {
+    expect(orderPermissions(principals[role], SEED.stores.brandA).refundUnlimited).toBe(unlimited);
     const permissions = orderPermissions(principals[role], SEED.stores.brandA);
     expect(permissions.canEditOrder).toBe(edit);
     expect(permissions.canRefund).toBe(refundOk);

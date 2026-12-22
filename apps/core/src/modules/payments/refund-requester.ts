@@ -18,7 +18,7 @@ export const paymentsRefundRequester: RefundRequester = {
       idempotencyKey: input.idempotencyKey,
       actor: input.actor,
       requestedBy: input.actor.type === 'staff' ? input.actor.id : null,
-      limitMinor: null,
+      limitByCurrency: null,
       transitionOrder: false,
     });
     const { refund } = outcome;

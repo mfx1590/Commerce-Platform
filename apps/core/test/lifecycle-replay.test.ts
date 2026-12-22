@@ -255,7 +255,11 @@ describe('whole lifecycle: place → confirm → capture → ship → deliver �
       `SELECT sum(reserved)::int AS reserved FROM inventory_level WHERE stock_item_id = (SELECT stock_item_id FROM product_variant WHERE id = $1)`,
       [variantId],
     );
-    await cancelOrder(a, order.id, { reason: 'changed mind', actor: system });
+    await cancelOrder(a, order.id, {
+      reasonCode: 'customer_request',
+      note: 'changed mind',
+      actor: system,
+    });
     const after = await owner.query<{ reserved: number }>(
       `SELECT sum(reserved)::int AS reserved FROM inventory_level WHERE stock_item_id = (SELECT stock_item_id FROM product_variant WHERE id = $1)`,
       [variantId],
@@ -271,7 +275,7 @@ describe('whole lifecycle: place → confirm → capture → ship → deliver �
     expect(projected).toMatchObject({
       status: 'cancelled',
       payment_status: 'voided',
-      cancel_reason: 'changed mind',
+      cancel_reason_code: 'customer_request',
     });
     expect(await orderRow(order.id)).toMatchObject({
       status: 'cancelled',
