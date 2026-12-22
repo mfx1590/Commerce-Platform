@@ -630,7 +630,7 @@ describe('the settings `updateStore` has always accepted (#870 item 7)', () => {
     // Still readable: a support user looking at a store should see how it is configured.
     const card = document.getElementById('settings-refunds');
     expect(card).not.toBeNull();
-    expect(card?.textContent).toContain('EUR €50.00; support may not refund in any other currency');
+    expect(card?.textContent).toContain('EUR €50.00; support may not refund in USD');
     expect(card?.textContent).toMatch(/store_admin/);
   });
 

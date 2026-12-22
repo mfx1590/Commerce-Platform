@@ -52,6 +52,7 @@ vi.mock('@/app/actions/bulk-capture', () => ({
 }));
 
 const ALL: OrderPermissions = {
+  refundUnlimited: true,
   canEditOrder: true,
   canCapture: true,
   canBuyLabel: true,
@@ -61,6 +62,7 @@ const ALL: OrderPermissions = {
   canReceiveReturn: true,
 };
 const NONE: OrderPermissions = {
+  refundUnlimited: false,
   canEditOrder: false,
   canCapture: false,
   canBuyLabel: false,
@@ -219,7 +221,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
 
   it('a refusal the core pins on the note (an erased customer) is shown ON the note, and nothing else', async () => {
     const user = userEvent.setup();
-    const message = 'A note cannot be stored: this order’s customer was erased.';
+    const message = 'this customer was erased; no note can be kept';
     actions.cancelOrderAction.mockResolvedValue({
       status: 'error',
       fieldErrors: { note: message },
@@ -245,6 +247,44 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
     // Editing the note withdraws it, so the next attempt (without a note) is clean.
     await user.clear(note);
     expect(screen.queryByText(message)).toBeNull();
+  });
+
+  it('a guest order’s note is not promised to erasure (#1012)', async () => {
+    const user = userEvent.setup();
+    render(
+      <OrderActions
+        storeId="store-1"
+        order={forActions(order({ customer_id: null }))}
+        locale="en-GB"
+        permissions={ALL}
+        storeSettings={{}}
+        guestOrder
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    expect(
+      screen.getByText(
+        'Kept on the order and never in the audit log. This is a guest order, so customer erasure does not remove it (#1012).',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/removed by customer erasure/)).toBeNull();
+  });
+
+  it('counts the note in characters, as the core does: 500 emoji fit', async () => {
+    const user = userEvent.setup();
+    render(
+      <OrderActions
+        storeId="store-1"
+        order={forActions(order())}
+        locale="en-GB"
+        permissions={ALL}
+        storeSettings={{}}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    await user.click(screen.getByLabelText('Note (optional)'));
+    await user.paste('😀'.repeat(500));
+    expect(screen.getByText('500 / 500')).toBeInTheDocument();
   });
 
   it('the cancel note: optional, at most 500 with a counter, and says where it goes', async () => {
@@ -286,7 +326,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
   });
 
   describe('the support refund limit is per currency, by the PAYMENT refunded (#969)', () => {
-    const SUPPORT = { ...ALL, canEditOrder: false, canCapture: false };
+    const SUPPORT = { ...ALL, canEditOrder: false, canCapture: false, refundUnlimited: false };
     const open = async (storeSettings: Record<string, unknown> | null, permissions = SUPPORT) => {
       const user = userEvent.setup();
       render(
@@ -316,7 +356,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
       ]) {
         await open(settings);
         expect(screen.getByRole('alert')).toHaveTextContent(
-          "The store's refund limit lists no amount for EUR: support may not refund in EUR. A store admin can.",
+          "The store's refund limit lists no amount for EUR: support may not refund in EUR. A store admin or finance can.",
         );
         expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeDisabled();
         cleanup();
@@ -327,7 +367,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
       await open({ support_refund_limit_minor: { EUR: 2000, JPY: 9000 } });
       expect(
         screen.getByText(
-          'Support may refund up to €20.00 per refund in EUR. A store admin is not limited.',
+          'Support may refund up to €20.00 per refund in EUR. Store admins and finance are not limited.',
         ),
       ).toBeInTheDocument();
       expect(
@@ -358,6 +398,12 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
       expect(screen.queryByRole('alert')).toBeNull();
       await user.selectOptions(screen.getByLabelText('Payment'), 'pay-jpy');
       expect(screen.getByRole('alert')).toHaveTextContent('support may not refund in JPY');
+    });
+
+    it('organization finance is not held either, though it cannot edit the order (refund-router.ts)', async () => {
+      await open({ support_refund_limit_minor: {} }, { ...SUPPORT, refundUnlimited: true });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeEnabled();
     });
 
     it('a store admin is told the limit and is not held by it', async () => {
@@ -398,7 +444,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
     expect(screen.getByText(/Up to €53\.37 can still be refunded/)).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Support may refund up to €50\.00 per refund in EUR\. A store admin is not limited\./,
+        /Support may refund up to €50\.00 per refund in EUR\. Store admins and finance are not limited\./,
       ),
     ).toBeInTheDocument();
 

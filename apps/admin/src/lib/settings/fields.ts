@@ -417,8 +417,10 @@ export function describeValue(
   value: unknown,
   /** Minor units as an amount: in `currency` when given, else in the store's default currency. */
   money: (n: number, currency?: string) => string,
+  /** The store's currencies, so a limit can say which ones support may not refund in. */
+  currencies: readonly string[] = [],
 ): string {
-  if (field.kind === 'currencyMoneyMap') return describeCurrencyLimits(value, money);
+  if (field.kind === 'currencyMoneyMap') return describeCurrencyLimits(value, money, currencies);
   if (value === undefined || value === null) return 'not set';
   if (field.money && typeof value === 'number') return money(value);
   if (Array.isArray(value)) return value.length === 0 ? 'none' : value.join(', ');
@@ -452,17 +454,26 @@ export function describeValue(
 function describeCurrencyLimits(
   value: unknown,
   money: (n: number, currency?: string) => string,
+  currencies: readonly string[],
 ): string {
   if (value === undefined || value === null) {
     return 'not set: support may refund any amount, in any currency';
   }
   if (!isRecord(value)) return 'not shown (not a list of amounts per currency)';
   const entries = Object.entries(value).sort(([a], [b]) => a.localeCompare(b));
-  if (entries.length === 0) return 'support may not refund in any currency';
+  // Named, never "any other currency": the reader must see each currency support loses (#1011 review).
+  const without = [...currencies].filter((code) => !Object.hasOwn(value, code)).sort();
+  if (entries.length === 0) {
+    return without.length === 0
+      ? 'support may not refund in any currency'
+      : `support may not refund in any currency (${without.join(', ')})`;
+  }
   const amounts = entries.map(([currency, minor]) =>
     typeof minor === 'number' ? `${currency} ${money(minor, currency)}` : `${currency} (not shown)`,
   );
-  return `${amounts.join(', ')}; support may not refund in any other currency`;
+  return without.length === 0
+    ? amounts.join(', ')
+    : `${amounts.join(', ')}; support may not refund in ${without.join(', ')}`;
 }
 
 /**
@@ -474,6 +485,7 @@ export function changesOf(
   current: unknown,
   updates: Readonly<Record<string, unknown>>,
   money: (n: number, currency?: string) => string,
+  currencies: readonly string[] = [],
 ): SettingChange[] {
   const changes: SettingChange[] = [];
   for (const field of fields) {
@@ -484,8 +496,8 @@ export function changesOf(
     changes.push({
       path: field.path,
       label: field.label,
-      from: describeValue(field, before, money),
-      to: describeValue(field, after, money),
+      from: describeValue(field, before, money, currencies),
+      to: describeValue(field, after, money, currencies),
       confirm: CONFIRM_PATHS.includes(field.path),
     });
   }

@@ -2249,3 +2249,16 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   currency), the settings card's two kinds of clear, and the action's currency check.
 - **Cancel note refused by the core** (#922 review): a refusal that names `note` (400 or 409, `details.field`), such as a
   note on an order whose customer was erased, is shown on the note field and clears when the note is edited.
+
+### Fixed — #1011 review (Fable): clearing a setting, finance, guest orders
+
+- **"Not set" on a settings card did nothing and said "Saved"** (live since #968). React drops an `undefined` property on
+  the way to a server action. Clear is now `null`, the action treats it as clear, and it refuses a path its card does
+  not edit instead of answering "Saved". `ActionValue` keeps `undefined` out of the type; `action-encoding` (new) tests
+  through React's own encoder and decoder.
+- **Organization finance is not held by the support refund limit**, as in the core; the sentences say "a store admin or
+  finance".
+- **A guest order's note** is not promised to customer erasure (#1012); the note is counted in characters (code points).
+- **The confirmation names each currency support loses**; the save sends `expected_updated_at` (409 `stale` is said).
+- **The core's note refusal** (`details.note`, an erased customer) is shown on the note, in the core's words.
+- The refund success message uses the payment's currency.

@@ -44,6 +44,7 @@ const unavailable = (formError: string): ActionResult<never> => ({
 });
 
 const PERMS = (overrides: Partial<OrderPermissions>): OrderPermissions => ({
+  refundUnlimited: false,
   canEditOrder: false,
   canCapture: false,
   canRefund: false,

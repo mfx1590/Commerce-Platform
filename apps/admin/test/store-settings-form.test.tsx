@@ -184,15 +184,9 @@ describe('the support refund limit: one amount per store currency (#969)', () =>
 
     const dialog = screen.getByRole('group', { name: /Confirm the refunds change/ });
     expect(
-      within(dialog).getByText(
-        /^EUR €50\.00, JPY JP¥5,000; support may not refund in any other currency$/,
-      ),
+      within(dialog).getByText('EUR €50.00, JPY JP¥5,000; support may not refund in GBP'),
     ).toBeTruthy();
-    expect(
-      within(dialog).getByText(
-        /^EUR €600\.00, GBP £45\.00, JPY JP¥5,000; support may not refund in any other currency$/,
-      ),
-    ).toBeTruthy();
+    expect(within(dialog).getByText('EUR €600.00, GBP £45.00, JPY JP¥5,000')).toBeTruthy();
     expect(save).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole('button', { name: 'Yes, save it' }));
     const to = { EUR: 60_000, JPY: 5000, GBP: 4500 };
@@ -228,7 +222,9 @@ describe('the support refund limit: one amount per store currency (#969)', () =>
     await user.clear(limitBox('JPY'));
     await user.click(screen.getByRole('button', { name: /Save refunds/ }));
     const dialog = screen.getByRole('group', { name: /Confirm the refunds change/ });
-    expect(within(dialog).getByText('support may not refund in any currency')).toBeTruthy();
+    expect(
+      within(dialog).getByText('support may not refund in any currency (EUR, GBP, JPY)'),
+    ).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Yes, save it' }));
     expect(save).toHaveBeenCalledWith(
       STORE,
@@ -256,9 +252,9 @@ describe('the support refund limit: one amount per store currency (#969)', () =>
     expect(save).toHaveBeenCalledWith(
       STORE,
       'refunds',
-      { support_refund_limit_minor: undefined },
+      { support_refund_limit_minor: null },
       LOADED,
-      [{ path: 'support_refund_limit_minor', to: undefined }],
+      [{ path: 'support_refund_limit_minor', to: null }],
     );
   });
 
@@ -392,9 +388,9 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
     expect(save).toHaveBeenCalledWith(
       STORE,
       'shipping',
-      { 'shipping.carrier_account_ids': undefined },
+      { 'shipping.carrier_account_ids': null },
       LOADED,
-      [{ path: 'shipping.carrier_account_ids', to: undefined }],
+      [{ path: 'shipping.carrier_account_ids', to: null }],
     );
   });
 

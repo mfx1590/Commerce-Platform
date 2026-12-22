@@ -284,27 +284,48 @@ describe('cancel: a refusal that names the note lands on the note (#922 review)'
     principalOf.current = 'owner';
   });
 
-  it.each([400, 409])(
-    '%i with details.field "note" is a note error, not a form error',
-    async (status) => {
-      api.cancelOrder.mockResolvedValue({
-        ok: false,
-        status,
-        error: {
-          code: status === 409 ? 'conflict' : 'validation_error',
-          message: 'A note cannot be stored: this order’s customer was erased.',
-          details: { field: 'note' },
-        },
-      });
-      const result = await actions.cancelOrderAction(STORE, ORDER, {
-        reason_code: 'customer_request',
-        note: 'asked by phone',
-      });
-      expect(result).toMatchObject({
-        status: 'error',
-        fieldErrors: { note: 'A note cannot be stored: this order’s customer was erased.' },
-        formError: null,
-      });
-    },
-  );
+  it('the core’s 400 with details.note (an erased customer) is the note’s error, in the core’s words', async () => {
+    api.cancelOrder.mockResolvedValue({
+      ok: false,
+      status: 400,
+      error: {
+        code: 'validation_error',
+        message: 'invalid cancel',
+        details: { note: 'this customer was erased; no note can be kept' },
+      },
+    });
+    const result = await actions.cancelOrderAction(STORE, ORDER, {
+      reason_code: 'customer_request',
+      note: 'asked by phone',
+    });
+    expect(result).toMatchObject({
+      status: 'error',
+      fieldErrors: { note: 'this customer was erased; no note can be kept' },
+      formError: null,
+    });
+  });
+
+  it.each([400, 409])('%i with details.field "note" lands there too', async (status) => {
+    api.cancelOrder.mockResolvedValue({
+      ok: false,
+      status,
+      error: { code: 'conflict', message: 'no note here', details: { field: 'note' } },
+    });
+    const result = await actions.cancelOrderAction(STORE, ORDER, {
+      reason_code: 'other',
+      note: 'x',
+    });
+    expect(result).toMatchObject({ fieldErrors: { note: 'no note here' }, formError: null });
+  });
+
+  it('a detail that names no field of the form stays a general message', async () => {
+    api.cancelOrder.mockResolvedValue({
+      ok: false,
+      status: 400,
+      error: { code: 'validation_error', message: 'bad', details: { amount: 'too big' } },
+    });
+    const result = await actions.cancelOrderAction(STORE, ORDER, { reason_code: 'other' });
+    expect(result).toMatchObject({ status: 'error', fieldErrors: {} });
+    expect((result as { formError: string }).formError).toBeTruthy();
+  });
 });

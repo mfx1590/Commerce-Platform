@@ -104,7 +104,8 @@ export async function getStoreReadiness(storeId: string): Promise<ApiResult<Stor
 
 export async function updateStore(
   storeId: string,
-  body: AdminComponents['StoreInput'],
+  /** `expected_updated_at` makes the write conditional: 409 `stale` when the store moved since (#975). */
+  body: AdminComponents['StoreUpdate'],
 ): Promise<ApiResult<AdminResponse<'updateStore'>>> {
   return adminCall<'updateStore'>({
     path: buildPath('/admin/stores/{storeId}', { storeId }),

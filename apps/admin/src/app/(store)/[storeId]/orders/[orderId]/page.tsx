@@ -27,6 +27,7 @@ const NO_PERMISSIONS: OrderPermissions = {
   canCapture: false,
   canRefund: false,
   canRequestReturn: false,
+  refundUnlimited: false,
   canFulfil: false,
   canReceiveReturn: false,
   canBuyLabel: false,
@@ -211,6 +212,8 @@ export default async function OrderDetailPage({
                 locale={locale}
                 permissions={permissions}
                 storeSettings={storeSettings}
+                // A flag, not the customer's id: the id stays on the server (`orders-projection` test).
+                guestOrder={current.customer_id === null}
               />
             </CardBody>
           </Card>

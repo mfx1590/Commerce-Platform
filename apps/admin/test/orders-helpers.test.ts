@@ -223,20 +223,22 @@ describe('timeline: one story in time order', () => {
 });
 
 describe('permissions: which order actions each seeded role may be offered', () => {
-  const table: [PrincipalKey, boolean, boolean, boolean][] = [
-    // role, canEditOrder (store_admin), canRefund (support), canFulfil (operations on HQ)
+  const table: [PrincipalKey, boolean, boolean, boolean, boolean][] = [
+    // role, canEditOrder (store_admin), canRefund (support), canFulfil (operations on HQ),
+    // refundUnlimited (store_admin on the store or finance on the organization: refund-router.ts).
     // owner implies finance/operations/analyst/support on the organization (ADR 0002).
-    ['owner', true, true, true],
-    ['finance', false, false, false],
-    ['operations', false, false, true],
-    ['support', false, true, false],
-    ['analyst', false, false, false],
-    ['storeAdmin', true, true, false],
-    ['storeStaff', false, false, false],
-    ['unassigned', false, false, false],
+    ['owner', true, true, true, true],
+    ['finance', false, false, false, true],
+    ['operations', false, false, true, false],
+    ['support', false, true, false, false],
+    ['analyst', false, false, false, false],
+    ['storeAdmin', true, true, false, true],
+    ['storeStaff', false, false, false, false],
+    ['unassigned', false, false, false, false],
   ];
 
-  it.each(table)('%s', (role, edit, refundOk, fulfil) => {
+  it.each(table)('%s', (role, edit, refundOk, fulfil, unlimited) => {
+    expect(orderPermissions(principals[role], SEED.stores.brandA).refundUnlimited).toBe(unlimited);
     const permissions = orderPermissions(principals[role], SEED.stores.brandA);
     expect(permissions.canEditOrder).toBe(edit);
     expect(permissions.canRefund).toBe(refundOk);

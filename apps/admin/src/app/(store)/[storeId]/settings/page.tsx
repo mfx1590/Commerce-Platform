@@ -284,6 +284,7 @@ export default async function SettingsPage({
                                 inCurrency ?? store.data.default_currency,
                                 store.data.default_locale,
                               ),
+                            store.data.currencies,
                           )}
                         </dd>
                       </div>

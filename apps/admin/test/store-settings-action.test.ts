@@ -98,23 +98,25 @@ describe('what reaches the API', () => {
     expect(sent['payment']).toEqual({ invoice_allowed: true });
   });
 
-  it('ignores a path that does not belong to the named card', async () => {
-    await saveStoreSettingsAction(
+  it('refuses a path that does not belong to the named card, rather than answering "Saved" for it', async () => {
+    const result = await saveStoreSettingsAction(
       STORE,
       'tax',
       {
         'tax.shipping_taxable': false,
         support_refund_limit_minor: 999_999,
         'payment.methods': ['card', 'invoice'],
-        'fraud.providers': [],
       },
       LOADED,
       [{ path: 'tax.shipping_taxable', to: false }],
     );
-    const sent = sentSettings();
-    expect(sent['support_refund_limit_minor']).toEqual({ EUR: 5000 });
-    expect(sent['fraud']).toEqual(SETTINGS.fraud);
-    expect(sent['payment']).toEqual({ invoice_allowed: true });
+    expect(result).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining(
+        'support_refund_limit_minor, payment.methods is not on this card',
+      ),
+    });
+    expect(api.updateStore).not.toHaveBeenCalled();
   });
 
   it('clears a text setting by deleting the path, not by storing an empty string', async () => {
@@ -132,9 +134,9 @@ describe('what reaches the API', () => {
     const result = await saveStoreSettingsAction(
       STORE,
       'refunds',
-      { support_refund_limit_minor: undefined },
+      { support_refund_limit_minor: null },
       LOADED,
-      [{ path: 'support_refund_limit_minor', to: undefined }],
+      [{ path: 'support_refund_limit_minor', to: null }],
     );
     expect(result.status).toBe('success');
     expect('support_refund_limit_minor' in sentSettings()).toBe(false);
@@ -144,9 +146,9 @@ describe('what reaches the API', () => {
     const result = await saveStoreSettingsAction(
       STORE,
       'fraud',
-      { 'fraud.providers': undefined, 'fraud.country_mismatch': '' },
+      { 'fraud.providers': null, 'fraud.country_mismatch': '' },
       LOADED,
-      [{ path: 'fraud.providers', to: undefined }],
+      [{ path: 'fraud.providers', to: null }],
     );
     expect(result.status).toBe('success');
     const fraud = sentSettings()['fraud'] as Record<string, unknown>;
@@ -315,7 +317,7 @@ describe('the guards', () => {
       await saveStoreSettingsAction(
         STORE,
         'refunds',
-        { support_refund_limit_minor: undefined },
+        { support_refund_limit_minor: null },
         LOADED,
         [],
       ),
@@ -328,14 +330,14 @@ describe('the guards', () => {
       await saveStoreSettingsAction(
         STORE,
         'refunds',
-        { support_refund_limit_minor: undefined },
+        { support_refund_limit_minor: null },
         LOADED,
         [{ path: 'support_refund_limit_minor', to: {} }],
       ),
     ).toMatchObject({ status: 'error' });
     expect(
       await saveStoreSettingsAction(STORE, 'refunds', { support_refund_limit_minor: {} }, LOADED, [
-        { path: 'support_refund_limit_minor', to: undefined },
+        { path: 'support_refund_limit_minor', to: null },
       ]),
     ).toMatchObject({ status: 'error' });
     expect(api.updateStore).not.toHaveBeenCalled();
@@ -470,10 +472,10 @@ describe('the guards', () => {
       STORE,
       'shipping',
       {
-        'shipping.default_parcel.length_cm': undefined,
-        'shipping.default_parcel.width_cm': undefined,
-        'shipping.default_parcel.height_cm': undefined,
-        'shipping.default_parcel.weight_g': undefined,
+        'shipping.default_parcel.length_cm': null,
+        'shipping.default_parcel.width_cm': null,
+        'shipping.default_parcel.height_cm': null,
+        'shipping.default_parcel.weight_g': null,
       },
       LOADED,
       [],
@@ -509,9 +511,7 @@ describe('the guards', () => {
     expect(api.updateStore).not.toHaveBeenCalled();
   });
 
-  it('ignores shipping.services even when a request carries it (#971 review)', async () => {
-    // Nothing in the core reads it: `rate-shopping` builds the shopped service list from the
-    // store's `shipping_option` rows. It is not a card field, so a crafted request cannot write it.
+  it('refuses a request that carries shipping.services: the core removed it (#972), and no card edits it', async () => {
     const result = await saveStoreSettingsAction(
       STORE,
       'shipping',
@@ -519,11 +519,11 @@ describe('the guards', () => {
       LOADED,
       [],
     );
-    expect(result.status).toBe('success');
-    const shipping = sentSettings()['shipping'] as Record<string, unknown>;
-    expect(shipping['label_format']).toBe('zpl');
-    // Whatever was there before survives untouched; this save neither writes nor deletes it.
-    expect(shipping['services']).toEqual(SETTINGS.shipping.services);
+    expect(result).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining('shipping.services is not on this card'),
+    });
+    expect(api.updateStore).not.toHaveBeenCalled();
   });
 
   it('upper-cases country keys and refuses a collision the core would not catch', async () => {

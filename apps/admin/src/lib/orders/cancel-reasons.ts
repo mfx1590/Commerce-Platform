@@ -29,6 +29,18 @@ export const CANCEL_NOTE_MAX = 500;
 export const CANCEL_NOTE_PRIVACY =
   'Kept on the order, never in the audit log, removed by customer erasure.';
 
+/**
+ * A guest order has no customer, and erasure selects orders by customer (#1012): nothing would ever remove its
+ * note, so the line that says it would is not shown there.
+ */
+export const CANCEL_NOTE_PRIVACY_GUEST =
+  'Kept on the order and never in the audit log. This is a guest order, so customer erasure does not remove it (#1012).';
+
+/** The note's length as the core counts it: in characters (code points), so an emoji is one, not two. */
+export function noteLength(note: string): number {
+  return [...note.trim()].length;
+}
+
 export function isCancelReasonCode(value: unknown): value is CancelReasonCode {
   return typeof value === 'string' && Object.hasOwn(CANCEL_REASON_LABELS, value);
 }

@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { getStore, updateStore } from '@/lib/api/admin';
 import { actionError, type ActionResult } from '@/lib/forms/action-result';
+import type { ActionValue } from '@/lib/forms/action-value';
 import { refuseUnlessPermitted } from '@/lib/permissions/guard';
 import {
   CONFIRM_PATHS,
@@ -104,10 +105,11 @@ function schemaFor(field: SettingField): z.ZodTypeAny {
 export async function saveStoreSettingsAction(
   storeId: string,
   cardId: CardId,
-  values: Readonly<Record<string, unknown>>,
+  /** By path; `null` clears a path (never `undefined`, which never arrives: see `action-value.ts`). */
+  values: Readonly<Record<string, ActionValue>>,
   loadedUpdatedAt: string,
   /** The `{ path, to }` entries the reader was shown and agreed to; `[]` when none were needed. */
-  confirmed: readonly { path: string; to: unknown }[],
+  confirmed: readonly { path: string; to: ActionValue }[],
 ): Promise<ActionResult<{ updated_at: string }>> {
   const refused = await refuseUnlessPermitted('updateStore', storeId);
   if (refused) return refused;
@@ -115,6 +117,14 @@ export async function saveStoreSettingsAction(
 
   const card = SETTINGS_CARDS.find((candidate) => candidate.id === cardId);
   if (card === undefined) return failure('That settings card does not exist.');
+
+  // A path this card does not edit is not ignored: ignoring it would answer "Saved" for a change never made.
+  const foreign = Object.keys(values).filter(
+    (path) => !card.fields.some((field) => field.path === path),
+  );
+  if (foreign.length > 0) {
+    return failure(`${foreign.join(', ')} is not on this card, so nothing was saved.`);
+  }
 
   const fieldErrors: Record<string, string> = {};
   const updates: Record<string, unknown> = {};
@@ -126,7 +136,7 @@ export async function saveStoreSettingsAction(
     // would refuse the first and honour the others as values. For `support_refund_limit_minor`
     // clearing is the ONLY way to say "support has no ceiling", so a schema that rejected
     // `undefined` here would make that unsayable (and it did: `z.number()` refuses it).
-    if (raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
+    if (raw === null || raw === undefined || (typeof raw === 'string' && raw.trim() === '')) {
       updates[field.path] = undefined;
       continue;
     }
@@ -228,7 +238,17 @@ export async function saveStoreSettingsAction(
     );
   }
 
-  const result = await updateStore(storeId, { settings: next });
+  // Conditional on the store this action just read: a write landing between that read and this PATCH is
+  // refused by the core (409 `stale`) instead of being overwritten (#975).
+  const result = await updateStore(storeId, {
+    settings: next,
+    expected_updated_at: store.updated_at,
+  });
+  if (!result.ok && result.status === 409 && result.error.code === 'stale') {
+    return failure(
+      'The store was changed while this was being saved (by someone else, or in another tab). Reload the page and try again — nothing was saved.',
+    );
+  }
   if (!result.ok) {
     return actionError(
       { fieldErrors: {}, formError: describeSettingsError(result) },

@@ -277,7 +277,7 @@ export const orderCancelSchema = z.object({
   note: z
     .string()
     .trim()
-    .max(CANCEL_NOTE_MAX, `At most ${CANCEL_NOTE_MAX} characters`)
+    .refine((note) => [...note].length <= CANCEL_NOTE_MAX, `At most ${CANCEL_NOTE_MAX} characters`)
     .optional()
     .transform((note) => (note === undefined || note === '' ? undefined : note)),
 });

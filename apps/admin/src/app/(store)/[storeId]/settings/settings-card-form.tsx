@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import type { ActionValue } from '@/lib/forms/action-value';
 import { useMemo, useState, useTransition } from 'react';
 import { saveStoreSettingsAction } from '@/app/actions/store-settings';
 import { Field, FormError, SelectField, TextField } from '@/components/form/fields';
@@ -19,7 +20,7 @@ import {
 } from '@/lib/settings/fields';
 
 /** What was confirmed: the paths and the values the reader was shown and agreed to. */
-type Confirmed = { path: string; to: unknown }[];
+type Confirmed = { path: string; to: ActionValue }[];
 
 const NOT_SET = '';
 
@@ -85,14 +86,19 @@ export function SettingsCardForm({
   const touched = card.fields.filter((field) => draft[field.path] !== initial[field.path]);
 
   /** The touched fields as the action wants them: typed values by path, or a per-field message. */
-  function parseTouched(): { values: Record<string, unknown>; errors: Record<string, string> } {
-    const values: Record<string, unknown> = {};
+  function parseTouched(): {
+    values: Record<string, ActionValue>;
+    errors: Record<string, string>;
+  } {
+    const values: Record<string, ActionValue> = {};
     const errors: Record<string, string> = {};
     for (const field of touched) {
       const raw = draft[field.path] ?? NOT_SET;
       // "not set" on any kind clears the path: the core keeps its own default for an absent one.
       if (raw.trim() === NOT_SET) {
-        values[field.path] = undefined;
+        // `null`, never `undefined`: React drops an undefined property on the way to the action, so a clear
+        // sent as undefined arrived as nothing at all and the card said "Saved" (#1011 review).
+        values[field.path] = null;
         continue;
       }
       if (field.kind === 'boolean') {
@@ -168,7 +174,7 @@ export function SettingsCardForm({
       return;
     }
 
-    const changes = changesOf(card.fields, unflatten(current), values, money);
+    const changes = changesOf(card.fields, unflatten(current), values, money, currencies);
     if (changes.length === 0) {
       setPending(null);
       setSaved(true);
@@ -180,7 +186,7 @@ export function SettingsCardForm({
         // Bound to the values being sent, not a boolean: this is what the reader agrees to.
         confirmed: changes
           .filter((change) => change.confirm)
-          .map((change) => ({ path: change.path, to: values[change.path] })),
+          .map((change) => ({ path: change.path, to: values[change.path] ?? null })),
       });
       return;
     }

@@ -458,12 +458,20 @@ shipments and returns, and the actions. Which actions are _offered_ comes from
 `src/lib/orders/quantities.ts` (what the order's state still allows); every one asks first, and
 the API re-checks the relation — a refusal renders as `ActionRefusal`, never a silent no-op.
 
+**`undefined` never crosses into a server action.** React drops an object property whose value is `undefined` on
+the way, so "clear this setting" sent as `{ path: undefined }` arrived as nothing and the card said "Saved" (#1011
+review; live since #968). Clear is `null`; `ActionValue` (`lib/forms/action-value.ts`) has no `undefined` in it, so
+TypeScript refuses the old shape, and `test/action-encoding.test.ts` runs arguments through React's own encoder and
+decoder. The settings action also refuses a path its card does not edit, rather than answering "Saved" for it.
+
 **Why an order was cancelled (#922).** `cancelOrder` takes a reason CODE (`lib/orders/cancel-reasons.ts`: the
 contract's six, with the words staff read, pinned by `test/cancel-reasons.test.ts`) and an optional note of at most
 500 characters.
 
 - The order page asks for both: a select with nothing chosen, and a note with a live counter and the line "Kept on the
-  order, never in the audit log, removed by customer erasure."
+  order, never in the audit log, removed by customer erasure." A guest order says instead that erasure does not reach its
+  note (#1012). The note is counted in characters, as the core counts it, and a refusal the core names (`details.note`,
+  e.g. an erased customer) is shown on the note.
 - Bulk Cancel… asks once for a code and sends it with every order. It has no note: one note copied onto many orders is
   personal text multiplied.
 - The timeline's "Order cancelled" entry is driven by the code, so a cancellation without a note still shows; the
@@ -865,8 +873,11 @@ currency's minor units, compared with the refunded payment's own currency and ne
   diff written in those words, and the action refuses a confirmation for the other one.
 - **Only the store's currencies:** the action names a currency the store does not sell in (the core refuses it too).
 - **The refund form** resolves the limit by the PAYMENT's currency. For a support user it says before they submit
-  whether they may refund in it and up to how much, and holds the button otherwise; a store admin is told and not
-  held. When the store could not be read, it claims nothing.
+  whether they may refund in it and up to how much, and holds the button otherwise. A store admin or organization
+  finance is told and not held (`refund-router.ts` exempts both). When the store could not be read, it claims nothing.
+- **The confirmation names each currency support loses** ("support may not refund in JPY"), never "any other currency".
+- **The save is conditional:** it sends `expected_updated_at`, so a write landing between the action's read and its
+  PATCH is refused (409 `stale`) instead of overwritten.
 
 Below `store_admin` every value is still shown, read-only, with the relation needed to change it.
 

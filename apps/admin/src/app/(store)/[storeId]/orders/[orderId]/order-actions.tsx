@@ -14,9 +14,11 @@ import { REFUND_REASONS } from '@/lib/forms/schemas';
 import {
   CANCEL_NOTE_MAX,
   CANCEL_NOTE_PRIVACY,
+  CANCEL_NOTE_PRIVACY_GUEST,
   CANCEL_REASON_CODES,
   CANCEL_REASON_LABELS,
   isCancelReasonCode,
+  noteLength,
 } from '@/lib/orders/cancel-reasons';
 import type { OrderPermissions } from '@/lib/orders/permissions';
 import type { OrderForActions } from '@/lib/orders/projection';
@@ -45,6 +47,7 @@ export function OrderActions({
   locale,
   permissions,
   storeSettings,
+  guestOrder = false,
   mintKey,
 }: {
   storeId: string;
@@ -54,6 +57,8 @@ export function OrderActions({
   permissions: OrderPermissions;
   /** The store's settings, for the support refund limit (#969); null when the store could not be read. */
   storeSettings: Record<string, unknown> | null;
+  /** No customer account: erasure never reaches its note (#1012), so the privacy line says so. */
+  guestOrder?: boolean;
   /** Test seam: how idempotency keys are minted. Defaults to a random one per attempt. */
   mintKey?: () => string;
 }) {
@@ -72,7 +77,7 @@ export function OrderActions({
   const [note, setNote] = useState('');
   // A refusal the core pins on the note (#922 review: it refuses a note on an order whose customer was erased).
   const [noteError, setNoteError] = useState<string | null>(null);
-  const noteTooLong = note.trim().length > CANCEL_NOTE_MAX;
+  const noteTooLong = noteLength(note) > CANCEL_NOTE_MAX;
   // refund
   const ceiling = refundableMinor(order);
   const [amountMinor, setAmountMinor] = useState<number | null>(ceiling > 0 ? ceiling : null);
@@ -114,8 +119,8 @@ export function OrderActions({
       : capturedPayments.find((payment) => payment.id === paymentId)?.amount.currency) ??
     order.currency;
   const refundLimit = supportRefundLimit(storeSettings ?? null, refundCurrency);
-  // The ceiling binds `support`; a store admin is not limited by it (the core's refund router).
-  const limitedHere = permissions.canRefund && !permissions.canEditOrder;
+  // The ceiling binds `support`; a store admin or organization finance is not limited (the core's refund router).
+  const limitedHere = permissions.canRefund && !permissions.refundUnlimited;
   const canCancel = permissions.canEditOrder && cancellable(order);
   const canRefund = permissions.canRefund && ceiling > 0;
   const canReturn = permissions.canRequestReturn && hasReturnableLines(order);
@@ -223,12 +228,12 @@ export function OrderActions({
               </p>
             )}
             <p id={`cancel-note-${order.id}-help`} className="text-muted flex gap-2 text-xs">
-              <span>{CANCEL_NOTE_PRIVACY}</span>
+              <span>{guestOrder ? CANCEL_NOTE_PRIVACY_GUEST : CANCEL_NOTE_PRIVACY}</span>
               <span
                 className={cn('ml-auto tabular-nums', noteTooLong && 'text-danger')}
                 aria-live="polite"
               >
-                {note.trim().length} / {CANCEL_NOTE_MAX}
+                {noteLength(note)} / {CANCEL_NOTE_MAX}
               </span>
             </p>
           </div>
@@ -267,7 +272,7 @@ export function OrderActions({
                   else keys.current.failed();
                   return result;
                 }),
-              `Refund of ${money(amountMinor, order.currency)} requested.`,
+              `Refund of ${money(amountMinor, refundCurrency)} requested.`,
             );
           }}
         >
@@ -426,9 +431,9 @@ function refundLimitSentence(
     case 'none':
       return 'The store sets no refund limit: support may refund any amount.';
     case 'not_allowed':
-      return `The store's refund limit lists no amount for ${limit.currency}: support may not refund in ${limit.currency}. A store admin can.`;
+      return `The store's refund limit lists no amount for ${limit.currency}: support may not refund in ${limit.currency}. A store admin or finance can.`;
     case 'limit':
-      return `Support may refund up to ${money(limit.minor, limit.currency)} per refund in ${limit.currency}. A store admin is not limited.`;
+      return `Support may refund up to ${money(limit.minor, limit.currency)} per refund in ${limit.currency}. Store admins and finance are not limited.`;
     case 'unreadable':
       return "The store's refund limit could not be read, so it isn't shown. The server still applies it.";
   }
