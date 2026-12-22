@@ -9,8 +9,13 @@ import type * as SectionGuard from '@/components/shell/section-guard';
 
 vi.mock('server-only', () => ({}));
 const refresh = vi.hoisted(() => vi.fn());
+const push = vi.hoisted(() => vi.fn());
+/** The URL the table reads for its kept parameters; set it per test. */
+const url = vi.hoisted(() => ({ current: new URLSearchParams() }));
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), refresh, back: vi.fn() }),
+  // `DataTable` reads the current query string (keepParams, #870 item 2).
+  useSearchParams: () => url.current,
+  useRouter: () => ({ push, refresh, back: vi.fn() }),
   usePathname: () => '/roles',
 }));
 const actions = vi.hoisted(() => ({
@@ -19,6 +24,9 @@ const actions = vi.hoisted(() => ({
   revokeRoleAction: vi.fn(),
 }));
 vi.mock('@/app/actions/roles', () => actions);
+// The term never reaches the URL (#946, #1009 review): the search box calls this action.
+const search = vi.hoisted(() => ({ searchStaffUsersAction: vi.fn() }));
+vi.mock('@/app/actions/search-lists', () => search);
 // An async server component cannot render nested in RTL; the page tests pass through it and the
 // guard itself is called directly below (and pinned per role in test/role-access.test.ts).
 vi.mock('@/components/shell/section-guard', () => ({
@@ -63,7 +71,12 @@ const stores = [{ id: SEED.stores.brandA, label: 'Brand A (brand-a)' }];
 
 beforeEach(() => {
   vi.clearAllMocks();
+  url.current = new URLSearchParams();
   principalOf.current = 'owner';
+  search.searchStaffUsersAction.mockResolvedValue({
+    status: 'success',
+    data: { rows: [], total: 0 },
+  });
   api.listUsers.mockResolvedValue(
     ok({
       items: [
@@ -75,13 +88,17 @@ beforeEach(() => {
           last_login_at: '2026-10-08T09:00:00Z',
         },
       ],
-      page: { page: 1, limit: 20, total: 1 },
+      page: 1,
+      limit: 20,
+      total: 60,
     }),
   );
   api.listStores.mockResolvedValue(
     ok({
       items: [{ id: SEED.stores.brandA, code: 'brand-a', name: 'Brand A' }],
-      page: { page: 1, limit: 100, total: 1 },
+      page: 1,
+      limit: 100,
+      total: 1,
     }),
   );
   api.listUserRoles.mockResolvedValue(
@@ -114,13 +131,15 @@ beforeEach(() => {
           created_at: '2026-10-07T12:00:00Z',
         },
       ],
-      page: { page: 1, limit: 20, total: 1 },
+      page: 1,
+      limit: 20,
+      total: 1,
     }),
   );
 });
 
-async function renderPage(search: Record<string, string> = {}) {
-  render(await RolesPage({ searchParams: Promise.resolve(search) }));
+async function renderPage(params: Record<string, string | string[]> = {}) {
+  render(await RolesPage({ searchParams: Promise.resolve(params) }));
 }
 
 describe('the roles screen', () => {
@@ -218,7 +237,9 @@ describe('the roles screen', () => {
             last_login_at: null,
           },
         ],
-        page: { page: 1, limit: 20, total: 1 },
+        page: 1,
+        limit: 20,
+        total: 1,
       }),
     );
     api.listUserRoles.mockResolvedValue(
@@ -260,6 +281,162 @@ describe('the roles screen', () => {
   it('a user id that is not a uuid selects nobody', async () => {
     await renderPage({ user: '../x' });
     expect(api.listUserRoles).not.toHaveBeenCalled();
+  });
+
+  it('refuses two selections: ?user=a&user=b selects nobody rather than guessing', async () => {
+    // A repeated parameter is a crafted or a mangled URL. Picking one of them is how a panel ends
+    // up showing one person's relations under another person's name (#1009 review).
+    await renderPage({ user: [USER, '00000000-0000-4000-8000-000000000045'] });
+    expect(api.listUserRoles).not.toHaveBeenCalled();
+    expect(screen.queryByRole('list', { name: 'Relations' })).toBeNull();
+  });
+
+  it('shows the panel for a person who is NOT on the page in view, by id', async () => {
+    /*
+     * The #1009 BLOCK itself: the list is one page now, so `?user=` plus page 2 (or a sort, or a
+     * search) used to leave the panel empty — the person was looked for in `items`. Everything in
+     * the panel is read by the id; the name is the only thing the Admin API cannot give for one
+     * (no `getUser` — CONTRACT CHANGE #1013), so the id stands in for it.
+     */
+    const OFF_PAGE = '00000000-0000-4000-8000-000000000045';
+    await renderPage({ user: OFF_PAGE, page: '2' });
+
+    expect(api.listUserRoles).toHaveBeenCalledWith(OFF_PAGE);
+    expect(api.listAuditLog).toHaveBeenCalledWith({
+      actor_id: OFF_PAGE,
+      store_id: SEED.stores.brandA,
+      limit: 20,
+    });
+    // The panel is there, and says who it is as well as it can.
+    expect(
+      screen.getByRole('heading', { name: `Selected: ${OFF_PAGE.slice(0, 8)}` }),
+    ).toBeVisible();
+    const relations = screen.getByRole('list', { name: 'Relations' });
+    expect(within(relations).getByText('Brand A (brand-a)')).toBeInTheDocument();
+    expect(
+      within(relations).getByRole('button', { name: 'Revoke store_admin on Brand A (brand-a)' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('product.published')).toBeInTheDocument();
+    expect(screen.getByRole('form', { name: /Assign/i })).toBeInTheDocument();
+  });
+
+  it('a well-formed id that is nobody says so, and offers no Assign form', async () => {
+    // #1009 re-review. A 404 from `listUserRoles` is the only unambiguous "no such staff user" the
+    // admin can get today (the contract documents none; `getUser` — #1013 — is the real answer).
+    api.listUserRoles.mockResolvedValue({
+      ok: false,
+      status: 404,
+      error: { code: 'not_found', message: 'no such user' },
+    });
+    await renderPage({ user: '00000000-0000-4000-8000-0000000000ff' });
+
+    expect(screen.getByRole('heading', { name: 'No such staff user' })).toBeVisible();
+    expect(document.body).toHaveTextContent('No staff user with this id');
+    // Nothing to assign a relation to, so nothing is offered — and no error panel pretending the
+    // Admin API broke.
+    expect(screen.queryByRole('form', { name: /Assign/i })).toBeNull();
+    expect(screen.queryByRole('list', { name: 'Relations' })).toBeNull();
+    expect(screen.queryByText('What this person changed')).toBeNull();
+  });
+
+  it('a service account selected off-page is still read-only (#860 by id)', async () => {
+    const CRM = '00000000-0000-4000-8000-000000000061';
+    await renderPage({ user: CRM });
+    expect(screen.getByRole('note')).toHaveTextContent('provision:service-accounts');
+    expect(screen.queryByRole('form', { name: /Assign/i })).toBeNull();
+  });
+
+  it('reads nothing at all when the principal may not open the section', async () => {
+    // #1004's rule, applied here: the guard decides BEFORE the lists. The API would refuse anyway;
+    // a screen must not ask for what it already knows it may not have.
+    principalOf.current = 'storeAdmin';
+    await renderPage({ user: USER });
+    expect(api.listUsers).not.toHaveBeenCalled();
+    expect(api.listStores).not.toHaveBeenCalled();
+    expect(api.listUserRoles).not.toHaveBeenCalled();
+    expect(api.listAuditLog).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing when /admin/me itself failed', async () => {
+    principalOf.current = 'fail:503';
+    await renderPage();
+    expect(api.listUsers).not.toHaveBeenCalled();
+  });
+});
+
+describe('the staff list on the shared table (#870 item 2)', () => {
+  it('sends the sort and the page as the operation’s own parameters — and nothing else', async () => {
+    await renderPage({ q: 'ada', sort: 'email', order: 'asc', page: '2', limit: '50', user: USER });
+
+    const sent = api.listUsers.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(sent).toEqual({ sort: 'email', order: 'asc', page: 2, limit: 50 });
+    // `user` selects the person BELOW the list. It is not a filter and must never be sent: the
+    // operation would answer 400, and it is not the list that is being narrowed.
+    expect(sent).not.toHaveProperty('user');
+    // A `q` left in a bookmarked address is IGNORED, not forwarded: the term is the search
+    // action's, and honouring it here would put it back in the URL on the next navigation (#946).
+    expect(sent).not.toHaveProperty('q');
+  });
+
+  it('searches through the action, with the term in the body and never in the address', async () => {
+    url.current = new URLSearchParams(`user=${USER}`);
+    await renderPage({ user: USER });
+
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('searchbox', { name: /Search Staff users/i }), 'ada');
+    await user.click(screen.getByRole('button', { name: 'Search' }));
+
+    expect(search.searchStaffUsersAction).toHaveBeenCalledWith(
+      'ada',
+      expect.objectContaining({ page: 1 }),
+    );
+    // Not a navigation, so nothing about the typed name or email is in history or in a `Referer`.
+    expect(push).not.toHaveBeenCalled();
+    expect(api.listUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a sort the operation does not offer, rather than passing it on', async () => {
+    await renderPage({ sort: 'last_login_at' });
+    const sent = api.listUsers.mock.calls[0]?.[0] as Record<string, unknown>;
+    // The table declares only the operation's enum sortable: email, display_name, created_at.
+    expect(sent['sort']).toBe('created_at');
+  });
+
+  it('offers NO CSV export anywhere on the page, because the rows carry staff emails', async () => {
+    // The same rule as the customers list: a download of every staff email is a bulk extraction of
+    // personal data. The email stays on screen — an operator managing roles has to tell two people
+    // apart — and there is no way to take the whole list away in one file.
+    await renderPage();
+    for (const name of [/export/i, /download/i]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+      expect(screen.queryByRole('link', { name })).toBeNull();
+    }
+    expect(document.body).not.toHaveTextContent(/csv/i);
+  });
+
+  it('keeps the selected person when the list is paged', async () => {
+    // The whole reason this list could not use the shared table before `keepParams`: paging would
+    // have emptied the panel below it.
+    url.current = new URLSearchParams(`user=${USER}`);
+    await renderPage({ user: USER });
+
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Next' }));
+    const pushed = String(push.mock.calls.at(-1)?.[0] ?? '');
+    expect(pushed).toContain(`user=${USER}`);
+    expect(pushed).toContain('page=2');
+  });
+
+  it('Manage keeps the list exactly where the operator left it', async () => {
+    // The other direction of the same rule: opening somebody from page 3 of a sorted list and
+    // coming back to page 1 of the default order is losing the operator's place (#1009 review).
+    url.current = new URLSearchParams('page=3&sort=email&order=asc&limit=50');
+    await renderPage({ page: '3', sort: 'email', order: 'asc', limit: '50' });
+
+    const href = screen.getByRole('link', { name: 'Manage Sam StoreAdmin' }).getAttribute('href');
+    expect(href).toContain(`user=${USER}`);
+    for (const kept of ['page=3', 'sort=email', 'order=asc', 'limit=50']) {
+      expect(href).toContain(kept);
+    }
   });
 });
 

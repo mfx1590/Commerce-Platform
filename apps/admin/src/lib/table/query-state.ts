@@ -46,6 +46,16 @@ export function parseTableQuery(
   params: ReadableParams,
   filterKeys: readonly string[] = [],
   defaults: TableQueryDefaults = {},
+  /**
+   * The columns the OPERATION can sort by, when the caller knows them.
+   *
+   * Without this, `?sort=` is taken from the URL unchanged and forwarded to the API, which answers
+   * 400 for anything outside its own enum — so a hand-typed or stale-bookmarked URL turns a list
+   * into an error panel. Given, an unknown sort falls back to the default instead (#870 item 2).
+   *
+   * Optional on purpose: every existing caller behaves exactly as before until it passes one.
+   */
+  sortable?: readonly string[],
 ): TableQuery {
   const filters: Record<string, string> = {};
   for (const key of filterKeys) {
@@ -56,7 +66,11 @@ export function parseTableQuery(
   }
 
   const rawOrder = params.get('order');
-  const sort = params.get('sort') ?? defaults.sort ?? null;
+  const rawSort = params.get('sort');
+  const sort =
+    rawSort !== null && (sortable === undefined || sortable.includes(rawSort))
+      ? rawSort
+      : (defaults.sort ?? null);
 
   return {
     page: positiveInt(params.get('page'), 1),
