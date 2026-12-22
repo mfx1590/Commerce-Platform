@@ -831,12 +831,8 @@ accepts either case). An emptied list or map **clears the path** like every othe
 default. `fulfillment.routing.default` is a typed warehouse **code**, not a picker, because listing
 warehouses needs `operations` on the organization and a store admin would get a 403.
 
-**`shipping.services` is deliberately not editable.** The core parses it
-(`carrierConfigFor` → `StoreCarrierConfig.services`) and then reads it **nowhere**: the service list
-a carrier is asked for comes from the store's `shipping_option` rows (`rate-shopping.ts`), and
-`manual-provider.ts`'s `config.services` is its own `ManualCarrierConfig`. A stored value is shown
-read-only on the card, labelled as having no effect, with a pointer to issue #972; the drift guard
-pins the line that builds the real list, so the card can offer the field the day the core reads it.
+**`shipping.services` is gone (#972).** The core parsed it and read it nowhere, so it removed it: it
+refuses the path when written. No card offers or shows it; the drift guard pins the core's `removed`.
 
 **The loose shapes are not the semantics, so the guard reads the owning module.**
 `settings-schema.ts` says `shipping.label_format` is a non-empty string and each parcel dimension a
@@ -857,11 +853,20 @@ unconfirmed change to those paths — the check is not the UI. The confirmation 
 recomputes from the store it just re-read, so a confirmation cannot be reused for a different
 value; editing any field withdraws it.
 
-Money is minor units on the wire and an amount on screen, in the store's currency. The refund
-ceiling is the exception worth knowing: the core compares it against the refund amount as a plain
-integer **without converting** (`apps/core/src/modules/payments/refunds.ts`), so on an order in
-another currency it means that many minor units of _that_ currency. The card says so; issue #969
-asks for the comparison to carry a currency.
+Money is minor units on the wire and an amount on screen, in the store's currency.
+
+**The support refund limit is one amount per store currency (#969):** `{ EUR: 5000, JPY: 5000 }`, each in that
+currency's minor units, compared with the refunded payment's own currency and never converted.
+
+- **Three states, and two of them are opposites.** No setting at all means support may refund any amount in any
+  currency. A currency with no amount (an empty box, or `{}` for all of them) means support may NOT refund in it.
+- **They are two different controls.** Emptying one box takes that currency away from support. "Remove the limit:
+  support may refund any amount" removes the whole setting. Every change, removal included, is confirmed against a
+  diff written in those words, and the action refuses a confirmation for the other one.
+- **Only the store's currencies:** the action names a currency the store does not sell in (the core refuses it too).
+- **The refund form** resolves the limit by the PAYMENT's currency. For a support user it says before they submit
+  whether they may refund in it and up to how much, and holds the button otherwise; a store admin is told and not
+  held. When the store could not be read, it claims nothing.
 
 Below `store_admin` every value is still shown, read-only, with the relation needed to change it.
 

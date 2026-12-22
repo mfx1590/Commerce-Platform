@@ -49,6 +49,7 @@ export function SettingsCardForm({
   current,
   updatedAt,
   currency,
+  currencies,
   locale,
 }: {
   storeId: string;
@@ -57,14 +58,16 @@ export function SettingsCardForm({
   /** `updated_at` of the store this page rendered — the concurrency check. */
   updatedAt: string;
   currency: string;
+  /** The store's currencies: the support refund limit has one amount per currency (#969). */
+  currencies: readonly string[];
   locale: string;
 }) {
   const card = SETTINGS_CARDS.find((candidate) => candidate.id === cardId)!;
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const initial = useMemo(
-    () => initialDraft(card.fields, current, currency),
-    [card.fields, current, currency],
+    () => initialDraft(card.fields, current, currency, currencies),
+    [card.fields, current, currency, currencies],
   );
   const [draft, setDraft] = useState<Record<string, string>>(initial);
   const [pending, setPending] = useState<{ changes: SettingChange[]; confirmed: Confirmed } | null>(
@@ -75,7 +78,8 @@ export function SettingsCardForm({
   const [refusal, setRefusal] = useState<ActionRefusalInfo | undefined>(undefined);
   const [saved, setSaved] = useState(false);
 
-  const money = (amountMinor: number) => formatMoney(amountMinor, currency, locale);
+  const money = (amountMinor: number, inCurrency: string = currency) =>
+    formatMoney(amountMinor, inCurrency, locale);
 
   /** Exactly the fields whose box differs from the one this page rendered. */
   const touched = card.fields.filter((field) => draft[field.path] !== initial[field.path]);
@@ -107,6 +111,19 @@ export function SettingsCardForm({
       } else if (field.kind === 'textList') {
         // An emptied box never reaches here: the clear above took it, so never `[]`.
         values[field.path] = lines(raw);
+      } else if (field.kind === 'currencyMoneyMap') {
+        // One amount per currency; an empty box is "support may not refund in it", so it is left out.
+        const map: Record<string, number> = {};
+        for (const [code, amount] of Object.entries(readAmounts(raw))) {
+          if (amount.trim() === '') continue;
+          const parsed = parseMoney(amount, code);
+          if (!parsed.ok) {
+            errors[field.path] = `${amount} is not an amount in ${code}.`;
+            break;
+          }
+          map[code] = parsed.amountMinor;
+        }
+        if (errors[field.path] === undefined) values[field.path] = map;
       } else if (field.kind === 'countryMap') {
         const map: Record<string, string> = {};
         for (const line of lines(raw)) {
@@ -209,6 +226,7 @@ export function SettingsCardForm({
             value={draft[field.path] ?? NOT_SET}
             error={fieldErrors[field.path]}
             currency={currency}
+            currencies={currencies}
             onChange={(value) => {
               setSaved(false);
               // Any edit invalidates a confirmation asked for the previous values.
@@ -281,14 +299,27 @@ function FieldInput({
   value,
   error,
   currency,
+  currencies,
   onChange,
 }: {
   field: SettingField;
   value: string;
   error: string | undefined;
   currency: string;
+  currencies: readonly string[];
   onChange: (value: string) => void;
 }) {
+  if (field.kind === 'currencyMoneyMap') {
+    return (
+      <CurrencyAmounts
+        field={field}
+        value={value}
+        error={error}
+        currencies={currencies}
+        onChange={onChange}
+      />
+    );
+  }
   const notSet = `not set (default: ${field.defaultLabel})`;
   const base = field.money === true ? `${field.hint ?? ''} In ${currency}.`.trim() : field.hint;
   // The default belongs on the field, not in a footnote: "off" and "not set" are different states.
@@ -378,6 +409,125 @@ function FieldInput({
   );
 }
 
+/** The per-currency boxes, as the draft holds them: a JSON object of currency → typed amount. */
+function readAmounts(raw: string): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed as Record<string, unknown>).filter(
+        (entry): entry is [string, string] => typeof entry[1] === 'string',
+      ),
+    );
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * The support refund limit (#969): one box per store currency, or no limit at all. The two "clears" are
+ * opposites and are two different controls: emptying a currency's box means support may NOT refund in it;
+ * "Remove the limit" means support may refund ANY amount in ANY currency. Both are confirmed against a
+ * diff before anything is sent, like every change to this setting.
+ */
+function CurrencyAmounts({
+  field,
+  value,
+  error,
+  currencies,
+  onChange,
+}: {
+  field: SettingField;
+  value: string;
+  error: string | undefined;
+  currencies: readonly string[];
+  onChange: (value: string) => void;
+}) {
+  const amounts = readAmounts(value);
+  // The store's currencies, and any stored one that is not (the core refuses it; shown so it can be emptied).
+  const codes = [...new Set([...currencies, ...Object.keys(amounts)])].sort();
+  const set = (code: string, amount: string) =>
+    onChange(JSON.stringify({ ...amounts, [code]: amount }));
+
+  if (value === NOT_SET) {
+    return (
+      <div
+        className="flex flex-col gap-2 text-sm sm:col-span-2"
+        role="group"
+        aria-label={field.label}
+      >
+        <p className="font-medium">{field.label}</p>
+        <p>
+          No limit is set: <strong>support may refund any amount, in any currency.</strong>
+        </p>
+        <div>
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            onClick={() =>
+              onChange(JSON.stringify(Object.fromEntries(codes.map((code) => [code, '']))))
+            }
+          >
+            Set a limit per currency
+          </Button>
+        </div>
+        {error !== undefined && <p className="text-danger text-xs">{error}</p>}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex flex-col gap-3 text-sm sm:col-span-2"
+      role="group"
+      aria-label={field.label}
+    >
+      <p className="font-medium">{field.label}</p>
+      <p className="text-muted text-xs">
+        {field.hint} An empty box means support may <strong>not</strong> refund in that currency.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {codes.map((code) => {
+          const amount = amounts[code] ?? '';
+          const id = `setting-refund-limit-${code}`;
+          return (
+            <div key={code} className="flex flex-col gap-1">
+              <label htmlFor={id}>
+                {code}
+                {currencies.includes(code) ? '' : ' (not a currency of this store)'}
+              </label>
+              <input
+                id={id}
+                inputMode="decimal"
+                value={amount}
+                aria-describedby={`${id}-note`}
+                onChange={(event) => set(code, event.currentTarget.value)}
+                className="border-line bg-surface h-9 rounded-md border px-3"
+              />
+              <span id={`${id}-note`} className="text-muted text-xs">
+                {amount.trim() === ''
+                  ? `Empty: support may not refund in ${code}.`
+                  : `Support may refund up to this per refund in ${code}.`}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {error !== undefined && (
+        <p role="alert" className="text-danger text-xs">
+          {error}
+        </p>
+      )}
+      <div>
+        <Button type="button" size="sm" variant="secondary" onClick={() => onChange(NOT_SET)}>
+          Remove the limit: support may refund any amount
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** Non-empty trimmed lines of a textarea. */
 const lines = (raw: string): string[] =>
   raw
@@ -395,12 +545,22 @@ function initialDraft(
   fields: readonly SettingField[],
   current: CardValues,
   currency: string,
+  currencies: readonly string[],
 ): Record<string, string> {
   const draft: Record<string, string> = {};
   for (const field of fields) {
     const value = current[field.path];
     if (value === undefined || value === null) draft[field.path] = NOT_SET;
-    else if (field.kind === 'boolean') draft[field.path] = value === true ? 'true' : 'false';
+    else if (field.kind === 'currencyMoneyMap') {
+      const stored = typeof value === 'object' && !Array.isArray(value) ? value : {};
+      const boxes: Record<string, string> = Object.fromEntries(
+        currencies.map((code) => [code, '']),
+      );
+      for (const [code, minor] of Object.entries(stored as Record<string, unknown>)) {
+        boxes[code] = typeof minor === 'number' ? formatMoneyInput(minor, code) : '';
+      }
+      draft[field.path] = JSON.stringify(boxes);
+    } else if (field.kind === 'boolean') draft[field.path] = value === true ? 'true' : 'false';
     else if (field.kind === 'enumArray')
       draft[field.path] = Array.isArray(value) ? value.join(',') : NOT_SET;
     else if (field.kind === 'textList')
