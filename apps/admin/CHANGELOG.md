@@ -2201,6 +2201,7 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - Two new tests: the refreshed page arriving inside the save, as `router.refresh()` brings it,
   still says "Saved"; an edit made while the save runs is not called saved, and the remount says
   it was dropped.
+
 ### Added — HQ › Audit knows the two refund-attention actions (#918, PR #932; window 1 on an integration branch)
 
 - `AUDITED_ACTIONS` gains `order.refund_attention` and `order.refund_attention_cleared` (both on `order`), so the
