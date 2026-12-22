@@ -10,12 +10,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import express from 'express';
 import request from 'supertest';
-import { SEED_IDS, seed } from '@platform/db';
+import { createOrganizationClient, SEED_IDS, seed } from '@platform/db';
 import { createTestDatabase, type TestDatabase } from '@platform/db/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DevTokenVerifier, moduleAdminRouters } from '../src/http';
 import { closePool, initDb } from '../src/lib/db';
 import { FilesystemFeedStorage, resetFeedStorage, setFeedStorage } from '../src/modules/marketing';
+import { addCurrency, addLocale } from '../src/modules/registry';
 import { mountCoreMiddleware } from '../src/server';
 import { specValidator } from './helpers/openapi';
 
@@ -168,6 +169,21 @@ async function auditRows(entityId: string): Promise<number> {
   return r.rows[0]!.n;
 }
 
+/** Every outbox row, counted per aggregate: equal before and after = no event was written, for anything. */
+async function outboxSnapshot(): Promise<unknown[]> {
+  const r = await db.owner.query(
+    `SELECT aggregate_type, aggregate_id, topic, count(*)::int AS n FROM outbox
+      GROUP BY aggregate_type, aggregate_id, topic ORDER BY aggregate_type, aggregate_id, topic`,
+  );
+  return r.rows;
+}
+
+const staffActor = {
+  id: SEED_IDS.users.storeAdmin,
+  type: 'staff' as const,
+  requestId: 'req-975',
+};
+
 beforeAll(async () => {
   db = await createTestDatabase('core_update_preconditions');
   await seed(db.owner, { productsPerStore: 4, log: () => {} });
@@ -210,6 +226,7 @@ describe.each(RESOURCES)('$operation: expected_updated_at (#975)', (r) => {
 
     // ---- stale: the value from before that write ----
     const audits = await auditRows(id);
+    const events = await outboxSnapshot();
     const stale = await r.client.patch(r.path(id), {
       ...r.change(),
       expected_updated_at: read.updated_at,
@@ -224,6 +241,7 @@ describe.each(RESOURCES)('$operation: expected_updated_at (#975)', (r) => {
     expect(untouched.name).toBe(first.name);
     expect(untouched.updated_at).toBe(applied.updated_at);
     expect(await auditRows(id)).toBe(audits);
+    expect(await outboxSnapshot()).toEqual(events); // no event either, for this or any other aggregate
 
     // ---- omitted: no precondition, the write applies as it always did ----
     const third = r.change();
@@ -266,6 +284,89 @@ describe.each(RESOURCES)('$operation: expected_updated_at (#975)', (r) => {
 });
 
 describe('what counts as a change (#975)', () => {
+  const store = async () => ok(await storeAdmin.get(`/admin/stores/${A}`));
+
+  it('addCurrency / addLocale (add-only, no default): a form opened before cannot write its old set back over them', async () => {
+    const hq = createOrganizationClient(db.app, { organizationId: ORG });
+    // ---- currency ----
+    const read = await store();
+    const currencies = read.currencies as string[];
+    await addCurrency(hq, A, 'SEK', {}, staffActor); // another editor adds SEK
+    const withSek = await store();
+    expect(withSek.currencies).toContain('SEK');
+    expect(withSek.updated_at).not.toBe(read.updated_at);
+    // the first editor saves the set it saw, with the precondition it read
+    const stale = await storeAdmin.patch(`/admin/stores/${A}`, {
+      currencies,
+      expected_updated_at: read.updated_at,
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('stale');
+    expect((await store()).currencies).toContain('SEK'); // not removed silently
+
+    // ---- locale ----
+    const readLocales = await store();
+    const locales = readLocales.locales as string[];
+    await addLocale(hq, A, 'sv-SE', {}, staffActor);
+    const withSv = await store();
+    expect(withSv.locales).toContain('sv-SE');
+    expect(withSv.updated_at).not.toBe(readLocales.updated_at);
+    const staleLocales = await storeAdmin.patch(`/admin/stores/${A}`, {
+      locales,
+      expected_updated_at: readLocales.updated_at,
+    });
+    expect(staleLocales.status).toBe(409);
+    expect((await store()).locales).toContain('sv-SE');
+
+    // ---- one that is already enabled changes nothing, and moves nothing ----
+    const settled = await store();
+    await addCurrency(hq, A, 'SEK', {}, staffActor);
+    await addLocale(hq, A, 'sv-SE', {}, staffActor);
+    expect((await store()).updated_at).toBe(settled.updated_at);
+
+    await ok(await storeAdmin.patch(`/admin/stores/${A}`, { currencies, locales }));
+  });
+
+  it('updateStore with nothing to change writes nothing: updated_at, the audit trail and the outbox stay; the precondition a client holds stays good', async () => {
+    const read = await store();
+    const audits = await auditRows(A);
+    const events = await outboxSnapshot();
+    const same = await ok(
+      await storeAdmin.patch(`/admin/stores/${A}`, {
+        name: read.name,
+        timezone: read.timezone,
+        default_currency: read.default_currency,
+        theme: read.theme,
+        settings: read.settings,
+        currencies: read.currencies,
+        locales: read.locales,
+        expected_updated_at: read.updated_at,
+      }),
+    );
+    expect(same.updated_at).toBe(read.updated_at);
+    expect(await auditRows(A)).toBe(audits);
+    expect(await outboxSnapshot()).toEqual(events);
+    // the same precondition is still fresh: the no-op was not an edit
+    const real = await ok(
+      await storeAdmin.patch(`/admin/stores/${A}`, {
+        name: `Brand A ${next()}`,
+        expected_updated_at: read.updated_at,
+      }),
+    );
+    expect(real.updated_at).not.toBe(read.updated_at);
+
+    // unchanged columns together with a changed set: the row is not rewritten, but the store WAS edited
+    const mixed = await ok(
+      await storeAdmin.patch(`/admin/stores/${A}`, {
+        name: real.name,
+        currencies: [...(real.currencies as string[]), 'NOK'],
+      }),
+    );
+    expect(mixed.currencies).toContain('NOK');
+    expect(mixed.updated_at).not.toBe(real.updated_at);
+    await ok(await storeAdmin.patch(`/admin/stores/${A}`, { currencies: real.currencies }));
+  });
+
   it('updateStore: a patch of the currency SET alone moves updated_at, so another editor’s precondition is stale', async () => {
     const read = await ok(await storeAdmin.get(`/admin/stores/${A}`));
     const currencies = read.currencies as string[];

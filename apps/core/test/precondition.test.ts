@@ -17,6 +17,8 @@ describe('expectedUpdatedAt', () => {
       '2026-12-01T09:30:00Z',
       '2026-12-01T10:30:00.123+01:00',
       '2026-12-01T09:30:00.1234Z',
+      '2028-02-29T23:59:59.999Z', // a real leap day
+      '2026-12-31T23:59:59-11:30',
     ]) {
       expect(expectedUpdatedAt({ expected_updated_at: value })).toBe(value);
     }
@@ -28,6 +30,18 @@ describe('expectedUpdatedAt', () => {
       '2026-12-01',
       '2026-12-01 09:30:00Z',
       '2026-13-45T99:99:99Z',
+      // the right punctuation, but no such instant: JavaScript's Date.parse rolls these over, Postgres refuses them
+      '2026-02-30T10:00:00Z',
+      '2025-02-29T10:00:00Z',
+      '2026-06-31T10:00:00Z',
+      '2026-00-10T10:00:00Z',
+      '2026-12-00T10:00:00Z',
+      '2026-12-01T24:00:00Z',
+      '2026-12-01T10:60:00Z',
+      '2026-12-01T10:00:60Z',
+      '2026-12-01T10:00:00+24:00',
+      '2026-12-01T10:00:00+01:60',
+      '0000-01-01T00:00:00Z',
       1764581400123,
       null,
       '',

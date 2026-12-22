@@ -238,13 +238,29 @@ describe('migrations on managed Postgres: the migration role owns the schema but
         },
         '2026-11-01T10:00:00.123456Z',
       ],
-      [s2, { support_refund_limit_minor: '5000' }, '2026-11-01T10:00:00.123500Z'],
+      // a string that is not even a number: the migration must not try to cast it
+      [s2, { support_refund_limit_minor: 'no limit' }, '2026-11-01T10:00:00.123500Z'],
       [
         s3,
         { support_refund_limit_minor: { EUR: 100 }, shipping: { provider: 'manual' } },
         '2026-11-01T10:00:00.999999Z',
       ],
     ];
+    // three more stores (ORG_2, JPY) for the limit's edge values: a whole yen amount, a number far beyond any
+    // amount (it would overflow the bigint cast), and a negative one
+    const extras: Array<[string, string, string, unknown]> = [
+      [uid(31, 4), 'brand-yen', '5000', { JPY: 5000 }],
+      [uid(31, 5), 'brand-huge', '1e30', {}],
+      [uid(31, 6), 'brand-negative', '-1', {}],
+    ];
+    for (const [id, code, raw] of extras) {
+      await superDb.query(
+        `INSERT INTO store (id, organization_id, legal_entity_id, code, name, default_currency, default_locale,
+           default_country, settings)
+         VALUES ($1, $2, $3, $4, $4, 'JPY', 'ja-JP', 'JP', $5::jsonb)`,
+        [id, ORG_2, uid(11, 2), code, `{"support_refund_limit_minor": ${raw}}`],
+      );
+    }
     // cancelled orders with the old free-text reason, and one order that is not cancelled. (Orders FIRST: placing an
     // order takes its number from store.next_order_number, an UPDATE of the store row — see the last block.)
     const reasons: Array<[string, string, string | null]> = [
@@ -318,7 +334,8 @@ describe('migrations on managed Postgres: the migration role owns the schema but
       settings: Record<string, unknown>;
     }>(
       `SELECT id, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US') AS at, settings
-         FROM store ORDER BY id`,
+         FROM store WHERE id = ANY($1) ORDER BY id`,
+      [[s1, s2, s3]],
     );
     expect(stores.rows.map((x) => [x.id, x.at])).toEqual([
       [s1, '2026-11-01T10:00:00.123000'],
@@ -337,6 +354,15 @@ describe('migrations on managed Postgres: the migration role owns the schema but
       { support_refund_limit_minor: {} },
       { support_refund_limit_minor: { EUR: 100 }, shipping: { provider: 'manual' } },
     ]);
+    // the edge values: the integer lands under the store's OWN default currency; a number no amount can be, and a
+    // negative one, fail closed — and neither aborted the migration
+    for (const [id, code, , expected] of extras) {
+      const row = await superDb.query<{ settings: Record<string, unknown> }>(
+        `SELECT settings FROM store WHERE id = $1`,
+        [id],
+      );
+      expect(row.rows[0]!.settings, code).toEqual({ support_refund_limit_minor: expected });
+    }
 
     // ---- 0212: codes for every cancelled order; only the exact Stripe shape is payment_failed ----
     const orders = await superDb.query<{

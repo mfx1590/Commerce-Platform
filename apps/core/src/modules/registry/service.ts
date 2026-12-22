@@ -372,6 +372,16 @@ export async function createStore(
   });
 }
 
+/**
+ * #975: moves `store.updated_at` for an edit that writes only the store's child tables (its currency or locale
+ * set). The set belongs to the store as a client reads it (`Store.currencies` / `locales`), so changing it must make
+ * an `expected_updated_at` taken before it stale — otherwise a form opened earlier would write its old set back.
+ * Every writer of those sets calls this: `updateStore`, `addCurrency`, `addLocale`.
+ */
+async function touchStore(tx: Queryable, id: string): Promise<void> {
+  await tx.query(`UPDATE store SET updated_at = now() WHERE id = $1`, [id]);
+}
+
 /** Partial update. Emits `store.updated` with the list of changed fields (no event when nothing changed). */
 export async function updateStore(
   client: ScopedClient,
@@ -442,10 +452,16 @@ async function updateStoreInTx(
       params.push(col === 'theme' || col === 'settings' ? JSON.stringify(value) : value);
       sets.push(`${col} = $${params.length}`);
     }
+    // #975: the row is written only when a value actually differs — compared in SQL, column by column (jsonb
+    // semantically). A patch that changes nothing must not move `updated_at`: it would make every other open form
+    // of this store stale for no reason.
+    let wroteStoreRow = false;
     if (sets.length) {
-      await tx
-        .query(`UPDATE store SET ${sets.join(', ')} WHERE id = $1`, params)
+      const differs = sets.map((set) => set.replace(' = ', ' IS DISTINCT FROM ')).join(' OR ');
+      const written = await tx
+        .query(`UPDATE store SET ${sets.join(', ')} WHERE id = $1 AND (${differs})`, params)
         .catch((e) => mapPgError(e, `store "${patch.code ?? before.code}"`));
+      wroteStoreRow = (written.rowCount ?? 0) > 0;
     }
     // The default kept in each set is the one given in this request, or the current one.
     await syncStoreSets(
@@ -470,8 +486,8 @@ async function updateStoreInTx(
     if (changed.length === 0) return afterStore;
     // #975: a change of the currency or locale SET alone writes only the child tables. The store was edited all the
     // same, so its `updated_at` must move — otherwise another editor's precondition would still pass.
-    if (!sets.length) {
-      await tx.query(`UPDATE store SET updated_at = now() WHERE id = $1`, [id]);
+    if (!wroteStoreRow) {
+      await touchStore(tx, id);
       after = await loadStore(tx, id);
       afterStore = toStore(after);
     }
@@ -780,6 +796,7 @@ export async function addLocale(
       );
       // A locale that was already enabled changes nothing: no audit row, no event (#318 review nit, folded into #413).
       if (!(store.locales ?? []).includes(locale)) {
+        await touchStore(tx, storeId); // #975: the store was edited — an older `expected_updated_at` is stale
         await writeAudit(tx, {
           organizationId: store.organization_id,
           storeId,
@@ -827,6 +844,7 @@ export async function addCurrency(
       );
       // A currency that was already enabled changes nothing: no audit row, no event (#318 review nit, folded into #413).
       if (!(store.currencies ?? []).includes(currency)) {
+        await touchStore(tx, storeId); // #975: the store was edited — an older `expected_updated_at` is stale
         await writeAudit(tx, {
           organizationId: store.organization_id,
           storeId,

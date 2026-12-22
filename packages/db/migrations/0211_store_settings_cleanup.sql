@@ -12,20 +12,28 @@ ALTER TABLE store DISABLE TRIGGER set_updated_at;
 -- (a) #969: `support_refund_limit_minor` was one integer compared against refunds in any currency. It is now a map
 --     of currency → minor units of THAT currency. A stored non-negative integer n becomes { <default_currency>: n }
 --     (what it meant for the store's own currency). Anything else that is not already a map — a string, a negative
---     or fractional number, null — becomes {}: the setting stays PRESENT with no currency listed, which refuses every
---     support refund. It must never turn into "absent", which means no ceiling.
+--     or fractional number, a number too large to be an amount (above 2^53 - 1, the largest integer JSON carries
+--     exactly; it would also overflow the bigint cast and abort the migration), null — becomes {}: the setting stays
+--     PRESENT with no currency listed, which refuses every support refund. It must never turn into "absent", which
+--     means no ceiling.
 UPDATE store
    SET settings = jsonb_set(
          settings,
          '{support_refund_limit_minor}',
+         -- Two CASEs on purpose: only a CASE guarantees the order of evaluation, so the numeric casts below can
+         -- never run on a value that is not a JSON number (`"no limit"` would abort the whole migration).
          CASE
-           WHEN jsonb_typeof(settings -> 'support_refund_limit_minor') = 'number'
-                AND (settings ->> 'support_refund_limit_minor')::numeric >= 0
-                AND (settings ->> 'support_refund_limit_minor')::numeric
-                    = trunc((settings ->> 'support_refund_limit_minor')::numeric)
-             THEN jsonb_build_object(
-                    default_currency::text,
-                    trunc((settings ->> 'support_refund_limit_minor')::numeric)::bigint)
+           WHEN jsonb_typeof(settings -> 'support_refund_limit_minor') = 'number' THEN
+             CASE
+               WHEN (settings ->> 'support_refund_limit_minor')::numeric >= 0
+                    AND (settings ->> 'support_refund_limit_minor')::numeric <= 9007199254740991
+                    AND (settings ->> 'support_refund_limit_minor')::numeric
+                        = trunc((settings ->> 'support_refund_limit_minor')::numeric)
+                 THEN jsonb_build_object(
+                        default_currency::text,
+                        trunc((settings ->> 'support_refund_limit_minor')::numeric)::bigint)
+               ELSE '{}'::jsonb
+             END
            ELSE '{}'::jsonb
          END)
  WHERE settings ? 'support_refund_limit_minor'

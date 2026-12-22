@@ -821,6 +821,63 @@ describe('POST /admin/stores/:storeId/orders/:orderId/refunds', () => {
     );
   });
 
+  it('#969 per-currency limit: a currency missing from the map refuses support (403 naming it), {} refuses every support refund, a value nobody can read is never "no ceiling"; store admin, owner and finance are not limited', async () => {
+    const { orderId } = await capturedOrder(); // an EUR payment
+    const setLimit = (json: string) =>
+      owner.query(
+        `UPDATE store SET settings = jsonb_set(settings, '{support_refund_limit_minor}', $2::jsonb) WHERE id = $1`,
+        [A, json],
+      );
+    // finance holds `support` too in this test (as in the exemption test above); idempotent
+    await owner.query(
+      `INSERT INTO role_assignment (organization_id, staff_user_id, relation, object_type, object_id)
+       SELECT $1, $2, 'support', 'organization', $1
+        WHERE NOT EXISTS (SELECT 1 FROM role_assignment WHERE staff_user_id = $2 AND relation = 'support')`,
+      [ORG, SEED_IDS.users.finance],
+    );
+    try {
+      // a map without EUR; an empty map; a bare integer the migration has not rewritten; a string
+      for (const limits of ['{"USD": 100000}', '{}', '5000', '"no limit"']) {
+        await setLimit(limits);
+        const support = await post('seed-support', orderId, {
+          amount_minor: 1,
+          reason: 'goodwill',
+        });
+        expect(support.status, limits).toBe(403);
+        expect(support.body, limits).toMatchObject({
+          code: 'forbidden',
+          details: { currency: 'EUR' },
+        });
+        expect(String(support.body.message)).toContain('EUR');
+        for (const subject of ['seed-store-admin', 'seed-owner', 'seed-finance']) {
+          const res = await post(subject, orderId, { amount_minor: 1, reason: 'goodwill' });
+          expect(res.status, `${subject} with ${limits}`).toBe(201);
+        }
+      }
+      // nothing was written for the refused requests: only the twelve allowed refunds exist
+      const rows = await owner.query(`SELECT 1 FROM refund WHERE order_id = $1`, [orderId]);
+      expect(rows.rows).toHaveLength(12);
+      // the currency listed: support is capped at that amount, in that currency
+      await setLimit('{"EUR": 50, "USD": 100000}');
+      expect(
+        (await post('seed-support', orderId, { amount_minor: 51, reason: 'goodwill' })).status,
+      ).toBe(403);
+      expect(
+        (await post('seed-support', orderId, { amount_minor: 50, reason: 'goodwill' })).status,
+      ).toBe(201);
+      // the setting ABSENT: no ceiling, as before #969
+      await owner.query(
+        `UPDATE store SET settings = settings - 'support_refund_limit_minor' WHERE id = $1`,
+        [A],
+      );
+      expect(
+        (await post('seed-support', orderId, { amount_minor: 60, reason: 'goodwill' })).status,
+      ).toBe(201);
+    } finally {
+      await setLimit('{"EUR": 5000}');
+    }
+  });
+
   it('a PSP failure is a literal 402 with the refund id, and the same key answers the same 402; pending is a 201', async () => {
     const { orderId } = await capturedOrder();
     const key = `http-fail-${randomUUID()}`;
