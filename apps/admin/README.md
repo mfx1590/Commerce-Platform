@@ -1605,3 +1605,15 @@ to know before changing it:
   checked as a uuid before it is sent; an out-of-range `limit` falls back to the default.
 - The CSV export is a server action, so it checks the warehouse HQ section itself
   (`refuseUnlessHqSection`) before any read — the page's guard does nothing for a crafted POST.
+
+## Accessibility
+
+`e2e/a11y.spec.ts` scans six **states** with axe (WCAG 2.1 AA): a list at rest, the same list with
+rows ticked, an order detail, a confirm dialog, a refusal panel, and a form showing validation
+errors. It follows `apps/storefronts/brand-a/e2e/a11y.spec.ts`, which exists because Lighthouse
+scored 1.00 on two URLs while a real AA failure shipped in components neither of them rendered.
+
+Two rules before changing it: the suppression list is **empty and pinned by a test** (adding an id
+means editing that test and naming an issue, a date and the owning window, and `color-contrast` is
+never suppressible), and the suite asserts that every state it claims to cover was actually reached,
+so a redirect cannot turn it into a green test that scanned nothing.

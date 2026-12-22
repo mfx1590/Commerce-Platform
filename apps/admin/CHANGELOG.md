@@ -2163,3 +2163,25 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   whose ledger was open.
 - No sort: `listStockItems` takes no `sort` parameter, so the list offers none rather than inventing
   an order the operation cannot honour.
+
+### Added — #995: an accessibility gate for the admin (axe, WCAG 2.1 AA)
+
+`e2e/a11y.spec.ts`, modelled on `apps/storefronts/brand-a/e2e/a11y.spec.ts` (#140) — the admin had
+**no** axe check at all across eleven journeys.
+
+- The rule set is brand A's: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` — WCAG 2.1 AA including
+  2.0 AA, not `best-practice` (noisy, and not a standard). Failures name the rule, the impact, each
+  node's selector and axe's own failure summary, because "2 violations" sends the reader to the
+  trace while a selector sends them to the component.
+- **Six states, not six pages.** A storefront's accessibility lives in its pages; the admin's lives
+  in its states, so this scans a list at rest, the same list with rows ticked (a `role="status"` bar
+  that exists only after interaction), an order's detail, a confirm dialog left open and unanswered,
+  a refusal panel, and a form showing validation errors.
+- **One sign-in for all six.** A Keycloak round trip is the expensive thing in this suite and an
+  `analyze()` is a second or two, so the states are reached in one walk and scanned where the
+  existing journeys already go.
+- **The suppression list is empty and pinned by a test.** Adding an id takes editing that test:
+  per state and never global, naming the issue that removes it with a date and the owning window,
+  `color-contrast` never suppressible, and a state with many real violations reported rather than
+  suppressed. It also asserts every state the suite claims was actually reached — a redirect or a
+  state that quietly failed to render would otherwise make an empty scan pass.

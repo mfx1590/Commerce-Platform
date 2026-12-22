@@ -373,6 +373,34 @@ clean. `useSearchParams` in `DataTable` needs **no Suspense boundary**: every ad
 pages. Do not push to it again until the verdict.
 
 
+## In progress — axe PR 1, the admin's six states (2026-12-22)
+
+Branch `integration/admin-e2e-axe`, main merged. Plan approved exactly as written; built as
+planned. `apps/admin/e2e/a11y.spec.ts` + `@axe-core/playwright` in apps/admin's devDeps.
+
+### What I could and could not verify locally
+
+- `pnpm lint`, `pnpm --filter @platform/admin typecheck`, `format:check`: green.
+- `npx playwright test --list` loads the file and lists both tests, so the imports, the config
+  wiring and the syntax are real.
+- **The pinned-suppression test passes under the real runner** (1.3 min: the config builds the app
+  and boots Prism; that test needs no browser steps). No client-manifest error locally, for what
+  that is worth against #1017's CI failure.
+- **The six-state walk could NOT be run here: Docker is not running**, so Keycloak is down, and the
+  admin journeys sign in against the real realm. Starting the shared stack unasked is the
+  intervention my own rule says to get an OK for first, and a 16-day pause is not the moment to
+  assume. So CI is the first run of the scan itself — **pushed to the branch with no PR open**,
+  which costs a CI run and blocks nobody. The PR goes up once that run is green, with the measured
+  job delta in its body.
+
+### Selectors, all taken from journeys that already pass on Prism
+
+Catalog table "Products" (`store-admin.spec.ts:68`); `Select row …` checkbox + the bar's own
+`Clear` button; order `#1000` detail (`:189`); the refund confirm, opened and deliberately left
+unanswered (`:242` — that test is skipped only in core mode, so it is Prism-reachable); `/roles`
+refusal (`hq-roles.spec.ts:15`); the promotion form's "Enter a percentage" (`:322`). On Prism
+`/admin/me` is always the store-admin example, so every state is one a store admin can reach.
+
 ## In progress — axe in the e2e journeys (#995 item), PLANNED 2026-12-06, no code yet
 
 Branch `integration/admin-e2e-axe` from main. **Plan commit only**; the manager OKs before code.
