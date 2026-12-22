@@ -46,12 +46,13 @@ for spec in "$@"; do
     fi
     git push -q origin "HEAD:refs/heads/$BR" && echo "pushed $BR"
   ) || { echo "skipping #$PR"; git worktree remove --force "$TMP" 2>/dev/null; continue; }
+  # The commit just pushed, read here and not from the remote: a window pushing meanwhile must not be merged unreviewed.
+  SHA="$(git -C "$TMP" rev-parse HEAD)"
   git worktree remove --force "$TMP" 2>/dev/null
   # Wait for EVERY check on the pushed head except the advisory ones, then merge that head and no other.
   # A running check has conclusion "" (not null), so jq's // never fell through to its status: the loop gave up
   # after 10 minutes, saw no PENDING and merged with the e2e job still running (14 of 17 PRs, 12-04..12-06), or
   # got "MERGE FAILED" when a required check was the one still running.
-  SHA="$(git ls-remote origin "refs/heads/$BR" | cut -f1)"
   st="NOT CHECKED"
   for i in $(seq 1 180); do
     # advisory: "app images" (issue #59) and "preview deploy", a placeholder that waits for it
@@ -68,7 +69,7 @@ for spec in "$@"; do
     sleep 15
   done
   echo "state: $st"
-  case "$st" in READY*) ;; *) echo "NOT merging #$PR (CI not green)"; continue;; esac
+  case "$st" in READY*) ;; *) echo "NOT merging #$PR ($st)"; continue;; esac
   if gh pr merge "$PR" --merge --delete-branch=false --match-head-commit "$SHA" >/dev/null 2>&1; then echo "merged #$PR"; else echo "MERGE FAILED #$PR"; fi
 done
 cd "$ROOT" && git pull -q --ff-only origin main && git log --oneline -8 | cat
