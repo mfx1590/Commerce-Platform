@@ -646,6 +646,40 @@ describe('handleStripeWebhook — processing', () => {
     expect(again).toMatchObject({ kind: 'skipped', reason: 'already cancelled' });
   });
 
+  it('payment_intent.canceled for an order of an ERASED customer: cancelled with the code only — no note, not even Stripe’s own reason (#922 review)', async () => {
+    const { orderId, paymentId, intentId, amount } = await placedOrder();
+    const erased = await db.owner.query<{ id: string }>(
+      `INSERT INTO customer (organization_id, store_id, email, status)
+       VALUES ($1, $2, $3, 'erased') RETURNING id`,
+      [ORG, A, `erased+${randomUUID()}@invalid`],
+    );
+    await db.owner.query(`UPDATE "order" SET customer_id = $2 WHERE id = $1`, [
+      orderId,
+      erased.rows[0]!.id,
+    ]);
+    const cancel = await deliver(
+      stripeEvent('payment_intent.canceled', {
+        id: intentId,
+        amount,
+        status: 'canceled',
+        extra: { cancellation_reason: 'requested_by_customer' },
+      }).raw,
+    );
+    // processed, not failed: a refusal here would leave the order uncancelled with nobody to tell
+    expect(cancel).toMatchObject({ kind: 'processed' });
+    expect(await paymentStatus(paymentId)).toBe('cancelled');
+    const cancelled = await db.owner.query<{
+      status: string;
+      cancel_reason_code: string;
+      cancel_reason: string | null;
+    }>(`SELECT status, cancel_reason_code, cancel_reason FROM "order" WHERE id = $1`, [orderId]);
+    expect(cancelled.rows[0]).toEqual({
+      status: 'cancelled',
+      cancel_reason_code: 'payment_failed',
+      cancel_reason: null,
+    });
+  });
+
   it('payment_intent.payment_failed on an authorized payment: row failed + payment.failed + order payment_status', async () => {
     const { orderId, paymentId, intentId, amount } = await placedOrder();
     const r = await deliver(

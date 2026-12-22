@@ -262,6 +262,8 @@ async function processEvent(
       // no-op), marks the payment row cancelled and emits order.cancelled — in its own transaction.
       // #922: the cancel's reason is a code; the note keeps Stripe's own `cancellation_reason` — one of its enum
       // values (requested_by_customer, abandoned, …), never free text. Anything not shaped like one is dropped.
+      // An erased customer's order keeps no note at all, not even this one: `drop` stores the code only there
+      // (a refusal would leave the order uncancelled, and nobody is at the other end to be told).
       const stripeReason = obj.cancellation_reason;
       const note =
         typeof stripeReason === 'string' && /^[a-z_]{1,64}$/.test(stripeReason)
@@ -276,6 +278,7 @@ async function processEvent(
             await cancelOrder(client, payment.order_id, {
               reasonCode: 'payment_failed',
               note,
+              noteForErasedCustomer: 'drop',
               actor,
             });
           },

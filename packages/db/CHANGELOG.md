@@ -21,7 +21,11 @@
 - `0212_order_cancel_reason_code.sql` (#922): `"order".cancel_reason_code` (CHECK: customer_request, payment_failed,
   fraud, out_of_stock, duplicate, other); `cancel_reason` is from now on the optional note. Existing cancelled orders:
   the exact Stripe-webhook text (`payment_intent.canceled at stripe`, optionally ` (<stripe reason>)`) becomes
-  `payment_failed` with Stripe's reason as the note; everything else `other` with the text cut to 500 characters.
+  `payment_failed` with Stripe's reason as the note; everything else `other` with the text trimmed and cut to 500
+  characters (blank = no note). **Edited in place after the review (applied only to throwaway databases):** an order
+  whose customer is `erased` keeps the code and NO text, of either kind — erasure never runs again for them. The
+  backfill reads `customer`, so FORCE is lifted and restored on `customer` as well as `"order"`; the test covers an
+  erased and a registered customer's order as the NOBYPASSRLS role.
 - 0211 and 0212 follow the managed-Postgres backfill rule (FORCE lifted and restored in the file, `set_updated_at`
   disabled while they run). `test/managed-postgres-migrations.test.ts` +1 case (11): all three as the NOBYPASSRLS
   role over three stores of two organizations — rounding, the settings rewrite, the codes, a JSON round-trip of

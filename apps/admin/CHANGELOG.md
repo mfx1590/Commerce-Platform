@@ -2176,3 +2176,9 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - A field with a declared shape now renders ONLY through that shape (`formatFieldValue`): plain text written under
   such a name is redacted instead of printed as a scalar. `null` still reads "none".
 - The export allow-list is unchanged. Tests: `test/audit-redaction.test.ts` +5.
+
+### Changed — the audit export carries a cancel's reason code (#922 review)
+
+- `EXPORT_VALUE_FIELDS.order` gains `reason_code` and `note_present`: an enum and a boolean, already shown on the
+  screen. The free-text `reason` of rows written before #922 stays withheld on the screen and in the file; the
+  comment in `redaction.ts` that said it waited for #922 now says why it stays that way.

@@ -19,8 +19,10 @@
 // manager decision A, on the owner's lawyer-review list. ONE field of them is erased (#922): the optional free-text
 // note staff may give when cancelling an order (`"order".cancel_reason`), which is where a customer's details end
 // up when someone types them. It is nulled through the orders module (`eraseCancelNotesForCustomer` — only that
-// module writes `"order"`); the cancel reason CODE stays. Replay-safe: an erased customer is a no-op (no second
-// event).
+// module writes `"order"`); the cancel reason CODE stays. Replay-safe: an erased customer gets no second
+// `customer.erased` — but the note sweep DOES run again for them (idempotent: it writes only where a note is found),
+// so a note that reached one of their orders after the erasure, or before notes were something erasure removes, does
+// not stay for good. (The orders module also refuses to store a note on an erased customer's order.)
 //
 // EXPORT (`buildCustomerExport`): everything held about the customer in this store — the record, the addresses,
 // the consent object and the customer's orders with their lines. `exportCustomer` (the 202 + the
@@ -88,11 +90,17 @@ export async function eraseMe(
   identity: CustomerIdentity,
 ): Promise<EraseResult> {
   return client.transaction(async (tx) => {
-    const existing = await tx.query<{ status: string }>(
-      'SELECT status FROM customer WHERE store_id = $1 AND keycloak_subject = $2',
+    const existing = await tx.query<{ id: string; status: string }>(
+      'SELECT id, status FROM customer WHERE store_id = $1 AND keycloak_subject = $2',
       [scope.storeId, identity.subject],
     );
-    if (!existing.rows[0] || existing.rows[0].status === 'erased') return { erased: false };
+    if (!existing.rows[0]) return { erased: false };
+    if (existing.rows[0].status === 'erased') {
+      // already erased: through `eraseIn`, which sweeps the cancel notes again (#922) and writes nothing else
+      const id = existing.rows[0].id;
+      const actor: Actor = { id, type: 'customer', requestId: scope.requestId ?? null };
+      return eraseIn(tx, scope.organizationId, scope.storeId, id, actor);
+    }
     const { row } = await resolveIn(tx, scope, identity);
     const actor: Actor = { id: row.id, type: 'customer', requestId: scope.requestId ?? null };
     return eraseIn(tx, scope.organizationId, scope.storeId, row.id, actor);
@@ -118,7 +126,13 @@ async function eraseIn(
     );
     const row = r.rows[0];
     if (!row) throw notFound(customerId);
-    if (row.status === 'erased') return { erased: false };
+    if (row.status === 'erased') {
+      // #922: nothing of the erasure is repeated — except the sweep of the cancel notes, BEFORE this return. It is
+      // idempotent (no note, nothing written), and it is the only thing that removes a note found on an order of a
+      // customer who is already erased.
+      await eraseCancelNotesForCustomer(tx, { storeId, customerId }, actor);
+      return { erased: false };
+    }
     // customer.erased v2 (#580): the hash of the e-mail AS IT WAS, taken here — inside the transaction, before the
     // row is tombstoned — so a consumer keyed by the hash (the CDP's guest profiles) can suppress its copy. Never the
     // tombstone's hash: `erased+<id>@invalid` matches nothing downstream. The same house hash as customer.created.
@@ -144,7 +158,7 @@ async function eraseIn(
     // person, or a merged guest identity, keeps it)
     const identityDeleted = row.identity_id ? await unlinkIdentity(tx, customerId) : false;
     // #922: the free-text cancel notes on the customer's orders (the orders themselves stay)
-    const cancelNotesErased = await eraseCancelNotesForCustomer(tx, customerId, actor);
+    const cancelNotesErased = await eraseCancelNotesForCustomer(tx, { storeId, customerId }, actor);
     const erased = await tx.query<{ updated_at: Date }>(
       `UPDATE customer
        SET status = 'erased', email = $3, first_name = NULL, last_name = NULL, phone = NULL,

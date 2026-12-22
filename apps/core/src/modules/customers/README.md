@@ -373,3 +373,10 @@ cancelling an order (`"order".cancel_reason`). `eraseCustomer` calls the orders 
 `eraseCancelNotesForCustomer` on its transaction; the cancel reason code stays. The `customer.erase` audit row
 counts them (`order_cancel_notes_erased`). Orders the person placed as a guest are not linked to the customer row and
 are not reached (#1012).
+
+Erasure happens once per customer, so three things keep a note from outliving it (#922 review): the orders module
+refuses to store a note on an order of an erased customer (`cancelOrder` → 400 naming `note`; the payment webhook
+stores the code only); migration 0212 kept no text on such an order; and `eraseCustomer` / `eraseMe` on an
+already-erased customer run the note sweep again before answering `erased: false` — the one part of an erasure that
+is repeated, and it writes only where it finds a note. `eraseCancelNotesForCustomer` takes the store as well as the
+customer, so it is confined to that store on an organization-scope client too.

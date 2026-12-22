@@ -90,7 +90,8 @@ interface CapturedPayment {
 export function supportRefundLimits(value: unknown): Record<string, number> | null {
   if (value === undefined) return null;
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
-  const limits: Record<string, number> = {};
+  // no prototype: `limits[currency]` can only ever answer an entry of the stored map, whatever the currency is
+  const limits = Object.create(null) as Record<string, number>;
   for (const [currency, n] of Object.entries(value)) {
     if (typeof n === 'number' && Number.isInteger(n) && n >= 0) limits[currency] = n;
   }

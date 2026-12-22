@@ -646,6 +646,25 @@
   `test/cancel-reason.test.ts`, additions to `settings-schema.test.ts`, `payments/refunds.test.ts`,
   `payments/webhooks.test.ts`, `test/order-audit.test.ts`, `test/admin-api.test.ts`.
 
+### Fixed — a customer who is already erased keeps no cancel note (#922 review)
+
+- **`cancelOrder` refuses a note on an order whose customer is erased**: 400 `validation_error` with
+  `details.note` = "this customer was erased; no note can be kept", before anything is voided or refunded. Erasure
+  removes a customer's notes once; a note written afterwards would have stayed for good. The same cancel without a
+  note goes through. The check reads the customer row `FOR SHARE` under the order's lock, so a cancel and an erasure
+  running at the same time cannot both miss each other. Guest orders are unaffected (#1012).
+- New `CancelOrderInput.noteForErasedCustomer`: `refuse` (default) or `drop`. The payment webhook passes `drop`: a
+  provider-side cancel of an erased customer's order stores the code only, not Stripe's reason token.
+- **`eraseCustomer` / `eraseMe` on an already-erased customer run the note sweep again** before answering
+  `erased: false`. Nothing else is repeated (no second `customer.erased`, no second `customer.erase` audit row); the
+  sweep writes only where it finds a note.
+- `eraseCancelNotesForCustomer(tx, { storeId, customerId }, actor)` — the store is now part of the statement, so
+  it is confined to the customer's store on an organization-scope client too (row security already confined a store
+  client).
+- **One length rule for the note**: at most 500 Unicode code points after trimming — what the contract's `maxLength`
+  and Postgres count. The core counted UTF-16 units, so a note of 251–500 emoji passed the contract and got a 400.
+- `supportRefundLimits` builds its map without a prototype (#969 review nit).
+
 ## Phase 2 (window 1, contracts-v0.3)
 
 ### 2026-10-03 · the customer on carts and orders — review fixes (#325)

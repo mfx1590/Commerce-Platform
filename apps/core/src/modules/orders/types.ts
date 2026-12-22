@@ -96,9 +96,11 @@ export const ORDER_CANCEL_REASON_CODES = [
 export type OrderCancelReasonCode = (typeof ORDER_CANCEL_REASON_CODES)[number];
 
 /**
- * The optional free-text note of a cancel: at most this many characters. It lives on the order only
- * (`"order".cancel_reason`) — never in the audit log (which records that a note was given), never in an event,
- * never sent to a payment provider — and customer erasure removes it.
+ * The optional free-text note of a cancel: at most this many characters — Unicode code points, counted after
+ * trimming, which is how the contract's `maxLength` and Postgres count (an emoji is one, not two). It lives on the
+ * order only (`"order".cancel_reason`) — never in the audit log (which records that a note was given), never in an
+ * event, never sent to a payment provider — and customer erasure removes it. An order of an ERASED customer never
+ * gets one: erasure does not run again for them, so nothing would ever remove it.
  */
 export const CANCEL_NOTE_MAX = 500;
 
@@ -106,6 +108,13 @@ export const CANCEL_NOTE_MAX = 500;
 export interface CancelOrderInput {
   reasonCode: OrderCancelReasonCode;
   note?: string | null | undefined;
+  /**
+   * What happens to a note when the order's customer has been erased (no note can be kept for them):
+   * `refuse` (the default) — a 400 naming `note`: a person typed it and must be told it was not kept, never have it
+   * dropped silently; `drop` — the cancel goes through with the code only, for a caller whose note is not something
+   * a person typed and who cannot be asked again (the payment webhook).
+   */
+  noteForErasedCustomer?: 'refuse' | 'drop' | undefined;
   actor: Actor;
 }
 

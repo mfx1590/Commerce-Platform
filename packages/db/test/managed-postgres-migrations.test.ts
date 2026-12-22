@@ -263,21 +263,37 @@ describe('migrations on managed Postgres: the migration role owns the schema but
     }
     // cancelled orders with the old free-text reason, and one order that is not cancelled. (Orders FIRST: placing an
     // order takes its number from store.next_order_number, an UPDATE of the store row — see the last block.)
-    const reasons: Array<[string, string, string | null]> = [
+    // The fourth column: the order belongs to a customer with that status. A customer ERASED before this migration
+    // can never be erased again, so whatever text their order holds must not survive as a note (#922 review).
+    const reasons: Array<[string, string, string | null, ('erased' | 'registered')?]> = [
       [s1, 'cancelled', 'payment_intent.canceled at stripe (requested_by_customer)'],
       [s2, 'cancelled', 'payment_intent.canceled at stripe'],
       [s3, 'cancelled', `customer phoned, wants a refund to another card ${'x'.repeat(600)}`],
       [s1, 'cancelled', 'payment_intent.canceled at stripe (he said: call me on 0612345678)'],
       [s2, 'cancelled', null],
       [s3, 'confirmed', null],
+      [s1, 'cancelled', 'she asked us to ring 0612345678 before noon', 'erased'],
+      [s2, 'cancelled', 'payment_intent.canceled at stripe (abandoned)', 'erased'],
+      [s3, 'cancelled', '  a registered customer: the text is kept, trimmed \n', 'registered'],
+      // an empty or blank text is not a note
+      [s1, 'cancelled', ' \t\n '],
+      [s2, 'cancelled', ''],
     ];
-    for (const [store, status, reason] of reasons) {
+    for (const [store, status, reason, customerStatus] of reasons) {
       const s = STORES.find((x) => uid(31, x.n) === store)!;
+      let customerId: string | null = null;
+      if (customerStatus) {
+        const inserted = await superDb.query<{ id: string }>(
+          `INSERT INTO customer (organization_id, store_id, email, status) VALUES ($1, $2, $3, $4) RETURNING id`,
+          [s.org, store, `${customerStatus}-0212-${s.n}@example.test`, customerStatus],
+        );
+        customerId = inserted.rows[0]!.id;
+      }
       await superDb.query(
         `INSERT INTO "order" (organization_id, store_id, sales_channel_id, email, currency, locale,
-           shipping_address, billing_address, subtotal_minor, total_minor, status, cancel_reason)
-         VALUES ($1, $2, $3, 'x@example.test', 'EUR', 'en-GB', '{}', '{}', 1000, 1000, $4, $5)`,
-        [s.org, store, uid(51, s.n), status, reason],
+           shipping_address, billing_address, subtotal_minor, total_minor, status, cancel_reason, customer_id)
+         VALUES ($1, $2, $3, 'x@example.test', 'EUR', 'en-GB', '{}', '{}', 1000, 1000, $4, $5, $6)`,
+        [s.org, store, uid(51, s.n), status, reason, customerId],
       );
     }
     const ordersBefore = await superDb.query<{ id: string; updated_at: string }>(
@@ -380,12 +396,44 @@ describe('migrations on managed Postgres: the migration role owns the schema but
         o.cancel_reason?.slice(0, 40) ?? null,
       ]),
     ).toEqual([
+      // brand A
       ['cancelled', 'payment_failed', 'requested_by_customer'],
       ['cancelled', 'other', 'payment_intent.canceled at stripe (he sa'],
+      ['cancelled', 'other', null], // an erased customer's order: the code, no text
+      ['cancelled', 'other', null], // blank text
+      // brand B
       ['cancelled', 'payment_failed', null],
       ['cancelled', 'other', null],
+      ['cancelled', 'payment_failed', null], // an erased customer's order: not even Stripe's own reason
+      ['cancelled', 'other', null], // empty text
+      // the third store
       ['cancelled', 'other', 'customer phoned, wants a refund to anoth'],
       ['confirmed', null, null],
+      ['cancelled', 'other', 'a registered customer: the text is kept,'],
+    ]);
+    // nothing of the erased customer's text is left anywhere on an order
+    expect(
+      (
+        await superDb.query(
+          `SELECT count(*)::int AS n FROM "order" o JOIN customer c ON c.id = o.customer_id
+            WHERE c.status = 'erased' AND o.cancel_reason IS NOT NULL`,
+        )
+      ).rows[0],
+    ).toEqual({ n: 0 });
+    expect(orders.rows.map((o) => o.cancel_reason)).toContain(
+      'a registered customer: the text is kept, trimmed',
+    );
+    // FORCE is back on both tables the backfill lifted it from
+    expect(
+      (
+        await superDb.query(
+          `SELECT relname, relforcerowsecurity FROM pg_class
+            WHERE relnamespace = 'public'::regnamespace AND relname IN ('order', 'customer') ORDER BY relname`,
+        )
+      ).rows,
+    ).toEqual([
+      { relname: 'customer', relforcerowsecurity: true },
+      { relname: 'order', relforcerowsecurity: true },
     ]);
     expect(Math.max(...orders.rows.map((o) => o.cancel_reason?.length ?? 0))).toBe(500);
     await expect(
