@@ -61,7 +61,7 @@ const STATES = [
   'promotion form with validation errors',
 ] as const;
 
-async function scan(page: Page, state: (typeof STATES)[number]): Promise<void> {
+async function scan(page: Page, state: (typeof STATES)[number]): Promise<string> {
   const results = await new AxeBuilder({ page })
     .withTags(WCAG_AA)
     .disableRules([...(ALLOW[state] ?? [])])
@@ -79,14 +79,21 @@ async function scan(page: Page, state: (typeof STATES)[number]): Promise<void> {
     )
     .join('\n\n');
 
-  expect(detail, `axe violations in the ${state} state`).toBe('');
+  return detail;
 }
 
 test('the admin has no WCAG A/AA violations in six states', async ({ page }) => {
+  /*
+   * Collect, then assert at the end. A scan that threw where it stood would report the first bad
+   * state and hide the other five, and the first thing anybody wants from a new gate is the whole
+   * inventory — not one violation at a time, six runs deep.
+   */
   const scanned: string[] = [];
+  const found = new Map<string, string>();
   const check = async (state: (typeof STATES)[number]) => {
-    await scan(page, state);
+    const detail = await scan(page, state);
     scanned.push(state);
+    if (detail !== '') found.set(state, detail);
   };
 
   await test.step('1. a list at rest', async () => {
@@ -144,6 +151,11 @@ test('the admin has no WCAG A/AA violations in six states', async ({ page }) => 
   expect(scanned, 'every state this suite claims to cover was reached and scanned').toEqual([
     ...STATES,
   ]);
+
+  const report = [...found.entries()]
+    .map(([state, detail]) => `### ${state}\n${detail}`)
+    .join('\n\n');
+  expect(report, 'axe violations, by state').toBe('');
 });
 
 /**

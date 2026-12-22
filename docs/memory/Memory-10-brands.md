@@ -373,6 +373,48 @@ clean. `useSearchParams` in `DataTable` needs **no Suspense boundary**: every ad
 pages. Do not push to it again until the verdict.
 
 
+## Done — axe PR 1, and it found two real AA failures (2026-12-22)
+
+Docker came up (the owner started it; the manager said so), so the six-state walk **ran here** —
+and failed on its first run, which is the whole argument for the gate.
+
+**Found, both on the order detail, both serious, both ours:**
+
+1. `--color-danger` **failed AA**. `globals.css` said "critical on surface 4.8:1" — true of plain
+   text on `surface` and of nothing else. A `Badge` paints `bg-danger/10` behind its own text, so
+   the real background is that wash over the surface: 10% critical over surface is **#282029**,
+   where #e0566b comes to **4.29:1**. axe reported exactly that pair. Measuring the whole matrix by
+   hand then found a case the gate never reached: **4.37:1 as plain text on `surface-2`**, under the
+   threshold with nothing blended. Now **#e56f81** — worst case 4.65:1 (its own wash over
+   surface-2), 5.3:1 plain there, 5.78:1 on surface.
+2. `scrollable-region-focusable` on the order lines' `overflow-x-auto` wrapper: a sideways-scrolling
+   region nobody could reach without a pointer. `tabIndex={0}` + `role="region"` + a name.
+
+States 1, 2, 5 and 6 (list at rest, list with rows ticked, refusal panel, form with errors) were
+**clean** — so this was two defects, not a pile, and the fix-now policy applied rather than the
+suppression list. The list is still empty.
+
+**Also added `test/palette-contrast.test.ts`**: every text tone × every surface, plain and under a
+10% wash of itself, tokens parsed out of `globals.css` so the test cannot drift from the stylesheet.
+19 cases, milliseconds, no browser. Reverting the token reddens two of them. Brand A makes the same
+pair (unit palette test + e2e scan) for the same reason.
+
+### Lessons worth keeping
+
+- **A measured-contrast comment is not a measurement.** One number against one of six backgrounds
+  stood in for a matrix for months. Where a design system writes ratios down, check the matrix.
+- **A tone's own tint is part of its background.** `bg-X/10 text-X` is the standard badge recipe
+  here, so every tone needs checking against a wash of itself — that is the case nobody measures.
+- The spec collects violations across **all** states and asserts once at the end: a scan that threw
+  where it stood reported one bad state and hid the other five.
+
+### Local cost, measured
+
+Whole file (both tests) **1m32s**; the no-browser test alone **~1m18s**, which is `next build` plus
+Prism. So the six-state walk itself is **≈14 s** — one Keycloak sign-in and six `analyze()` calls.
+Approximate (two runs, different caches), and stated as such; the CI job delta goes in the PR body
+once the branch run lands.
+
 ## In progress — axe PR 1, the admin's six states (2026-12-22)
 
 Branch `integration/admin-e2e-axe`, main merged. Plan approved exactly as written; built as

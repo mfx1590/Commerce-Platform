@@ -2180,6 +2180,28 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - **One sign-in for all six.** A Keycloak round trip is the expensive thing in this suite and an
   `analyze()` is a second or two, so the states are reached in one walk and scanned where the
   existing journeys already go.
+
+### Fixed — #995: the two AA failures the new gate found, on its first run
+
+Both on the order detail, both serious, both the admin's own:
+
+- **`--color-danger` failed AA.** `globals.css` claimed "critical on surface 4.8:1", which was true
+  of plain text on `surface` and of nothing else: a `Badge` paints `bg-danger/10` behind its own
+  text, so the real background is that wash over the surface — **4.29:1**, and axe caught it.
+  Measuring the whole matrix then found a second case the gate had not reached: 4.37:1 as plain text
+  on `surface-2`, under the threshold with nothing blended at all. `critical` is now **#e56f81**,
+  which passes on every surface this app paints, blended or not (worst case 4.65:1). The comment in
+  `globals.css` now states the real numbers instead of the one that flattered it.
+- **A sideways-scrolling region had no keyboard access** (`scrollable-region-focusable`): the order
+  lines table's `overflow-x-auto` wrapper. Somebody who cannot use a pointer could not reach the
+  columns past the fold. It is focusable and named now.
+
+And a guard one level down, in milliseconds instead of a browser: `test/palette-contrast.test.ts`
+measures **every** text tone against **every** surface, plain and under a 10% wash of itself, with
+the tokens read out of `globals.css` so the test cannot drift from the stylesheet. Reverting the
+token reddens it. `gold` stays out of the matrix because the brief forbids it for text — checked, by
+searching every source for `text-gold`, rather than trusted.
+
 - **The suppression list is empty and pinned by a test.** Adding an id takes editing that test:
   per state and never global, naming the issue that removes it with a date and the owning window,
   `color-contrast` never suppressible, and a state with many real violations reported rather than

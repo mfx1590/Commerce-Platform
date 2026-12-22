@@ -61,7 +61,18 @@ export function LineItemsPanel({
   return (
     <div className="space-y-3">
       <ActionRefusal refusal={refusal} message={error} />
-      <div className="overflow-x-auto">
+      {/*
+        A region that scrolls sideways has to be reachable by keyboard (#995, axe
+        `scrollable-region-focusable`): without `tabIndex`, somebody who cannot use a pointer
+        cannot see the columns past the fold at all. A focusable region needs a name, hence the
+        role and the label.
+      */}
+      <div
+        className="overflow-x-auto"
+        tabIndex={0}
+        role="region"
+        aria-label="Order lines, scrollable"
+      >
         <table className="w-full text-sm" aria-label="Order lines">
           <thead className="border-line border-b">
             <tr>
