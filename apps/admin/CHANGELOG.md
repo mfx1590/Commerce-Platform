@@ -2233,6 +2233,7 @@ operations), so there is no bulk anywhere and nothing here writes.
 - The list and the totals are read in parallel, so for a moment after a re-import the rows on screen
   and the figure above them can come from different reads. The figure says what it covers; the rows
   are one page. Nothing is summed from the rows themselves.
+
 ### Template form: the "Saved" test no longer flakes under load
 
 - `test/marketing/template-form.test.tsx`, "after its own save it says Saved", failed now and then in
