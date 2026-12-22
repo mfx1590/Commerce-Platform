@@ -373,6 +373,44 @@ clean. `useSearchParams` in `DataTable` needs **no Suspense boundary**: every ad
 pages. Do not push to it again until the verdict.
 
 
+## Done — axe follow-up: ScrollRegion for the other thirteen wrappers (2026-12-22)
+
+Stacked on `integration/admin-e2e-axe` (#1034 approved, waiting on its first CI run) because the
+component touches the same files.
+
+`src/components/ui/scroll-region.tsx` is now the only place `overflow-x-auto` is written; eleven
+wrappers converted; `test/scroll-regions.test.ts` fails on a raw one anywhere in `src/**`.
+
+### The question the manager asked, answered with evidence rather than agreement
+
+They asked to keep the extra tab stop out of regions whose content is already keyboard-reachable.
+**No call site can promise that**, and I said so instead of guessing:
+
+- the order lines table **does** hold buttons and inputs — and axe flagged it anyway, because the
+  scanned order was not editable so none of them rendered. Conditional focusables are the norm here:
+  row links need rows, sortable headers need sortable columns, row actions need a permitted
+  principal;
+- a focusable child does not make the **scroll** operable (WCAG 2.1.1). axe exempts that case to
+  avoid false positives, not because it serves anybody.
+
+So: every region gets the stop, one per table, which is what GOV.UK and most systems do. Offered to
+add the carve-out if they still want it after that.
+
+### Ownership, respected rather than assumed
+
+`(hq)/bi/_v2`'s three tables have the same gap and are **window 12's** — filed as **#1036** rather
+than edited, with the exemption listed in the source test by exact path and the issue named in it,
+so a NEW raw wrapper under `_v2` fails today. **#1037** is the REQUEST for window 3: the palette
+matrix (text tones on their own tint) for `packages/ui` and the starter, with the admin's test as a
+worked example.
+
+### Gotcha that cost me a conversion
+
+`git checkout -- <file>` to undo a mutation check **reverted the uncommitted conversion too** — the
+file went back to its committed state, which still had the raw wrapper, and the full suite then
+failed the test I had just written. Use a backup copy for mutation checks on files with uncommitted
+work; `git checkout` is only safe when the work is already committed.
+
 ## Done — axe PR 1, and it found two real AA failures (2026-12-22)
 
 Docker came up (the owner started it; the manager said so), so the six-state walk **ran here** —

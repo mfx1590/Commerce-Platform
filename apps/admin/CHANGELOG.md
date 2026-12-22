@@ -2181,6 +2181,28 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   `analyze()` is a second or two, so the states are reached in one walk and scanned where the
   existing journeys already go.
 
+### Fixed — #995: every sideways-scrolling table is reachable by keyboard
+
+The gate found one such table; there were thirteen more of the same shape. `ScrollRegion`
+(`src/components/ui/scroll-region.tsx`) is now the only place `overflow-x-auto` is written: it
+applies the overflow, a tab stop, `role="region"` and a required name. Eleven wrappers converted
+(warehouse's cycle counts and the item's movements and reservations, the product form's variants,
+the variants panel, inventory levels, the price-list editor, shipping options, tax rates, the
+shared `DataTable`, the order lines).
+
+**Every region gets its own tab stop, including the ones with links inside**, which the review asked
+about. Having looked at all fourteen, no call site can promise its content is focusable: the order
+lines table _does_ hold buttons and inputs, and axe flagged it anyway, because the scanned order was
+not editable and none of them rendered. Row links exist only when there are rows; sortable headers
+only for sortable columns; row actions only for a principal who may act. And a focusable child does
+not make the scroll operable (WCAG 2.1.1) — axe exempts that case to avoid false positives, not
+because it serves the user.
+
+`test/scroll-regions.test.ts` fails on a raw `overflow-x-auto` anywhere in `src/**`, so the
+fifteenth wrapper cannot arrive quietly — a source test rather than a scan, because a scan only
+covers the states it visits. HQ › BI v2's three tables are window 12's to convert (**#1036**),
+listed there by exact path with the issue named, so a new raw wrapper under `_v2` still fails.
+
 ### Fixed — #995: the two AA failures the new gate found, on its first run
 
 Both on the order detail, both serious, both the admin's own:

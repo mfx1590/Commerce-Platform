@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { useFieldArray, useWatch } from 'react-hook-form';
 import { Button } from '@/components/ui/button';
 import { SelectField, TextField, errorMessage } from '@/components/form/fields';
@@ -285,7 +286,10 @@ export function ProductForm({
               : 'Give every option at least one value to see the variants they produce.'}
           </p>
         ) : (
-          <div className="border-line bg-surface overflow-x-auto rounded-lg border">
+          <ScrollRegion
+            label="Variants this product will have"
+            className="border-line bg-surface rounded-lg border"
+          >
             <table className="w-full text-sm" aria-label="Variants this product will have">
               <thead className="border-line bg-canvas border-b">
                 <tr>
@@ -311,7 +315,7 @@ export function ProductForm({
                 })}
               </tbody>
             </table>
-          </div>
+          </ScrollRegion>
         )}
         <p className="text-muted text-xs">
           Variants are created from this matrix after the product is saved; SKUs and prices are

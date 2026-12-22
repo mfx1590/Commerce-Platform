@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { useState, useTransition } from 'react';
 import { Button } from '@/components/ui/button';
 import { ActionRefusal } from '@/components/states/action-refusal';
@@ -61,18 +62,7 @@ export function LineItemsPanel({
   return (
     <div className="space-y-3">
       <ActionRefusal refusal={refusal} message={error} />
-      {/*
-        A region that scrolls sideways has to be reachable by keyboard (#995, axe
-        `scrollable-region-focusable`): without `tabIndex`, somebody who cannot use a pointer
-        cannot see the columns past the fold at all. A focusable region needs a name, hence the
-        role and the label.
-      */}
-      <div
-        className="overflow-x-auto"
-        tabIndex={0}
-        role="region"
-        aria-label="Order lines, scrollable"
-      >
+      <ScrollRegion label="Order lines">
         <table className="w-full text-sm" aria-label="Order lines">
           <thead className="border-line border-b">
             <tr>
@@ -214,7 +204,7 @@ export function LineItemsPanel({
             })}
           </tbody>
         </table>
-      </div>
+      </ScrollRegion>
       {canEdit && lastLine && (
         <p className="text-muted text-xs">
           One line left: it cannot be cancelled on its own — cancel the order instead.
