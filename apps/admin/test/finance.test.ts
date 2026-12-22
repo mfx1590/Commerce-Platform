@@ -77,6 +77,21 @@ describe('the finance gate (before any API call)', () => {
     },
   );
 
+  it.each(['storeAdmin', 'analyst', 'operations'] as const)(
+    'readPayoutTotals is refused for %s with ZERO requests to the service',
+    async (role) => {
+      /*
+       * #1017 review: the exports had zero-call tests and the totals read did not. It has no gate
+       * of its own — it reads through the guarded client — so this mocks the TRANSPORT and proves
+       * nothing leaves the admin, which is the claim that matters.
+       */
+      principalOf.current = role;
+      const { readPayoutTotals } = await import('@/lib/finance/payout-totals');
+      expect(await readPayoutTotals(ENTITY, {})).toMatchObject({ kind: 'failed', status: 403 });
+      expect(client.accountingRequest).not.toHaveBeenCalled();
+    },
+  );
+
   it('getPayout and the ops reads use their declared paths', async () => {
     const payout = '00000000-0000-4000-8000-00000000d001';
     await accounting.getPayout(ENTITY, payout, { page: 2 });
@@ -379,6 +394,7 @@ describe('summarisePayouts — per currency, never across', () => {
         imported: 1,
         reconciled: 1,
         discrepant: 1,
+        other: 0,
         amount_minor: 278000,
       },
       {
@@ -387,6 +403,7 @@ describe('summarisePayouts — per currency, never across', () => {
         imported: 1,
         reconciled: 0,
         discrepant: 0,
+        other: 0,
         amount_minor: 41200,
       },
     ]);
@@ -399,6 +416,19 @@ describe('summarisePayouts — per currency, never across', () => {
     expect(summary.map((row) => row.amount_minor)).not.toContain(across);
     expect(summary).toHaveLength(2);
     expect(summary.map((row) => row.currency)).toEqual(['EUR', 'JPY']);
+  });
+
+  it('a status the contract does not name is counted as "other", so the counts add up', () => {
+    // #1017 nit: three named counts that silently drop a fourth status would not sum to `count`,
+    // and a reader checking the arithmetic would be the one to find out.
+    const [row] = summarisePayouts([
+      { currency: 'EUR', status: 'reconciled', amount_minor: 100 },
+      { currency: 'EUR', status: 'something_new', amount_minor: 50 },
+    ]);
+    expect(row).toMatchObject({ count: 2, reconciled: 1, other: 1, amount_minor: 150 });
+    expect(
+      (row?.imported ?? 0) + (row?.reconciled ?? 0) + (row?.discrepant ?? 0) + (row?.other ?? 0),
+    ).toBe(row?.count);
   });
 
   it('an empty set is no rows, not a zero', () => {

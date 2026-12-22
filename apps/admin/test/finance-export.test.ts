@@ -78,6 +78,13 @@ const payout = (id: string, currency: string, amount: number, status = 'reconcil
   reconciled_at: '2026-10-23T12:00:00Z',
 });
 
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const pageOf = <T>(items: readonly T[], total: number) => ({
+  ok: true as const,
+  status: 200,
+  data: { page: 1, limit: 100, total, items },
+});
+
 const page = <T>(items: readonly T[], total = items.length) => ({
   ok: true as const,
   status: 200,
@@ -246,9 +253,19 @@ describe('readPayoutTotals — the whole matched set, or no figure', () => {
         imported: 0,
         reconciled: 101,
         discrepant: 0,
+        other: 0,
         amount_minor: 10050,
       },
-      { currency: 'JPY', count: 1, imported: 1, reconciled: 0, discrepant: 0, amount_minor: 41200 },
+      {
+        currency: 'JPY',
+        count: 1,
+        imported: 1,
+        reconciled: 0,
+        discrepant: 0,
+        other: 0,
+        other: 0,
+        amount_minor: 41200,
+      },
     ]);
   });
 
@@ -262,6 +279,52 @@ describe('readPayoutTotals — the whole matched set, or no figure', () => {
     expect(totals).toEqual({ kind: 'over-cap', total: 5000, cap: 1000 });
     // One read, not fifty: the first answer carries the total.
     expect(accounting.listPayouts).toHaveBeenCalledTimes(1);
+  });
+
+  it('a row repeated across a page shift is NOT counted twice — no figure at all', async () => {
+    /*
+     * The #1017 BLOCK. The service orders payouts by arrival_date, provider_payout_id; a re-import
+     * between two reads can insert a row before the page boundary, so page 2 begins with the row
+     * page 1 ended on. Offset paging then counts it twice under a label that says "All 250".
+     */
+    const first = Array.from({ length: 100 }, (_, i) => payout(id(i), 'EUR', 100));
+    // page 2 repeats the last row of page 1 and holds one new one: 101 rows read, 100 distinct.
+    const second = [payout(id(99), 'EUR', 100), payout(id(200), 'EUR', 7)];
+    accounting.listPayouts
+      .mockResolvedValueOnce(pageOf(first, 102))
+      .mockResolvedValueOnce(pageOf(second, 102));
+
+    const totals = await readPayoutTotals(ENTITY, {});
+    // 101 unique of a promised 102: the set moved, so there is no honest figure to show.
+    expect(totals).toEqual({ kind: 'changed', total: 102, counted: 101 });
+  });
+
+  it('a row that disappears mid-read gives no figure either', async () => {
+    const first = Array.from({ length: 100 }, (_, i) => payout(id(i), 'EUR', 100));
+    accounting.listPayouts
+      .mockResolvedValueOnce(pageOf(first, 102))
+      // The deletion lands between the reads: the service now reports 101 and page 2 is short.
+      .mockResolvedValueOnce(pageOf([payout(id(200), 'EUR', 7)], 101));
+
+    expect(await readPayoutTotals(ENTITY, {})).toMatchObject({ kind: 'changed', total: 102 });
+  });
+
+  it('every page’s rows reach the summary, not just the first page’s', async () => {
+    // The second of the two tests the "first page only" mutation must redden (#1017 review): this
+    // one is about the SUMMARY, the one above about the rows read.
+    const first = Array.from({ length: 100 }, (_, i) => payout(id(i), 'EUR', 100));
+    const second = [payout(id(200), 'JPY', 41200, 'imported')];
+    accounting.listPayouts
+      .mockResolvedValueOnce(pageOf(first, 101))
+      .mockResolvedValueOnce(pageOf(second, 101));
+
+    const totals = await readPayoutTotals(ENTITY, {});
+    expect(totals.kind).toBe('totals');
+    if (totals.kind !== 'totals') return;
+    const summary = summarisePayouts(totals.payouts);
+    // A JPY row that only exists on page 2 — dropping page 2 loses a whole currency.
+    expect(summary.map((row) => row.currency)).toEqual(['EUR', 'JPY']);
+    expect(summary[1]?.amount_minor).toBe(41200);
   });
 
   it('a failed read is reported as failed, never as a total of what arrived', async () => {

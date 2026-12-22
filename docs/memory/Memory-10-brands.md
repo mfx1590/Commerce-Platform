@@ -330,6 +330,41 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## Done — #1017 review round 2 (2026-12-22, after the 16-day pause)
+
+BLOCK on a0d3cf93, and the finding was real: **a figure labelled "All N payouts" could count one row
+twice or miss one.** The service orders payouts by `arrival_date, provider_payout_id` and a
+re-import can move a row between two of the reads the total is built from; offset paging then
+repeats or skips it.
+
+Fixed in `lib/finance/payout-totals.ts`: rows kept in a Map **keyed by `id`**, every page's `total`
+compared with the first, a page bound so a repeating service cannot spin, and a figure returned
+**only** when the unique count equals an unmoved `total`. Otherwise `kind: 'changed'` and the panel
+says "the payouts changed while they were being totalled — reload". Both directions tested
+(duplicate and missing). Also: the parked-events page-size control plus `...view.parked` in its
+pager (`?limit=50` then Next used to drop to 20 — the CHANGELOG had claimed it), a zero-call test
+for `readPayoutTotals` that mocks the **transport** so "zero calls" means zero HTTP, an unknown
+status counted as `other` so the per-status counts add up, and a hidden `limit` in the filter forms.
+
+Mutation-checked: first-page-only reddens **5**, no de-dup reddens 1, no total check reddens 2, a
+parked pager without `...view.parked` reddens 1.
+
+**#1030 filed**: `exportHqList` / `exportStoreList` share the page-shift risk for rows. Scoped out
+of this PR by the reviewer and the manager because every export uses the helper; the issue carries
+the fix shape and the tests to mirror.
+
+### The #1017 e2e failure is NOT a warm-up failure — evidence
+
+The manager reported "the web server never warmed up, before any spec ran". The log says otherwise:
+the suite ran and **`e2e/copy-draft.spec.ts` failed**, with the web server logging twice
+`Could not find the module ".../catalog/[productId]/copy-draft-panel.tsx#CopyDraftPanel" in the
+React Client Manifest`. That file is not touched by this branch — the only client-boundary change
+here is the finance export button. The other 12-06 failure (`integration/core-preconditions`) is a
+different thing (apps/core's build), and the `integration/admin-hq-tables` run has **zero**
+occurrences of that error. Locally `next build`, 127 unit files and test:contract are green. So: not
+reproducible here and not plausibly caused by this diff, but I cannot call it infrastructure either
+— the honest next step is the re-run that this push triggers.
+
 ## Done — #870 item 2 PR 2c, HQ Finance in place (2026-12-06)
 
 Branch `integration/admin-hq-finance`, main merged (#1015 in). Built a, b, c as planned and **d

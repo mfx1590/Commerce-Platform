@@ -1619,3 +1619,11 @@ Read-only, and permanently so: `accounting.yaml` has no write operations. Three 
 - **The URL is parsed, not trusted.** `readFinanceView` keeps only what each operation declares and
   names everything else in `ignored`, which the page prints — including a page size outside the
   offered 25 / 50 / 100.
+- **A figure labelled complete is verified before it is shown.** `readPayoutTotals` keys rows by
+  `id` and compares every page's `total` with the first; unless the unique count equals a `total`
+  that never moved, the panel shows no figure and asks for a reload. Offset paging over a list the
+  service can re-order mid-read is otherwise silently wrong (#1030 is the same risk in the CSV
+  helper).
+- **CSV amounts are integer minor units**, and the exponent is the row's own `currency` — JPY has
+  none, EUR has two. Nothing in the file divides or formats, so a reader has to apply the currency's
+  exponent itself.

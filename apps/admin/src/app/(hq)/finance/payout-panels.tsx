@@ -113,6 +113,19 @@ function PayoutSummary({ totals }: { totals: PayoutTotals }) {
       </p>
     );
   }
+  if (totals.kind === 'changed') {
+    /*
+     * A row was repeated or lost between the reads this figure is built from (#1017 review): the
+     * service orders payouts by arrival date and provider payout id, and a re-import can move one.
+     * No number is shown, because a number here would be wrong in a way nobody could see.
+     */
+    return (
+      <p role="status" className="text-muted text-sm">
+        The payouts changed while they were being totalled ({totals.counted} counted of{' '}
+        {totals.total}), so no total is shown — reload to total them again.
+      </p>
+    );
+  }
   if (totals.kind === 'over-cap') {
     return (
       <p role="status" className="text-muted text-sm">
@@ -128,7 +141,8 @@ function PayoutSummary({ totals }: { totals: PayoutTotals }) {
       <p className="text-muted text-xs">
         All {totals.total.toLocaleString('en-GB')} {totals.total === 1 ? 'payout' : 'payouts'}{' '}
         matching these filters — amounts are <span className="font-mono">amount_minor</span>, what
-        reached the bank (net of provider fees), summed within each currency and never across them.
+        reached the bank — net of the provider’s fees and of refunds it withheld — summed within
+        each currency and never across them.
       </p>
       <ul className="space-y-0.5 text-sm">
         {byCurrency.map((row) => (
@@ -137,6 +151,7 @@ function PayoutSummary({ totals }: { totals: PayoutTotals }) {
             <span className="text-muted text-xs">
               {row.count} {row.count === 1 ? 'payout' : 'payouts'} in {row.currency} ·{' '}
               {row.imported} imported · {row.reconciled} reconciled · {row.discrepant} discrepant
+              {row.other > 0 && ` · ${row.other} other`}
             </span>
           </li>
         ))}
@@ -410,6 +425,11 @@ export function ParkedEventsPanel({ page, view }: { page: ParkedEventPage; view:
             These arrived before their order was placed. If they stay here, that order&apos;s
             <span className="font-mono"> order.placed</span> is missing from the bus.
           </p>
+          <FinancePageSize
+            view={view}
+            current={view.parked as Record<string, string | number | undefined>}
+            label="Parked event rows per page"
+          />
           <table className="text-sm" aria-label="Parked event list">
             <thead className="text-muted text-left text-xs">
               <tr>
@@ -444,7 +464,11 @@ export function ParkedEventsPanel({ page, view }: { page: ParkedEventPage; view:
             page={page.page}
             limit={page.limit}
             total={page.total}
-            href={(to) => financeHref(view, { page: to })}
+            /*
+             * `...view.parked` carries the chosen page size (#1017 review): without it, Next on a
+             * 50-row page handed back page 2 at the service's default of 20.
+             */
+            href={(to) => financeHref(view, { ...view.parked, page: to })}
           />
         </>
       )}

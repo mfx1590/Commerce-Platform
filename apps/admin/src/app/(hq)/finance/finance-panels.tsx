@@ -116,6 +116,12 @@ export function PeriodForm({
     >
       {view.entity !== null && <input type="hidden" name="entity" value={view.entity} />}
       <input type="hidden" name="tab" value={view.tab} />
+      {/*
+        The chosen page size rides along, so applying a filter does not quietly drop the list back
+        to the default (#1017 review). It is submitted as `limit`, so `readFinanceView` validates
+        it exactly as it would one typed into the address.
+      */}
+      {view.limit !== undefined && <input type="hidden" name="limit" value={String(view.limit)} />}
       <label className="flex flex-col">
         <span className="text-muted text-xs">From</span>
         <input

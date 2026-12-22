@@ -115,6 +115,37 @@ describe('PayoutsPanel', () => {
     expect(within(summary).getAllByRole('listitem')).toHaveLength(2);
   });
 
+  it('a set that moved under the reads shows NO figure and offers a reload', () => {
+    // The #1017 BLOCK, at the screen: a repeated or missing row must not become a number.
+    render(
+      <PayoutsPanel
+        page={{ page: 1, limit: 20, total: 102, items: [payout] }}
+        view={view}
+        totals={{ kind: 'changed', total: 102, counted: 101 }}
+      />,
+    );
+    expect(screen.queryByRole('region', { name: 'Payout totals' })).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /changed while they were being totalled \(101 counted of 102\).*reload/i,
+    );
+  });
+
+  it('a status the contract does not name is shown as "other", so the counts add up', () => {
+    render(
+      <PayoutsPanel
+        page={{ page: 1, limit: 20, total: 2, items: [payout] }}
+        view={view}
+        totals={{
+          kind: 'totals',
+          total: 2,
+          payouts: [payout, { ...payout, id: EUR_PAYOUT, status: 'something_new' as never }],
+        }}
+      />,
+    );
+    const summary = screen.getByRole('region', { name: 'Payout totals' });
+    expect(summary).toHaveTextContent('1 other');
+  });
+
   it('above the cap it shows NO figure and says what to do', () => {
     render(
       <PayoutsPanel
@@ -299,6 +330,41 @@ describe('the ops view', () => {
       `/${STORE_D}/orders/${order}`,
     );
     expect(screen.getByText('shipment.shipped v1')).toBeInTheDocument();
+  });
+
+  it('parked events offer a page size, and Next keeps it (#1017 review)', () => {
+    // `?limit=50` then Next used to hand back page 2 at the service's default of 20.
+    const view = readFinanceView({ entity: BRAND_D, tab: 'ops', limit: '50', page: '1' });
+    render(
+      <ParkedEventsPanel
+        page={{
+          page: 1,
+          limit: 50,
+          total: 120,
+          items: [
+            {
+              outbox_id: '00000000-0000-4000-8000-00000000e778',
+              store_id: STORE_D,
+              topic: 'shipment.shipped',
+              version: 1,
+              order_id: '848ec7e3-0000-4000-8000-000000000778',
+              occurred_at: '2026-11-13T08:00:00Z',
+              parked_at: '2026-11-13T08:00:02Z',
+            },
+          ],
+        }}
+        view={view}
+      />,
+    );
+    const sizes = screen.getByRole('navigation', { name: 'Parked event rows per page' });
+    expect(within(sizes).getByText('50')).toHaveAttribute('aria-current', 'true');
+
+    const next = new URL(
+      screen.getByRole('link', { name: 'Next' }).getAttribute('href') ?? '',
+      'http://x',
+    );
+    expect(next.searchParams.get('limit')).toBe('50');
+    expect(next.searchParams.get('page')).toBe('2');
   });
 
   it('nothing parked is said', () => {

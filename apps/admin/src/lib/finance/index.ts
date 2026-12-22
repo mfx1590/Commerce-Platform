@@ -318,6 +318,12 @@ export interface PayoutCurrencySummary {
   imported: number;
   reconciled: number;
   discrepant: number;
+  /**
+   * Anything the contract's enum does not name, so the three counts plus this always add up to
+   * `count` (#1017 review). A status this admin does not know about is a fact about the data, not
+   * a reason for a row to go missing from its own total.
+   */
+  other: number;
   /** Σ `Payout.amount_minor` **within this currency** — "what reached the bank" (accounting.yaml). */
   amount_minor: number;
 }
@@ -344,13 +350,15 @@ export function summarisePayouts(
       imported: 0,
       reconciled: 0,
       discrepant: 0,
+      other: 0,
       amount_minor: 0,
     };
     row.count += 1;
     row.amount_minor += payout.amount_minor;
     if (payout.status === 'imported') row.imported += 1;
-    if (payout.status === 'reconciled') row.reconciled += 1;
-    if (payout.status === 'discrepant') row.discrepant += 1;
+    else if (payout.status === 'reconciled') row.reconciled += 1;
+    else if (payout.status === 'discrepant') row.discrepant += 1;
+    else row.other += 1;
     byCurrency.set(payout.currency, row);
   }
   return [...byCurrency.values()].sort((a, b) => a.currency.localeCompare(b.currency));

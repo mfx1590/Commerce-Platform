@@ -2193,3 +2193,16 @@ operations), so there is no bulk anywhere and nothing here writes.
   - **one line per currency and never a figure across them**, and the line names the field it sums
     — `amount_minor`, which the contract calls "what reached the bank" (net of provider fees).
     A failed totals read says so instead of totalling what arrived.
+  - the figure is **checked, not trusted**: rows are kept keyed by `id` and every page's `total` is
+    compared with the first, so a re-import that repeats or removes a row between reads yields "the
+    payouts changed while they were being totalled — reload" instead of a number that counts one row
+    twice (#1017 review). The service orders payouts by `arrival_date, provider_payout_id`, so this
+    is reachable, not theoretical. The same risk in the shared CSV helper is filed as **#1030**;
+  - a status the contract's enum does not name is counted as **other**, so the per-status counts
+    always add up to the row's count.
+- The page size is now kept by the **filter forms** too (a hidden `limit`), so applying a filter no
+  longer drops the list back to the default, and the **parked-events** list has the control and a
+  pager that keeps it — `?limit=50` then Next used to hand back page 2 at the service's default 20.
+- The list and the totals are read in parallel, so for a moment after a re-import the rows on screen
+  and the figure above them can come from different reads. The figure says what it covers; the rows
+  are one page. Nothing is summed from the rows themselves.
