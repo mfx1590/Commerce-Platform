@@ -229,23 +229,20 @@ describe('the settings page stays on its side of the client boundary', () => {
 
 const byPath2 = new Map(SETTINGS_CARDS.flatMap((card) => card.fields).map((f) => [f.path, f]));
 
-describe('shipping.services is not editable, because nothing reads it', () => {
-  it('is listed as deliberately not edited, with no card offering it', () => {
+describe('shipping', () => {
+  it('shipping.services is gone: the core refuses it (#972), and no card offers or shows it', () => {
+    // It was parsed and read by nothing; #972 removed it. Listed in NOT_EDITED_PATHS only so the drift guard
+    // knows it was decided. If the core ever reads it again, this fails and the card can offer it.
+    expect(readFileSync(SCHEMA, 'utf8')).toContain("'shipping.services': removed,");
     expect(NOT_EDITED_PATHS).toContain('shipping.services');
     expect(EDITED_PATHS).not.toContain('shipping.services');
   });
 
-  it('pins where the shopped service list REALLY comes from', () => {
-    // The #971 review's finding: `carrierConfigFor` parses `shipping.services` into
-    // `StoreCarrierConfig.services`, and no consumer reads that field. The list a carrier is asked
-    // for is built from the store's `shipping_option` ROWS, right here. (The `config.services` in
-    // `manual-provider.ts` is its own `ManualCarrierConfig`, a different type entirely.) If this
-    // ever starts reading the setting, the card can offer it again — and this test says so.
-    const shopping = readFileSync(RATE_SHOPPING, 'utf8');
-    expect(shopping).toContain(
-      'const services = [...new Set(rows.map((row) => row.service).filter((s): s is string => !!s))];',
-    );
-    expect(shopping).not.toContain('config.services');
+  it('support_refund_limit_minor is a map per currency in the core, as the card edits it (#969)', () => {
+    const schema = readFileSync(SCHEMA, 'utf8');
+    expect(schema).toContain('support_refund_limit_minor: currencyLimitMap,');
+    expect(schema).toContain("'object of store currency → integer >= 0'");
+    expect(byPath2.get('support_refund_limit_minor')?.kind).toBe('currencyMoneyMap');
   });
 
   it('pins that a quote uses the cart’s weight, not the stored one', () => {

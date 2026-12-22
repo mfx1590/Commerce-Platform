@@ -44,6 +44,7 @@ const unavailable = (formError: string): ActionResult<never> => ({
 });
 
 const PERMS = (overrides: Partial<OrderPermissions>): OrderPermissions => ({
+  refundUnlimited: false,
   canEditOrder: false,
   canCapture: false,
   canRefund: false,
@@ -267,7 +268,7 @@ describe('order status and refunds', () => {
         order={forActions(order({ payments: [payment(), second, authorised] }))}
         locale="en-GB"
         permissions={PERMS({ canRefund: true })}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Refund' }));

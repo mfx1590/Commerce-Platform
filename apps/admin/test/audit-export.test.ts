@@ -96,6 +96,8 @@ describe('what may be in the file', () => {
         'refund_ids',
         'return_id',
         'exchanged_order_id',
+        'reason_code',
+        'note_present',
       ],
       payment: [
         'status',

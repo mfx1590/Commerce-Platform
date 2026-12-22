@@ -42,7 +42,7 @@ const SETTINGS = {
   fraud: { providers: ['rules'], velocity: { max_orders: 5, window_minutes: 60 } },
   shipping: { provider: 'easypost', carrier_account_ids: ['ca_1'], services: ['ups_ground'] },
   fulfillment: { provider: 'memory', routing: { default: 'wh-eu' } },
-  support_refund_limit_minor: 5000,
+  support_refund_limit_minor: { EUR: 5000 },
   content: { brand_voice: 'Plain and precise.' },
   something_another_module_added: { keep: true },
 };
@@ -52,6 +52,7 @@ const store = (over: Record<string, unknown> = {}) => ({
   code: 'brand-a',
   name: 'Brand A',
   default_currency: 'EUR',
+  currencies: ['EUR', 'JPY'],
   settings: SETTINGS,
   updated_at: LOADED,
   ...over,
@@ -91,29 +92,41 @@ describe('what reaches the API', () => {
     expect(sent['fraud']).toEqual(SETTINGS.fraud);
     expect(sent['shipping']).toEqual(SETTINGS.shipping);
     expect(sent['fulfillment']).toEqual(SETTINGS.fulfillment);
-    expect(sent['support_refund_limit_minor']).toBe(5000);
+    expect(sent['support_refund_limit_minor']).toEqual({ EUR: 5000 });
     expect(sent['something_another_module_added']).toEqual({ keep: true });
     // Derived, and refused by the core when written.
     expect(sent['payment']).toEqual({ invoice_allowed: true });
   });
 
-  it('ignores a path that does not belong to the named card', async () => {
-    await saveStoreSettingsAction(
+  it('nothing sent is not "Saved": an empty save is refused, and nothing is written', async () => {
+    const result = await saveStoreSettingsAction(STORE, 'refunds', {}, LOADED, []);
+    expect(result).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining('nothing was saved'),
+    });
+    expect(api.getStore).not.toHaveBeenCalled();
+    expect(api.updateStore).not.toHaveBeenCalled();
+  });
+
+  it('refuses a path that does not belong to the named card, rather than answering "Saved" for it', async () => {
+    const result = await saveStoreSettingsAction(
       STORE,
       'tax',
       {
         'tax.shipping_taxable': false,
         support_refund_limit_minor: 999_999,
         'payment.methods': ['card', 'invoice'],
-        'fraud.providers': [],
       },
       LOADED,
       [{ path: 'tax.shipping_taxable', to: false }],
     );
-    const sent = sentSettings();
-    expect(sent['support_refund_limit_minor']).toBe(5000);
-    expect(sent['fraud']).toEqual(SETTINGS.fraud);
-    expect(sent['payment']).toEqual({ invoice_allowed: true });
+    expect(result).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining(
+        'support_refund_limit_minor, payment.methods is not on this card',
+      ),
+    });
+    expect(api.updateStore).not.toHaveBeenCalled();
   });
 
   it('clears a text setting by deleting the path, not by storing an empty string', async () => {
@@ -131,9 +144,9 @@ describe('what reaches the API', () => {
     const result = await saveStoreSettingsAction(
       STORE,
       'refunds',
-      { support_refund_limit_minor: undefined },
+      { support_refund_limit_minor: null },
       LOADED,
-      [{ path: 'support_refund_limit_minor', to: undefined }],
+      [{ path: 'support_refund_limit_minor', to: null }],
     );
     expect(result.status).toBe('success');
     expect('support_refund_limit_minor' in sentSettings()).toBe(false);
@@ -143,9 +156,9 @@ describe('what reaches the API', () => {
     const result = await saveStoreSettingsAction(
       STORE,
       'fraud',
-      { 'fraud.providers': undefined, 'fraud.country_mismatch': '' },
+      { 'fraud.providers': null, 'fraud.country_mismatch': '' },
       LOADED,
-      [{ path: 'fraud.providers', to: undefined }],
+      [{ path: 'fraud.providers', to: null }],
     );
     expect(result.status).toBe('success');
     const fraud = sentSettings()['fraud'] as Record<string, unknown>;
@@ -197,7 +210,7 @@ describe('the guards', () => {
   });
 
   it.each([
-    ['support_refund_limit_minor', 'refunds', { support_refund_limit_minor: 50_000 }],
+    ['support_refund_limit_minor', 'refunds', { support_refund_limit_minor: { EUR: 50_000 } }],
     ['tax.prices_include_tax', 'tax', { 'tax.prices_include_tax': true }],
     ['fraud.providers', 'fraud', { 'fraud.providers': [] }],
     ['fraud.radar_highest', 'fraud', { 'fraud.radar_highest': 'review' }],
@@ -214,9 +227,9 @@ describe('the guards', () => {
     const result = await saveStoreSettingsAction(
       STORE,
       'refunds',
-      { support_refund_limit_minor: 500_000 },
+      { support_refund_limit_minor: { EUR: 500_000 } },
       LOADED,
-      [{ path: 'support_refund_limit_minor', to: 50_000 }],
+      [{ path: 'support_refund_limit_minor', to: { EUR: 50_000 } }],
     );
     expect(result.status).toBe('error');
     expect(api.updateStore).not.toHaveBeenCalled();
@@ -267,16 +280,89 @@ describe('the guards', () => {
     expect(sent['shipping_taxable']).toBe(false);
   });
 
+  it.each([
+    [5000, 'an old single integer'],
+    [{ eur: 5000 }, 'a lower-case code'],
+    [{ EUR: -1 }, 'a negative amount'],
+    [{ EUR: 12.5 }, 'a fraction of a minor unit'],
+    [{ EUR: '50' }, 'a string'],
+  ] as const)(
+    'refuses %j (%s) for the refund limit, before reading the store',
+    async (value, _what) => {
+      const result = await saveStoreSettingsAction(
+        STORE,
+        'refunds',
+        { support_refund_limit_minor: value },
+        LOADED,
+        [{ path: 'support_refund_limit_minor', to: value }],
+      );
+      expect(result).toMatchObject({
+        status: 'error',
+        fieldErrors: { support_refund_limit_minor: expect.any(String) },
+      });
+      expect(api.updateStore).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses a limit in a currency the store does not sell in, naming it (#969)', async () => {
+    const to = { EUR: 5000, CHF: 4000 };
+    const result = await saveStoreSettingsAction(
+      STORE,
+      'refunds',
+      { support_refund_limit_minor: to },
+      LOADED,
+      [{ path: 'support_refund_limit_minor', to }],
+    );
+    expect(result).toMatchObject({
+      status: 'error',
+      fieldErrors: {
+        support_refund_limit_minor: expect.stringContaining('CHF is not a currency of this store'),
+      },
+    });
+    expect(api.updateStore).not.toHaveBeenCalled();
+  });
+
+  it('removing the whole limit needs its own confirmation: "no ceiling at all" is never implied', async () => {
+    expect(
+      await saveStoreSettingsAction(
+        STORE,
+        'refunds',
+        { support_refund_limit_minor: null },
+        LOADED,
+        [],
+      ),
+    ).toMatchObject({
+      status: 'error',
+      formError: expect.stringMatching(/not the one that was confirmed/),
+    });
+    // `{}` (support may not refund at all) does not confirm removing it (no ceiling at all), nor the reverse.
+    expect(
+      await saveStoreSettingsAction(
+        STORE,
+        'refunds',
+        { support_refund_limit_minor: null },
+        LOADED,
+        [{ path: 'support_refund_limit_minor', to: {} }],
+      ),
+    ).toMatchObject({ status: 'error' });
+    expect(
+      await saveStoreSettingsAction(STORE, 'refunds', { support_refund_limit_minor: {} }, LOADED, [
+        { path: 'support_refund_limit_minor', to: null },
+      ]),
+    ).toMatchObject({ status: 'error' });
+    expect(api.updateStore).not.toHaveBeenCalled();
+  });
+
   it('saves the same change once it is confirmed', async () => {
     const result = await saveStoreSettingsAction(
       STORE,
       'refunds',
-      { support_refund_limit_minor: 50_000 },
+      { support_refund_limit_minor: { EUR: 50_000 } },
       LOADED,
-      [{ path: 'support_refund_limit_minor', to: 50_000 }],
+      [{ path: 'support_refund_limit_minor', to: { EUR: 50_000 } }],
     );
     expect(result.status).toBe('success');
-    expect(sentSettings()['support_refund_limit_minor']).toBe(50_000);
+    expect(sentSettings()['support_refund_limit_minor']).toEqual({ EUR: 50_000 });
   });
 
   it('needs no confirmation for a change outside the consequential set', async () => {
@@ -396,10 +482,10 @@ describe('the guards', () => {
       STORE,
       'shipping',
       {
-        'shipping.default_parcel.length_cm': undefined,
-        'shipping.default_parcel.width_cm': undefined,
-        'shipping.default_parcel.height_cm': undefined,
-        'shipping.default_parcel.weight_g': undefined,
+        'shipping.default_parcel.length_cm': null,
+        'shipping.default_parcel.width_cm': null,
+        'shipping.default_parcel.height_cm': null,
+        'shipping.default_parcel.weight_g': null,
       },
       LOADED,
       [],
@@ -435,9 +521,7 @@ describe('the guards', () => {
     expect(api.updateStore).not.toHaveBeenCalled();
   });
 
-  it('ignores shipping.services even when a request carries it (#971 review)', async () => {
-    // Nothing in the core reads it: `rate-shopping` builds the shopped service list from the
-    // store's `shipping_option` rows. It is not a card field, so a crafted request cannot write it.
+  it('refuses a request that carries shipping.services: the core removed it (#972), and no card edits it', async () => {
     const result = await saveStoreSettingsAction(
       STORE,
       'shipping',
@@ -445,11 +529,11 @@ describe('the guards', () => {
       LOADED,
       [],
     );
-    expect(result.status).toBe('success');
-    const shipping = sentSettings()['shipping'] as Record<string, unknown>;
-    expect(shipping['label_format']).toBe('zpl');
-    // Whatever was there before survives untouched; this save neither writes nor deletes it.
-    expect(shipping['services']).toEqual(SETTINGS.shipping.services);
+    expect(result).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining('shipping.services is not on this card'),
+    });
+    expect(api.updateStore).not.toHaveBeenCalled();
   });
 
   it('upper-cases country keys and refuses a collision the core would not catch', async () => {

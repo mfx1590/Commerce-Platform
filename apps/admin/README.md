@@ -458,9 +458,30 @@ shipments and returns, and the actions. Which actions are _offered_ comes from
 `src/lib/orders/quantities.ts` (what the order's state still allows); every one asks first, and
 the API re-checks the relation — a refusal renders as `ActionRefusal`, never a silent no-op.
 
+**`undefined` never crosses into a server action.** React drops an object property whose value is `undefined` on
+the way, so "clear this setting" sent as `{ path: undefined }` arrived as nothing and the card said "Saved" (#1011
+review; live since #968). Clear is `null`; `ActionValue` (`lib/forms/action-value.ts`) has no `undefined` in it, so
+TypeScript refuses the old shape, and `test/action-encoding.test.ts` runs arguments through React's own encoder and
+decoder. The settings action also refuses a path its card does not edit, rather than answering "Saved" for it.
+
+**Why an order was cancelled (#922).** `cancelOrder` takes a reason CODE (`lib/orders/cancel-reasons.ts`: the
+contract's six, with the words staff read, pinned by `test/cancel-reasons.test.ts`) and an optional note of at most
+500 characters.
+
+- The order page asks for both: a select with nothing chosen, and a note with a live counter and the line "Kept on the
+  order, never in the audit log, removed by customer erasure." A guest order says instead that erasure does not reach its
+  note (#1012). The note is counted in characters, as the core counts it, and a refusal the core names (`details.note`,
+  e.g. an erased customer) is shown on the note.
+- Bulk Cancel… asks once for a code and sends it with every order. It has no note: one note copied onto many orders is
+  personal text multiplied.
+- The timeline's "Order cancelled" entry is driven by the code, so a cancellation without a note still shows; the
+  note follows the reason. An order cancelled before codes existed shows its old text under "Other".
+- The audit screen and its export show the code and whether a note was given (`reason_code`, `note_present`), never
+  the note. Old audit rows keep their free-text `reason` withheld.
+
 | Action                                              | Relation                          | Guard in the UI                                                                          |
 | --------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------- |
-| Cancel order                                        | `store_admin` on the store        | nothing shipped, order open, reason required                                             |
+| Cancel order                                        | `store_admin` on the store        | nothing shipped, order open, a reason code chosen (#922), an optional note ≤ 500         |
 | Lower a line / cancel a line                        | `store_admin`                     | before fulfilment; the last line is never offered (the contract's 409)                   |
 | Refund                                              | `support`                         | ≤ captured − refunded-or-pending; the store's support ceiling stated                     |
 | Request return                                      | `support`                         | per line ≤ shipped − returned                                                            |
@@ -818,12 +839,8 @@ accepts either case). An emptied list or map **clears the path** like every othe
 default. `fulfillment.routing.default` is a typed warehouse **code**, not a picker, because listing
 warehouses needs `operations` on the organization and a store admin would get a 403.
 
-**`shipping.services` is deliberately not editable.** The core parses it
-(`carrierConfigFor` → `StoreCarrierConfig.services`) and then reads it **nowhere**: the service list
-a carrier is asked for comes from the store's `shipping_option` rows (`rate-shopping.ts`), and
-`manual-provider.ts`'s `config.services` is its own `ManualCarrierConfig`. A stored value is shown
-read-only on the card, labelled as having no effect, with a pointer to issue #972; the drift guard
-pins the line that builds the real list, so the card can offer the field the day the core reads it.
+**`shipping.services` is gone (#972).** The core parsed it and read it nowhere, so it removed it: it
+refuses the path when written. No card offers or shows it; the drift guard pins the core's `removed`.
 
 **The loose shapes are not the semantics, so the guard reads the owning module.**
 `settings-schema.ts` says `shipping.label_format` is a non-empty string and each parcel dimension a
@@ -844,11 +861,23 @@ unconfirmed change to those paths — the check is not the UI. The confirmation 
 recomputes from the store it just re-read, so a confirmation cannot be reused for a different
 value; editing any field withdraws it.
 
-Money is minor units on the wire and an amount on screen, in the store's currency. The refund
-ceiling is the exception worth knowing: the core compares it against the refund amount as a plain
-integer **without converting** (`apps/core/src/modules/payments/refunds.ts`), so on an order in
-another currency it means that many minor units of _that_ currency. The card says so; issue #969
-asks for the comparison to carry a currency.
+Money is minor units on the wire and an amount on screen, in the store's currency.
+
+**The support refund limit is one amount per store currency (#969):** `{ EUR: 5000, JPY: 5000 }`, each in that
+currency's minor units, compared with the refunded payment's own currency and never converted.
+
+- **Three states, and two of them are opposites.** No setting at all means support may refund any amount in any
+  currency. A currency with no amount (an empty box, or `{}` for all of them) means support may NOT refund in it.
+- **They are two different controls.** Emptying one box takes that currency away from support. "Remove the limit:
+  support may refund any amount" removes the whole setting. Every change, removal included, is confirmed against a
+  diff written in those words, and the action refuses a confirmation for the other one.
+- **Only the store's currencies:** the action names a currency the store does not sell in (the core refuses it too).
+- **The refund form** resolves the limit by the PAYMENT's currency. For a support user it says before they submit
+  whether they may refund in it and up to how much, and holds the button otherwise. A store admin or organization
+  finance is told and not held (`refund-router.ts` exempts both). When the store could not be read, it claims nothing.
+- **The confirmation names each currency support loses** ("support may not refund in JPY"), never "any other currency".
+- **The save is conditional:** it sends `expected_updated_at`, so a write landing between the action's read and its
+  PATCH is refused (409 `stale`) instead of overwritten.
 
 Below `store_admin` every value is still shown, read-only, with the relation needed to change it.
 
@@ -1302,7 +1331,8 @@ was read off the four writers (`checkout/service.ts`, `orders/service.ts`, `orde
 `returns/service.ts`), not off the issue that asked for it.
 
 **`order.cancel_reason` is never shown.** It is free text somebody typed — the one field on an
-order where a customer's name or a complaint lands — so it stays a field NAME until #922 decides.
+order where a customer's name or a complaint lands. Since #922 new audit rows carry only the code and
+whether a note was given; older rows keep the free text, which stays a field NAME.
 
 **Two array fields are summarised, not printed.** `SHAPES` in `redaction.ts` holds a renderer per
 reviewed `(entity_type, field)` whose value is not a scalar: `lines` reads "2 lines, 3 units",

@@ -109,17 +109,6 @@ function ReadOnlyGeneral({ store }: { store: AdminComponents['Store'] }) {
  *
  * Lists render here on the server; the client forms take ids, options and six scalars.
  */
-/**
- * A stored `shipping.services`, as a line of text, or null when there is none. Shown read-only:
- * see the comment at the call site, and issue #972.
- */
-function inertServices(settings: unknown): string | null {
-  const stored = valueAt(settings, 'shipping.services');
-  if (!Array.isArray(stored)) return null;
-  const names = stored.filter((item): item is string => typeof item === 'string' && item !== '');
-  return names.length === 0 ? null : names.join(', ');
-}
-
 export default async function SettingsPage({
   params,
   searchParams,
@@ -258,28 +247,13 @@ export default async function SettingsPage({
             />
             <CardBody>
               {/*
-                A card may carry something true that its fields cannot show — the refund limit's
-                currency is compared without conversion (#969). It is shown to every reader, not
+                A card may carry something true that its fields cannot show — the refund limit is per
+                currency, and an unlisted currency is "may not", never "no limit" (#969). It is shown to every reader, not
                 only to the one who may edit, because it changes what the number means.
               */}
               {card.note === undefined ? null : (
                 <p className="text-muted mb-4 text-sm">{card.note}</p>
               )}
-              {/*
-                `shipping.services` is parsed by the core and read by nothing (the service list it
-                shops comes from the store's `shipping_option` rows). It is NOT editable here, but a
-                store that already has one stored deserves to see it — and to be told it does
-                nothing — rather than have it vanish from the screen. Issue #972.
-              */}
-              {card.id === 'shipping' && store.ok && inertServices(store.data.settings) !== null ? (
-                <p className="text-muted mb-4 text-sm">
-                  <span className="font-medium">Services offered</span>{' '}
-                  <span className="font-mono text-xs">{inertServices(store.data.settings)}</span> —{' '}
-                  <strong>stored, but has no effect today.</strong> The services a carrier is asked
-                  for come from this store’s shipping options, not from here. Tracked in issue #972;
-                  nothing reads this setting, so it is not editable.
-                </p>
-              ) : null}
               {!store.ok ? (
                 <RequestErrorPanel status={store.status} error={store.error} />
               ) : can.canEditStore ? (
@@ -289,6 +263,7 @@ export default async function SettingsPage({
                   current={cardValues(card.id, store.data.settings)}
                   updatedAt={store.data.updated_at}
                   currency={store.data.default_currency}
+                  currencies={store.data.currencies}
                   locale={store.data.default_locale}
                 />
               ) : (
@@ -303,12 +278,13 @@ export default async function SettingsPage({
                           {describeValue(
                             field,
                             valueAt(store.data.settings, field.path),
-                            (amountMinor) =>
+                            (amountMinor, inCurrency) =>
                               formatMoney(
                                 amountMinor,
-                                store.data.default_currency,
+                                inCurrency ?? store.data.default_currency,
                                 store.data.default_locale,
                               ),
+                            store.data.currencies,
                           )}
                         </dd>
                       </div>

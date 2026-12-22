@@ -2257,3 +2257,55 @@ operations), so there is no bulk anywhere and nothing here writes.
 - A field with a declared shape now renders ONLY through that shape (`formatFieldValue`): plain text written under
   such a name is redacted instead of printed as a scalar. `null` still reads "none".
 - The export allow-list is unchanged. Tests: `test/audit-redaction.test.ts` +5.
+
+### Changed — the audit screen's note on the old free-text cancel reason (#922 review; window 1)
+
+- The comment in `lib/audit/redaction.ts` said `reason` stayed a field name "until #922 decides". It now says what
+  was decided: rows written before #922 keep the old free text (the audit log is append-only), so `reason` stays
+  withheld on the screen and in the export for good; since #922 the core writes `reason_code` and `note_present`
+  instead. No behaviour change.
+
+### Changed — #922: cancelling an order takes a reason code and an optional note
+
+- **Order page:** "Reason" is a select of the contract's six codes, nothing chosen at first. "Note (optional)" takes
+  at most 500 characters with a live counter, and says where it goes: "Kept on the order, never in the audit log,
+  removed by customer erasure."
+- **Bulk Cancel…** asks once for a code, sends it with every order and names it in the confirmation. No note in bulk.
+- **Timeline:** "Order cancelled" is driven by `cancel_reason_code`, so a cancellation without a note still shows (it
+  showed only when there was free text). An order cancelled before codes shows its old text under "Other".
+- **Audit export:** `reason_code` and `note_present` join the order allow-list, as on the screen.
+- Tests: `cancel-reasons` (new) pins the codes and the 500 limit to the yaml; the order screen, bulk, timeline,
+  `term-search` and the Prism contract test send and read the new body.
+
+### Changed — #969 / #972: the support refund limit is per currency; `shipping.services` is gone
+
+- **Settings › Refunds:** one amount per store currency, sent as `{ EUR: 5000, JPY: 5000 }` (it sent one integer,
+  which the core now refuses). An empty box means support may not refund in that currency; "Remove the limit"
+  removes the whole setting (no ceiling at all). Both are confirmed against a diff that says which one it is. A
+  currency the store does not sell in is refused, by name.
+- **Refund form:** the limit is read for the refunded payment's currency. A support user is told before submitting
+  that they may not refund in a currency without an amount, or that an amount is above their limit, and the button
+  is held; a store admin is told and not held. The map used to read as "no limit".
+- **Settings › Shipping:** the read-only "Services offered … has no effect today" line is removed with the setting
+  (#972), and its drift pin now pins the core's `removed`.
+- Tests: the refund form per currency (absent, listed, unlisted, `{}`, unreadable, store admin, the chosen payment's
+  currency), the settings card's two kinds of clear, and the action's currency check.
+- **Cancel note refused by the core** (#922 review): a refusal that names `note` (400 or 409, `details.field`), such as a
+  note on an order whose customer was erased, is shown on the note field and clears when the note is edited.
+
+### Fixed — #1011 review (Fable): clearing a setting, finance, guest orders
+
+- **"Not set" on a settings card did nothing and said "Saved"** (live since #968). React drops an `undefined` property on
+  the way to a server action. Clear is now `null`, the action treats it as clear, and it refuses a path its card does
+  not edit instead of answering "Saved". `ActionValue` keeps `undefined` out of the type; `action-encoding` (new) tests
+  through React's own encoder and decoder.
+- **Organization finance is not held by the support refund limit**, as in the core; the sentences say "a store admin or
+  finance".
+- **A guest order's note** is not promised to customer erasure (#1012); the note is counted in characters (code points).
+- **The confirmation names each currency support loses**; the save sends `expected_updated_at` (409 `stale` is said).
+- **The core's note refusal** (`details.note`, an erased customer) is shown on the note, in the core's words.
+- The refund success message uses the payment's currency.
+- **#1011 re-review:** a detail keyed by a field is shown as that field's message only where the action opts in (the
+  cancel `note`). By default the core's sentence stays the message, because the detail often holds the offending
+  value: "unknown warehouse" next to `{ warehouse_id: <uuid> }` showed "Could not do that." An empty settings save
+  is refused rather than answered "Saved".

@@ -51,8 +51,12 @@ export interface CreateRefundInput {
   actor: Actor;
   /** `staff_user.id` of the operator (Admin API); null for system / return-driven refunds. */
   requestedBy?: string | null | undefined;
-  /** `support_refund_limit_minor` for callers who are not store admins; null = no limit. */
-  limitMinor?: number | null | undefined;
+  /**
+   * The store's `support_refund_limit_minor` (`supportRefundLimits`) for callers who are not store admins or
+   * finance: currency → ceiling in that currency's minor units (#969). null / undefined = no ceiling. A map
+   * WITHOUT the payment's currency refuses the refund — a missing entry never means unlimited.
+   */
+  limitByCurrency?: Record<string, number> | null | undefined;
   /** The returns module moves the order's `payment_status` itself after a return refund: set false there. */
   transitionOrder?: boolean | undefined;
 }
@@ -76,6 +80,22 @@ interface CapturedPayment {
   amount_minor: string;
   currency: string;
   status: string;
+}
+
+/**
+ * The store's `support_refund_limit_minor` as a refund reads it (#969). Absent → null: no ceiling. A map → its
+ * entries that are non-negative integers. ANYTHING else — a bare integer from before migration 0211, a malformed
+ * value — → {}: support is refused in every currency. A value we cannot read must never mean "no ceiling".
+ */
+export function supportRefundLimits(value: unknown): Record<string, number> | null {
+  if (value === undefined) return null;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
+  // no prototype: `limits[currency]` can only ever answer an entry of the stored map, whatever the currency is
+  const limits = Object.create(null) as Record<string, number>;
+  for (const [currency, n] of Object.entries(value)) {
+    if (typeof n === 'number' && Number.isInteger(n) && n >= 0) limits[currency] = n;
+  }
+  return limits;
 }
 
 export function refundIdempotencyKey(storeId: string, key: string): string {
@@ -272,15 +292,28 @@ export async function createRefundIn(
 
   // ---- support limit FIRST (authorization: a capped caller gets their 403, never a 409 that reveals the
   // refundable amount), then the ceiling ----
-  if (
-    input.limitMinor !== null &&
-    input.limitMinor !== undefined &&
-    input.amountMinor > input.limitMinor
-  ) {
-    throw new AppError('forbidden', `refund exceeds the support limit of ${input.limitMinor}`, {
-      limit_minor: input.limitMinor,
-      requested_minor: input.amountMinor,
-    });
+  if (input.limitByCurrency !== null && input.limitByCurrency !== undefined) {
+    // #969: the ceiling is per currency, compared in the PAYMENT's currency — never one integer against any currency
+    const currency = payment.currency.trim();
+    const ceiling = input.limitByCurrency[currency];
+    if (ceiling === undefined) {
+      throw new AppError(
+        'forbidden',
+        `support may not refund in ${currency}: no support refund limit is set for that currency`,
+        { currency },
+      );
+    }
+    if (input.amountMinor > ceiling) {
+      throw new AppError(
+        'forbidden',
+        `refund exceeds the support limit of ${ceiling} ${currency}`,
+        {
+          limit_minor: ceiling,
+          requested_minor: input.amountMinor,
+          currency,
+        },
+      );
+    }
   }
   const captured = Number(payment.amount_minor);
   const refunded = await refundedMinor(tx, payment.id);

@@ -15,6 +15,12 @@
 import type { Queryable, ScopedClient } from '@platform/db';
 import { SYSTEM_ACTOR, writeAudit, type Actor } from '../../lib/audit';
 import { conflict, notFound, validationError } from '../../lib/errors';
+import {
+  expectedUpdatedAt,
+  onlyPrecondition,
+  staleError,
+  type UpdatePrecondition,
+} from '../../lib/precondition';
 import { withEvents } from '../../outbox';
 import { unshippableMarketCountries } from './readiness';
 import { lockStore, loadStore, organizationOf, storeUpdatedEvent } from './service';
@@ -25,7 +31,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CODE_INDEX = 'shipping_option_store_id_code_key';
 
 const COLS = `id, code, name, carrier, service, price_minor::text AS price_minor, currency, countries, sales_channel_id,
-  rules, is_active`;
+  rules, is_active, updated_at`;
 
 interface ShippingOptionRow {
   id: string;
@@ -39,6 +45,7 @@ interface ShippingOptionRow {
   sales_channel_id: string | null;
   rules: Record<string, unknown>;
   is_active: boolean;
+  updated_at: Date;
 }
 
 /** The contract's `ShippingOption`. */
@@ -53,6 +60,8 @@ export interface ShippingOption {
   sales_channel_id: string | null;
   rules: Record<string, unknown>;
   is_active: boolean;
+  /** Millisecond precision; what a client sends back as `expected_updated_at` (#975). */
+  updated_at: string;
 }
 
 /** The contract's `ShippingOptionInput`. */
@@ -95,6 +104,7 @@ const toShippingOption = (r: ShippingOptionRow): ShippingOption => ({
   sales_channel_id: r.sales_channel_id,
   rules: r.rules,
   is_active: r.is_active,
+  updated_at: r.updated_at.toISOString(),
 });
 
 const text = (v: unknown, max: number) =>
@@ -313,11 +323,13 @@ export async function updateShippingOption(
   client: ScopedClient,
   storeId: string,
   optionId: string,
-  patch: ShippingOptionPatch & { code?: unknown; currency?: unknown },
+  patch: ShippingOptionPatch & UpdatePrecondition & { code?: unknown; currency?: unknown },
   actor: Actor = SYSTEM_ACTOR,
 ): Promise<ShippingOption> {
   const problems: Record<string, string> = {};
-  if (!plainObject(patch) || Object.keys(patch).length === 0) problems.body = 'at least one field';
+  // a body that carries only the precondition changes nothing: as empty as an empty one (#975)
+  if (!plainObject(patch) || onlyPrecondition(patch)) problems.body = 'at least one field';
+  const expected = expectedUpdatedAt(patch);
   if (patch.code !== undefined) problems.code = 'immutable';
   if (patch.currency !== undefined)
     problems.currency = 'immutable (a new currency is a new option)';
@@ -347,7 +359,8 @@ export async function updateShippingOption(
          rules = CASE WHEN $15::boolean THEN $16::jsonb ELSE rules END,
          is_active = CASE WHEN $17::boolean THEN $18 ELSE is_active END,
          updated_at = now()
-       WHERE id = $1 AND store_id = $2 RETURNING ${COLS}`,
+       WHERE id = $1 AND store_id = $2 AND ($19::timestamptz IS NULL OR updated_at = $19::timestamptz)
+       RETURNING ${COLS}`,
         [
           optionId,
           storeId,
@@ -367,10 +380,15 @@ export async function updateShippingOption(
           patch.rules === undefined ? null : JSON.stringify(patch.rules),
           patch.is_active !== undefined,
           patch.is_active ?? null,
+          expected,
         ],
       ),
     );
-    const after = toShippingOption(r.rows[0]!);
+    // #975: the row is locked and exists, so no row written means the precondition did not hold
+    if (!r.rows[0]) {
+      throw staleError('shipping option', expected ?? '', current.rows[0].updated_at);
+    }
+    const after = toShippingOption(r.rows[0]);
     await writeAudit(tx, {
       organizationId,
       storeId,

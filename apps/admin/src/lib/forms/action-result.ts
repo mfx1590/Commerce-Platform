@@ -62,10 +62,16 @@ function isRefusal(status: number): boolean {
 export function toActionResult<T>(
   result: ApiResult<T>,
   knownFields: readonly string[],
+  /** Fields whose detail value is a sentence (see `mapServerError`); none unless an action says so. */
+  messageFields: readonly string[] = [],
 ): ActionResult<T> {
   if (result.ok) return actionSuccess(result.data);
 
-  const errors = mapServerError({ status: result.status, error: result.error }, knownFields);
+  const errors = mapServerError(
+    { status: result.status, error: result.error },
+    knownFields,
+    messageFields,
+  );
   return actionError(
     errors,
     isRefusal(result.status) ? { status: result.status, error: result.error } : undefined,

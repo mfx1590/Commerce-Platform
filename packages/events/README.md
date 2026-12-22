@@ -114,6 +114,20 @@ await tenant.transaction(async (tx) => {
 One exception so far (0.3.4, #466): an additive enum value on `order.updated` v1, whose every producer and reader is
 inside apps/core, was widened in place. Once a consumer outside the core exists, such a widening is a v2.
 
+**What a field means can change without the schema changing: `order.cancelled` v1 `reason` (0.8.1, #922).** The
+schema says `string | null` and still does. Until #922 the core put the free text staff typed there; since #922 it
+puts the cancel reason CODE — one of `customer_request`, `payment_failed`, `fraud`, `out_of_stock`, `duplicate`,
+`other`. The optional note staff may add is in no event at all: an event is copied to every consumer and kept, and
+no erasure reaches those copies. For a consumer:
+
+- treat `reason` as an opaque string — do not branch on it, and do not show it to a person without mapping the codes
+  (no consumer did either when this changed: accounting, the CDP and the CRM do not read it, analytics-ingest stores
+  the payload whole);
+- an event published BEFORE #922 can still carry free text there, possibly personal data. Anything that retains
+  `order.cancelled` payloads holds such values until they are scrubbed (owner's decision, listed on PR #1011);
+- the set of codes is the Admin API's `OrderCancelReasonCode`. Making it an `enum` in the schema would narrow v1 and
+  is therefore a v2, not an edit.
+
 ## Redpanda topics (0.4.0, #530)
 
 One topic per entry of `EVENT_TOPICS`, named verbatim, partitioned by `store_id` (organization-scope events by
