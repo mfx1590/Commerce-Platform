@@ -1,7 +1,8 @@
 import Link from 'next/link';
+import { checkFilters, invalidFiltersFailure } from '@/lib/table/filter-rules';
 import { ScrollRegion } from '@/components/ui/scroll-region';
 import { HqSectionGuard } from '@/components/shell/section-guard';
-import { RequestErrorPanel } from '@/components/states/state-panel';
+import { InvalidFiltersPanel, RequestErrorPanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { listCycleCounts, listStockItems, listStores, listWarehouses } from '@/lib/api/admin';
@@ -16,8 +17,17 @@ import {
   warehouseAccess,
 } from '@/lib/warehouse';
 import { ExportStockItemsButton } from './export-stock-items';
+import {
+  CYCLE_COUNT_FILTER_RULES,
+  STOCK_MOVEMENT_FILTER_RULES,
+  STOCK_RESERVATION_FILTER_RULES,
+} from './stock-items.config';
 import { StockItemDetail, type DetailView } from './stock-item-detail';
-import { STOCK_ITEM_DEFAULT_LIMIT, STOCK_ITEM_PAGE_SIZES } from './stock-items.config';
+import {
+  STOCK_ITEM_DEFAULT_LIMIT,
+  STOCK_ITEM_FILTER_RULES,
+  STOCK_ITEM_PAGE_SIZES,
+} from './stock-items.config';
 import {
   ApproveButton,
   PoolVariantForm,
@@ -233,16 +243,38 @@ async function StockItems({
   /** Active warehouses: where stock can be moved. */
   warehouseOptions: { value: string; label: string }[];
 }) {
-  const sku = param(raw, 'sku');
-  const storeId = uuidParam(raw, 'store_id');
-  const shared = param(raw, 'shared') === 'true';
+  // Checked against the operation's types (`STOCK_ITEM_FILTER_RULES`). A store id that is not one used to be
+  // dropped, which listed every store's items under a filter the reader thought was on: now nothing is read
+  // and the filter is named (#870 item 2).
+  const checked = checkFilters(
+    // The raw values, arrays included: a repeated filter is named, not turned into nothing (#1040 review).
+    { sku: raw['sku'], store_id: raw['store_id'], shared: raw['shared'] },
+    STOCK_ITEM_FILTER_RULES,
+  );
+  // The item panel's own filters are checked with the list's (#1040 re-review): a bad warehouse there listed
+  // every warehouse's movements. Only when a panel is asked for: without one they are not used.
+  const panelAsked = param(raw, 'view') === 'movements' || param(raw, 'view') === 'reservations';
+  const panel = !panelAsked
+    ? { filters: {} as Record<string, string>, invalid: [] as string[] }
+    : param(raw, 'view') === 'movements'
+      ? checkFilters({ warehouse_id: raw['warehouse_id'] }, STOCK_MOVEMENT_FILTER_RULES)
+      : checkFilters(
+          { warehouse_id: raw['warehouse_id'], status: raw['status'] },
+          STOCK_RESERVATION_FILTER_RULES,
+        );
+  const refused = [...checked.invalid, ...panel.invalid];
+  // Refused: the refusal and Clear filters, before ANY read, and none of the list's or the panel's links
+  // (which dropped the refused filter and so pointed at the wider list).
+  if (refused.length > 0)
+    return <RefusedSection title="Stock items" invalid={refused} tab="items" />;
+  const sku = checked.filters['sku'] ?? '';
+  const storeId = checked.filters['store_id'] ?? '';
+  const shared = checked.filters['shared'] === 'true';
   const page = pageParam(raw);
   const limit = limitParam(raw);
   /*
    * The three filters the operation takes, built once: the list reads them, and the CSV export is
-   * handed the same object so the file is the list on screen and nothing wider. `store_id` keeps
-   * its uuid check here — `listStockItems` would answer 400 on anything else, and a filter that
-   * silently matched nothing is worse than one that is ignored.
+   * handed the same object so the file is the list on screen and nothing wider.
    */
   const filters: Record<string, string> = {
     ...(sku === '' ? {} : { sku }),
@@ -259,9 +291,9 @@ async function StockItems({
     detailItem !== '' && (viewParam === 'movements' || viewParam === 'reservations')
       ? viewParam
       : null;
-  const statusParam = param(raw, 'status');
   const reservationStatus =
-    RESERVATION_STATUSES.find((s) => s === statusParam) ?? ('open' as const);
+    RESERVATION_STATUSES.find((s) => s === panel.filters['status']) ?? ('open' as const);
+  const panelWarehouse = panel.filters['warehouse_id'] ?? '';
   const listBase = {
     sku,
     store_id: storeId,
@@ -273,7 +305,7 @@ async function StockItems({
     ...listBase,
     item: detailItem,
     view: view ?? '',
-    warehouse_id: uuidParam(raw, 'warehouse_id'),
+    warehouse_id: panelWarehouse,
     ...(view === 'reservations' ? { status: reservationStatus } : {}),
   };
   const detail =
@@ -283,7 +315,7 @@ async function StockItems({
           stockItemId: detailItem,
           item: items.find((i) => i.id === detailItem),
           view,
-          warehouseId: uuidParam(raw, 'warehouse_id'),
+          warehouseId: panelWarehouse,
           status: reservationStatus,
           page: Math.max(1, Number.parseInt(param(raw, 'dpage'), 10) || 1),
           brand,
@@ -357,14 +389,17 @@ async function StockItems({
             <input type="hidden" name="limit" value={String(limit)} />
           </form>
 
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <PageSize limit={limit} base={listBase} />
-            {/*
+          {/* While a filter is refused, no page size and no export: both would act on the wider list (#1040 review). */}
+          {checked.invalid.length > 0 ? null : (
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <PageSize limit={limit} base={listBase} />
+              {/*
               No PII and no money in these columns, so this list may be taken away as a file where
               the staff and customer lists may not. The gate is inside the action.
             */}
-            <ExportStockItemsButton filters={filters} />
-          </div>
+              <ExportStockItemsButton filters={filters} />
+            </div>
+          )}
 
           {!result.ok ? (
             <RequestErrorPanel status={result.status} error={result.error} />
@@ -514,6 +549,29 @@ async function StockItems({
   );
 }
 
+/** A section whose filters can't be used: the refusal, with Clear filters back to the same tab. */
+function RefusedSection({
+  title,
+  invalid,
+  tab,
+}: {
+  title: string;
+  invalid: string[];
+  tab: 'items' | 'counts';
+}) {
+  return (
+    <Card>
+      <CardHeader title={title} />
+      <CardBody>
+        <InvalidFiltersPanel
+          error={invalidFiltersFailure(invalid).error}
+          clearHref={tab === 'counts' ? '/warehouse?tab=counts' : '/warehouse'}
+        />
+      </CardBody>
+    </Card>
+  );
+}
+
 // ---------------------------------------------------------------------------- cycle counts
 
 async function CycleCounts({
@@ -527,12 +585,22 @@ async function CycleCounts({
   warehouseName: (id: string) => string;
   warehouseOptions: { value: string; label: string }[];
 }) {
-  const warehouseId = uuidParam(raw, 'warehouse_id');
-  const stockItemId = uuidParam(raw, 'stock_item_id');
-  const statusParam = param(raw, 'status');
-  const status = (CYCLE_COUNT_STATUSES as readonly string[]).includes(statusParam)
-    ? statusParam
-    : '';
+  // Checked against `listCycleCounts`' types (#1040 re-review): a bad or repeated value used to be dropped,
+  // which listed every warehouse's counts. Now the refusal is all there is, before any read.
+  const checked = checkFilters(
+    {
+      warehouse_id: raw['warehouse_id'],
+      stock_item_id: raw['stock_item_id'],
+      status: raw['status'],
+    },
+    CYCLE_COUNT_FILTER_RULES,
+  );
+  if (checked.invalid.length > 0) {
+    return <RefusedSection title="Cycle counts" invalid={checked.invalid} tab="counts" />;
+  }
+  const warehouseId = checked.filters['warehouse_id'] ?? '';
+  const stockItemId = checked.filters['stock_item_id'] ?? '';
+  const status = checked.filters['status'] ?? '';
   const page = pageParam(raw);
   // The count form's item list (#823): the first 100 items by SKU, unless searched — a store
   // onboarded later sells items past the first 100, which a fixed list never offered.

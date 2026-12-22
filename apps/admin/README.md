@@ -285,12 +285,41 @@ reproducible from a bug report. A page reads it once and hands it down already p
 paint matches the link that was opened:
 
 ```tsx
-const query = parseTableQuery(params, ['q', 'status']);
-const result = await listProducts(storeId, toContractQuery(query));
+const query = parseTableQuery(
+  params,
+  PRODUCT_FILTER_KEYS,
+  PRODUCTS_TABLE_DEFAULTS,
+  PRODUCTS_SORTABLE_COLUMNS,
+  PRODUCT_FILTER_RULES,
+);
+const result = await readUnlessInvalid(query, () =>
+  listProducts(storeId, toContractQuery(query, { sortable: true })),
+);
 ```
 
 `parseTableQuery` only keeps filter keys you declare, so a hand-added `?injected=1` never reaches the
 Admin API as an undeclared parameter.
+
+**Sort and filter values are checked against the contract (#870 item 2).** Every list passes its operation's
+sortable columns and its filter rules (`src/lib/table/filter-rules.ts`: text, uuid, enum, date-time, date, integer,
+boolean, taken from the parameter's type in `admin-api.yaml` or `accounting.yaml`).
+
+- **A sort the operation doesn't take falls back to the default, silently.** A sort can't show more than was
+  asked for.
+- **A filter value that breaks its rule stops the read and is named** ("These filters can't be used", with Clear
+  filters). Dropping it would widen the result. A filter given twice is named the same way.
+- **While a filter is refused, the page offers Clear filters and nothing else:** no export, search, bulk, page
+  size or paging, since each would act on the list without that filter. `DataTable` refuses to render its
+  controls for such a query too (#1040 review).
+- **Server paths send the checked values only** (`checkedQuery` in `filter-rules.ts`): a value is trimmed, a list
+  of any length is named, and nothing raw reaches the Admin API from bulk or an export.
+- **Each path checks for itself, with the same rules:** the page (`readUnlessInvalid`), the POST searches
+  (`search-lists.ts`), bulk "all matching" (`runStoreBulkAction`'s `filterRules`) and the CSV exports
+  (`exportStoreList` / `exportHqList`, where the rules are required).
+- **`test/list-params-drift.test.ts` is the table:** per operation, the sortable columns, the filter keys and
+  each filter's rule against the yaml (a `$ref` parameter counts). It also fails when a `parseTableQuery` call
+  skips the columns or the rules, or a bulk action on an API list skips its rules.
+  - The merchandising rules are exempt: the API has no filters for them, and they are filtered in memory (#991).
 
 **Sorting is server-driven, and opt-in per operation.** Admin API 0.2.0 added `sort`/`order` to the
 four list operations the admin app renders as tables (CONTRACT CHANGE #56), each with its own enum of

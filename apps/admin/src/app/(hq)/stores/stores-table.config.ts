@@ -1,4 +1,5 @@
 import type { TableQueryDefaults } from '@/lib/table/query-state';
+import type { FilterRules } from '@/lib/table/filter-rules';
 
 /**
  * Deliberately *not* in `stores-table.tsx`.
@@ -11,6 +12,9 @@ import type { TableQueryDefaults } from '@/lib/table/query-state';
 
 /** `listStores` in Admin API 0.2.0 sorts by exactly these — anything else is a 400. */
 export const STORES_SORTABLE_COLUMNS = ['code', 'name', 'status', 'created_at'] as const;
+
+/** `listStores` takes no filters. */
+export const STORES_FILTER_RULES: FilterRules = {};
 
 /** Matching the contract's own default keeps it out of the URL. */
 export const STORES_TABLE_DEFAULTS: TableQueryDefaults = { sort: 'created_at', order: 'desc' };

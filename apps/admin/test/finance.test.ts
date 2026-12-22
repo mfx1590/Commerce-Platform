@@ -205,9 +205,10 @@ describe('readFinanceView', () => {
     expect(view.entity).toBeNull();
     expect(view.tab).toBe('trial-balance');
     expect(view.journal).toEqual({});
-    expect(view.ignored.sort()).toEqual(
-      ['currency', 'entity', 'from', 'journal', 'page', 'reference_id'].sort(),
-    );
+    // A filter that narrows is REFUSED (#1040 review: leaving it out would read more); entity and page are not
+    // filters, so they are still only ignored.
+    expect(view.ignored.sort()).toEqual(['entity', 'page']);
+    expect(view.invalid.sort()).toEqual(['currency', 'from', 'journal', 'reference_id'].sort());
   });
 
   it('payouts get only their declared parameters: no currency, status and provider checked', () => {
@@ -226,7 +227,7 @@ describe('readFinanceView', () => {
       provider: 'stripe',
       page: 3,
     });
-    expect(readFinanceView({ status: 'paid', provider: 'Stripe Inc' }).ignored.sort()).toEqual([
+    expect(readFinanceView({ status: 'paid', provider: 'Stripe Inc' }).invalid.sort()).toEqual([
       'provider',
       'status',
     ]);
@@ -239,10 +240,10 @@ describe('readFinanceView', () => {
     });
   });
 
-  it('a "to" before "from" is ignored', () => {
+  it('a "to" before "from" is refused, so nothing is read', () => {
     const view = readFinanceView({ from: '2026-10-31', to: '2026-10-01' });
     expect(view.period).toEqual({ from: '2026-10-31' });
-    expect(view.ignored).toEqual(['to']);
+    expect(view.invalid).toEqual(['to']);
   });
 
   it('isoDate accepts real calendar days only', () => {
@@ -364,7 +365,7 @@ describe('the page size and the one filter the journal was missing (#870 item 2)
     expect(readFinanceView({ source_event_id: EVENT }).journal.source_event_id).toBe(EVENT);
     const bad = readFinanceView({ source_event_id: 'not-a-uuid' });
     expect(bad.journal.source_event_id).toBeUndefined();
-    expect(bad.ignored).toContain('source_event_id');
+    expect(bad.invalid).toContain('source_event_id');
   });
 
   it('the export whitelists are exactly the operations’ own query keys, with no paging', () => {

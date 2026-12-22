@@ -1,4 +1,10 @@
 import Link from 'next/link';
+import { InvalidFiltersPanel } from '@/components/states/state-panel';
+import {
+  invalidFiltersFailure,
+  paramsFromRecord,
+  readUnlessInvalid,
+} from '@/lib/table/filter-rules';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -9,7 +15,12 @@ import { loadPrincipal } from '@/lib/principal';
 import { listCampaigns } from '../_api';
 import { MarketingNav } from '../section-nav';
 import { CampaignsTable } from './campaigns-table';
-import { CAMPAIGNS_TABLE_DEFAULTS, CAMPAIGN_FILTER_KEYS } from './campaigns-table.config';
+import {
+  CAMPAIGN_FILTER_KEYS,
+  CAMPAIGN_FILTER_RULES,
+  CAMPAIGNS_SORTABLE_COLUMNS,
+  CAMPAIGNS_TABLE_DEFAULTS,
+} from './campaigns-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,14 +35,20 @@ export default async function CampaignsPage({
   const { storeId } = await params;
   const raw = await searchParams;
 
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
 
-  const query = parseTableQuery(search, CAMPAIGN_FILTER_KEYS, CAMPAIGNS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    CAMPAIGN_FILTER_KEYS,
+    CAMPAIGNS_TABLE_DEFAULTS,
+    CAMPAIGNS_SORTABLE_COLUMNS,
+    CAMPAIGN_FILTER_RULES,
+  );
   const [result, principal] = await Promise.all([
-    listCampaigns(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () =>
+      listCampaigns(storeId, toContractQuery(query, { sortable: true })),
+    ),
     loadPrincipal(),
   ]);
   const canAdmin =
@@ -52,19 +69,29 @@ export default async function CampaignsPage({
             }
           />
           <CardBody>
-            <CampaignsTable
-              storeId={storeId}
-              canAdmin={canAdmin}
-              rows={result.ok ? result.data.items : []}
-              total={result.ok ? result.data.total : 0}
-              query={query}
-              emptyAction={
-                <Link href={`/${storeId}/marketing/campaigns/new`}>
-                  <Button>Create the first campaign</Button>
-                </Link>
-              }
-              error={result.ok ? undefined : { status: result.status, error: result.error }}
-            />
+            {/* A filter that can't be used: only the refusal and Clear filters, no export, search, bulk or paging
+              that would act on the wider list (#1040 review). */}
+            {(query.invalidFilters ?? []).length > 0 ? (
+              <InvalidFiltersPanel
+                error={invalidFiltersFailure(query.invalidFilters ?? []).error}
+              />
+            ) : (
+              <>
+                <CampaignsTable
+                  storeId={storeId}
+                  canAdmin={canAdmin}
+                  rows={result.ok ? result.data.items : []}
+                  total={result.ok ? result.data.total : 0}
+                  query={query}
+                  emptyAction={
+                    <Link href={`/${storeId}/marketing/campaigns/new`}>
+                      <Button>Create the first campaign</Button>
+                    </Link>
+                  }
+                  error={result.ok ? undefined : { status: result.status, error: result.error }}
+                />
+              </>
+            )}
           </CardBody>
         </Card>
       </div>

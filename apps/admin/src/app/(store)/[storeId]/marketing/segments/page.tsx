@@ -1,4 +1,5 @@
 import { StoreSectionGuard } from '@/components/shell/section-guard';
+import { paramsFromRecord, readUnlessInvalid } from '@/lib/table/filter-rules';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import Link from 'next/link';
@@ -9,7 +10,12 @@ import { loadPrincipal } from '@/lib/principal';
 import { listSegments } from '../_api';
 import { MarketingNav } from '../section-nav';
 import { SegmentsTable } from './segments-table';
-import { SEGMENTS_TABLE_DEFAULTS, SEGMENT_FILTER_KEYS } from './segments-table.config';
+import {
+  SEGMENT_FILTER_KEYS,
+  SEGMENT_FILTER_RULES,
+  SEGMENTS_SORTABLE_COLUMNS,
+  SEGMENTS_TABLE_DEFAULTS,
+} from './segments-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,14 +29,20 @@ export default async function SegmentsPage({
   const { storeId } = await params;
   const raw = await searchParams;
 
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
 
-  const query = parseTableQuery(search, SEGMENT_FILTER_KEYS, SEGMENTS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    SEGMENT_FILTER_KEYS,
+    SEGMENTS_TABLE_DEFAULTS,
+    SEGMENTS_SORTABLE_COLUMNS,
+    SEGMENT_FILTER_RULES,
+  );
   const [result, principal] = await Promise.all([
-    listSegments(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () =>
+      listSegments(storeId, toContractQuery(query, { sortable: true })),
+    ),
     loadPrincipal(),
   ]);
   const canAdmin =

@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { InvalidFiltersPanel } from '@/components/states/state-panel';
+import { invalidFiltersFailure } from '@/lib/table/filter-rules';
 import { HqSectionGuard } from '@/components/shell/section-guard';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import {
@@ -48,7 +50,8 @@ export default async function FinancePage({
       (view.entity === null ? books.data.items[0] : undefined))
     : undefined;
   const scoped = entity === undefined ? null : { ...view, entity: entity.legal_entity_id };
-  const id = scoped?.entity ?? null;
+  // A filter that can't be used reads nothing at all (#1040 review): every tab below is a read narrowed by them.
+  const id = view.invalid.length > 0 ? null : (scoped?.entity ?? null);
   /*
    * The payout totals are read over the WHOLE matched set, not the page on screen (#870 item 2):
    * a figure labelled "all payouts matching these filters" has to mean it. `readPayoutTotals`
@@ -96,7 +99,17 @@ export default async function FinancePage({
                   Ignored (not valid): {view.ignored.join(', ')}.
                 </p>
               )}
-              {scoped !== null && entity !== undefined && (
+              {view.invalid.length > 0 && (
+                <InvalidFiltersPanel
+                  error={invalidFiltersFailure(view.invalid).error}
+                  // Clear filters keeps the books and the tab the person was on (#1040 re-review).
+                  clearHref={financeHref(
+                    { entity: entity?.legal_entity_id ?? null, tab: view.tab },
+                    {},
+                  )}
+                />
+              )}
+              {view.invalid.length === 0 && scoped !== null && entity !== undefined && (
                 <section aria-label={`${entity.name} books`} className="space-y-4">
                   <nav aria-label="Finance views" className="flex gap-2 text-sm">
                     {FINANCE_TABS.map((tab) => (

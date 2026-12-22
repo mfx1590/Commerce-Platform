@@ -36,7 +36,8 @@ import {
 } from '@/lib/marketing/segment-edit';
 import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk';
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
-import { CAMPAIGN_FILTER_KEYS } from './campaigns/campaigns-table.config';
+import { CAMPAIGN_FILTER_KEYS, CAMPAIGN_FILTER_RULES } from './campaigns/campaigns-table.config';
+import { SEGMENT_FILTER_RULES } from './segments/segments-table.config';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import { getStore, listCustomerGroups } from '@/lib/api/admin';
 import { getSegmentTemplate } from '@/app/(hq)/marketing/_api';
@@ -402,6 +403,7 @@ export async function bulkSegmentsAction(
     storeId,
     selection,
     filterKeys: [],
+    filterRules: SEGMENT_FILTER_RULES,
     idOf: (segment) => segment.id,
     labelOf: (segment) => segment.name,
     listPage: () => (page, limit) => listSegments(storeId, { page, limit }),
@@ -572,6 +574,7 @@ export async function bulkCampaignsAction(
     storeId,
     selection,
     filterKeys: CAMPAIGN_FILTER_KEYS,
+    filterRules: CAMPAIGN_FILTER_RULES,
     idOf: (campaign) => campaign.id,
     labelOf: (campaign) => campaign.name,
     listPage: (filters) => (page, limit) => listCampaigns(storeId, { ...filters, page, limit }),

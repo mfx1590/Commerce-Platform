@@ -1,4 +1,5 @@
 import type { TableQueryDefaults } from '@/lib/table/query-state';
+import type { FilterRules } from '@/lib/table/filter-rules';
 
 /** Plain module (no `'use client'`) — imported by the server page as well as the client table. */
 
@@ -11,6 +12,8 @@ export const PROMOTIONS_SORTABLE_COLUMNS = [
   'created_at',
 ] as const;
 export const PROMOTION_FILTER_KEYS = [] as const;
+/** `listPromotions` takes no filters. */
+export const PROMOTION_FILTER_RULES: FilterRules = {};
 export const PROMOTIONS_TABLE_DEFAULTS: TableQueryDefaults = { sort: 'created_at', order: 'desc' };
 
 export type PromotionTone = 'neutral' | 'success' | 'warning' | 'danger' | 'accent';

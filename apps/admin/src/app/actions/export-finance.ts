@@ -8,8 +8,10 @@ import { exportHqList, type CsvExport } from '@/lib/table/export-server';
 import {
   JOURNAL_CSV_HEADER,
   JOURNAL_FILTER_KEYS,
+  JOURNAL_FILTER_RULES,
   PAYOUT_CSV_HEADER,
   PAYOUT_FILTER_KEYS,
+  PAYOUT_FILTER_RULES,
 } from '@/lib/finance';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,6 +46,7 @@ export async function exportJournalLinesCsvAction(
     sectionId: 'finance',
     filters,
     filterKeys: JOURNAL_FILTER_KEYS,
+    filterRules: JOURNAL_FILTER_RULES,
     listPage: (query) => listJournalLines(legalEntityId, query),
     header: JOURNAL_CSV_HEADER,
     toRow: (line) => [
@@ -75,6 +78,7 @@ export async function exportPayoutsCsvAction(
     sectionId: 'finance',
     filters,
     filterKeys: PAYOUT_FILTER_KEYS,
+    filterRules: PAYOUT_FILTER_RULES,
     listPage: (query) => listPayouts(legalEntityId, query),
     header: PAYOUT_CSV_HEADER,
     toRow: (payout) => [

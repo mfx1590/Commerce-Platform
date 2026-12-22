@@ -8,10 +8,12 @@ import { DATA_KINDS, productDataGaps } from '@/lib/catalog/attributes';
 import {
   PRODUCTS_SORTABLE_COLUMNS,
   PRODUCT_FILTER_KEYS,
+  PRODUCT_FILTER_RULES,
 } from '@/app/(store)/[storeId]/catalog/products-table.config';
 import {
   ORDERS_SORTABLE_COLUMNS,
   ORDER_FILTER_KEYS,
+  ORDER_FILTER_RULES,
 } from '@/app/(store)/[storeId]/orders/orders-table.config';
 
 type Product = AdminComponents['Product'];
@@ -35,6 +37,7 @@ export async function exportProductsCsvAction(
     sectionId: 'catalog',
     filters,
     filterKeys: PRODUCT_FILTER_KEYS,
+    filterRules: PRODUCT_FILTER_RULES,
     sort,
     sortKeys: PRODUCTS_SORTABLE_COLUMNS,
     listPage: (query) => listProducts(storeId, query),
@@ -75,6 +78,7 @@ export async function exportOrdersCsvAction(
     sectionId: 'orders',
     filters,
     filterKeys: ORDER_FILTER_KEYS,
+    filterRules: ORDER_FILTER_RULES,
     sort,
     sortKeys: ORDERS_SORTABLE_COLUMNS,
     listPage: (query) => listOrders(storeId, query),

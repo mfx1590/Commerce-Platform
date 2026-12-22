@@ -7,6 +7,7 @@ import { exportHqList, type CsvExport } from '@/lib/table/export-server';
 import {
   STOCK_ITEM_CSV_HEADER,
   STOCK_ITEM_FILTER_KEYS,
+  STOCK_ITEM_FILTER_RULES,
 } from '@/app/(hq)/warehouse/stock-items.config';
 
 type StockItem = AdminComponents['StockItem'];
@@ -26,6 +27,7 @@ export async function exportStockItemsCsvAction(
     sectionId: 'warehouse',
     filters,
     filterKeys: STOCK_ITEM_FILTER_KEYS,
+    filterRules: STOCK_ITEM_FILTER_RULES,
     listPage: (query) => listStockItems(query),
     header: STOCK_ITEM_CSV_HEADER,
     toRow: (item) => [

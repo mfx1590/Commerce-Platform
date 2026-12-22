@@ -557,6 +557,25 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     the `redirect_uri` matched the registered one — the only simulated hop is the browser itself.
 
 ## In progress
+- **12-22 #1040 re-review (BLOCK, close) addressed:** `checkedQuery` (checked values downstream in bulk + exports;
+  every array named); Warehouse early-returns `RefusedSection` for items / item panel / cycle counts before any read
+  (`STOCK_MOVEMENT_` / `STOCK_RESERVATION_` / `CYCLE_COUNT_FILTER_RULES`); trim in `checkFilters`; Finance provider
+  lower-cased, Clear keeps entity+tab (`InvalidFiltersPanel clearHref`). Walked test over every rule of every list.
+  Gotcha: NEVER `git checkout -- <file>` to undo a mutation test: it reverts uncommitted work too. Back up to the
+  scratchpad and copy back.
+- **12-22 #1040 BLOCK addressed** (`admin/phase6-list-validation`, main merged in after #1011): a refused page renders
+  ONLY the refusal + Clear filters (page-level ternary around the CardBody content, plus `DataTable` returns the
+  panel for a query with `invalidFilters`; Warehouse hides PageSize + export). Repeated params: pages build params
+  with `paramsFromRecord` (keeps arrays), `parseTableQuery` names a key with `getAll().length > 1`, `checkFilters`
+  names arrays, `search-lists` names list/non-string body values. Inventory (`inventory.config.ts`) and pick lists
+  (`pick-lists.config.ts`) and HQ Finance (`JOURNAL_/PAYOUT_FILTER_RULES`; `FinanceView.invalid` stops every read,
+  `ignored` keeps only entity/page/limit) are in. Rule kinds `date`, `integer`; date-time calendar-checked.
+  `filterKeysOf` removed. Tests: `list-refusal-controls.test.tsx` (37). Gotcha: `searchOrdersAction(storeId, term,
+  request)` — term is the 2nd arg.
+- **12-22: sort and filter validation on every list** (`admin/phase6-list-validation`, after #1009). Rules in
+  `lib/table/filter-rules.ts`, the drift table in `test/list-params-drift.test.ts`. Merchandising rules exempt (no
+  API filters, #991). Next: the cancel dialog (#922) on window 1's `integration/core-preconditions` after its
+  commit 5, waiting for the manager's word. #1029 (vite) merged.
 - **12-22 #1011 (window 1's `integration/core-preconditions`):** my two commits there: the cancel reason code (#922,
   38bfd1be, pushed) and the per-currency refund limit + `shipping.services` gone (#969/#972). Worked on a LOCAL branch
   `admin/cancel-reason-local` cut from it, pushed with `git push origin HEAD:integration/core-preconditions`, never

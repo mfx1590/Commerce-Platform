@@ -1,11 +1,16 @@
 import Link from 'next/link';
+import { paramsFromRecord, readUnlessInvalid } from '@/lib/table/filter-rules';
 import { HqSectionGuard } from '@/components/shell/section-guard';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { listStores } from '@/lib/api/admin';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { StoresTable } from './stores-table';
-import { STORES_TABLE_DEFAULTS } from './stores-table.config';
+import {
+  STORES_FILTER_RULES,
+  STORES_SORTABLE_COLUMNS,
+  STORES_TABLE_DEFAULTS,
+} from './stores-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,15 +24,21 @@ export default async function StoresPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const raw = await searchParams;
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') params.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const params = paramsFromRecord(raw);
 
   // `listStores` (Admin API 0.2.0) takes page, limit, sort and order — no filters.
   // `created_at` desc is the contract's own default, so it is omitted from the URL.
-  const query = parseTableQuery(params, [], STORES_TABLE_DEFAULTS);
-  const result = await listStores(toContractQuery(query, { sortable: true }));
+  const query = parseTableQuery(
+    params,
+    [],
+    STORES_TABLE_DEFAULTS,
+    STORES_SORTABLE_COLUMNS,
+    STORES_FILTER_RULES,
+  );
+  const result = await readUnlessInvalid(query, () =>
+    listStores(toContractQuery(query, { sortable: true })),
+  );
 
   return (
     <HqSectionGuard id="stores">

@@ -7,7 +7,10 @@ import { orderCancelSchema } from '@/lib/forms/schemas';
 import { cancelledMessage } from '@/lib/orders/cancel-outcome';
 import { outcomeOf, type BulkReport, type BulkSelection, type RowOutcome } from '@/lib/table/bulk';
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
-import { ORDER_FILTER_KEYS } from '@/app/(store)/[storeId]/orders/orders-table.config';
+import {
+  ORDER_FILTER_KEYS,
+  ORDER_FILTER_RULES,
+} from '@/app/(store)/[storeId]/orders/orders-table.config';
 
 type OrderSummary = AdminComponents['OrderSummary'];
 
@@ -38,6 +41,7 @@ export async function bulkCancelOrdersAction(
     storeId,
     selection,
     filterKeys: ORDER_FILTER_KEYS,
+    filterRules: ORDER_FILTER_RULES,
     idOf: (order) => order.id,
     labelOf: (order) => `#${order.display_id}`,
     listPage: (filters) => (page, limit) => listOrders(storeId, { ...filters, page, limit }),

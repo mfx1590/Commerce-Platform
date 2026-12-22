@@ -1,10 +1,16 @@
 import { StoreSectionGuard } from '@/components/shell/section-guard';
+import { InvalidFiltersPanel } from '@/components/states/state-panel';
+import {
+  invalidFiltersFailure,
+  paramsFromRecord,
+  readUnlessInvalid,
+} from '@/lib/table/filter-rules';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { listFeeds } from '../_api';
 import { MarketingNav } from '../section-nav';
 import { FeedsTable } from './feeds-table';
-import { FEEDS_TABLE_DEFAULTS, FEED_FILTER_KEYS } from './feeds-table.config';
+import { FEED_FILTER_KEYS, FEED_FILTER_RULES, FEEDS_TABLE_DEFAULTS } from './feeds-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -18,13 +24,17 @@ export default async function FeedsPage({
   const { storeId } = await params;
   const raw = await searchParams;
 
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
 
-  const query = parseTableQuery(search, FEED_FILTER_KEYS, FEEDS_TABLE_DEFAULTS);
-  const result = await listFeeds(storeId, toContractQuery(query));
+  const query = parseTableQuery(
+    search,
+    FEED_FILTER_KEYS,
+    FEEDS_TABLE_DEFAULTS,
+    [],
+    FEED_FILTER_RULES,
+  );
+  const result = await readUnlessInvalid(query, () => listFeeds(storeId, toContractQuery(query)));
 
   return (
     <StoreSectionGuard storeId={storeId} id="marketing">
@@ -36,13 +46,23 @@ export default async function FeedsPage({
             description="What Google Merchant and Meta fetch. Publishing regenerates the file; the channel picks it up on its own schedule."
           />
           <CardBody>
-            <FeedsTable
-              storeId={storeId}
-              rows={result.ok ? result.data.items : []}
-              total={result.ok ? result.data.total : 0}
-              query={query}
-              error={result.ok ? undefined : { status: result.status, error: result.error }}
-            />
+            {/* A filter that can't be used: only the refusal and Clear filters, no export, search, bulk or paging
+              that would act on the wider list (#1040 review). */}
+            {(query.invalidFilters ?? []).length > 0 ? (
+              <InvalidFiltersPanel
+                error={invalidFiltersFailure(query.invalidFilters ?? []).error}
+              />
+            ) : (
+              <>
+                <FeedsTable
+                  storeId={storeId}
+                  rows={result.ok ? result.data.items : []}
+                  total={result.ok ? result.data.total : 0}
+                  query={query}
+                  error={result.ok ? undefined : { status: result.status, error: result.error }}
+                />
+              </>
+            )}
           </CardBody>
         </Card>
       </div>

@@ -7,6 +7,7 @@
  */
 import type { AccountingQuery, TrialBalance } from '../api/accounting-client';
 import type { PermissionRule } from '../permissions/rules';
+import { day, oneOf as ruleOneOf, text, uuid, type FilterRules } from '../table/filter-rules';
 
 /** Every accounting operation's `x-permission` (accounting.yaml): finance on organization:hq. */
 export const FINANCE_RULE: PermissionRule = { relation: 'finance', object: 'organization' };
@@ -75,6 +76,33 @@ export const JOURNAL_FILTER_KEYS = [
 ] as const;
 
 export const PAYOUT_FILTER_KEYS = ['from', 'to', 'status', 'provider'] as const;
+
+/** What each filter may hold: `listJournalLines`' parameter types in `accounting.yaml` (`list-params-drift`). */
+export const JOURNAL_FILTER_RULES: FilterRules = {
+  from: day(),
+  to: day(),
+  currency: text(),
+  journal: ruleOneOf(JOURNALS),
+  account_code: text(),
+  reference_type: ruleOneOf(REFERENCE_TYPES),
+  reference_id: uuid(),
+  source_event_id: uuid(),
+  erp: ruleOneOf(['posted', 'unposted']),
+};
+
+/** What each filter may hold: `listPayouts`' parameter types in `accounting.yaml`. */
+export const PAYOUT_FILTER_RULES: FilterRules = {
+  from: day(),
+  to: day(),
+  status: ruleOneOf(PAYOUT_STATUSES),
+  provider: text(),
+};
+
+/** Every key that narrows what Finance reads: one that can't be used stops the read (`FinanceView.invalid`). */
+const NARROWING_KEYS: ReadonlySet<string> = new Set([
+  ...JOURNAL_FILTER_KEYS,
+  ...PAYOUT_FILTER_KEYS,
+]);
 
 /**
  * The CSV columns. **Every row carries its own `currency` and there is no totals row**: that is how
@@ -155,8 +183,13 @@ export interface FinanceView {
   payouts: PayoutsQuery;
   /** `page` and the chosen page size for the parked events (ops tab). */
   parked: { page?: number; limit?: number };
-  /** What was typed but ignored, said on the page rather than silently dropped. */
+  /** What was typed but ignored, said on the page rather than silently dropped: only keys that cannot widen. */
   ignored: string[];
+  /**
+   * Filters that can't be used, a repeated one included. Leaving one out would show MORE than was asked for, so
+   * the page reads nothing while this is not empty (#1040 review).
+   */
+  invalid: string[];
 }
 
 /**
@@ -165,8 +198,19 @@ export interface FinanceView {
  */
 export function readFinanceView(params: Params): FinanceView {
   const ignored: string[] = [];
+  const invalid: string[] = [];
+  const reject = (key: string) => {
+    if (NARROWING_KEYS.has(key)) {
+      if (!invalid.includes(key)) invalid.push(key);
+    } else if (!ignored.includes(key)) ignored.push(key);
+  };
+  // `?journal=sales&journal=tax`: keeping the first would choose for the reader; it is named instead.
+  for (const key of NARROWING_KEYS) {
+    const value = params[key];
+    if (Array.isArray(value) && value.length > 1) reject(key);
+  }
   const keep = <T>(key: string, value: T | undefined): T | undefined => {
-    if (value === undefined && one(params, key) !== undefined) ignored.push(key);
+    if (value === undefined && one(params, key) !== undefined) reject(key);
     return value;
   };
   const entity = keep(
@@ -176,7 +220,7 @@ export function readFinanceView(params: Params): FinanceView {
   const from = keep('from', isoDate(one(params, 'from')));
   let to = keep('to', isoDate(one(params, 'to')));
   if (from !== undefined && to !== undefined && to < from) {
-    ignored.push('to');
+    reject('to');
     to = undefined;
   }
   const currency = keep(
@@ -225,10 +269,9 @@ export function readFinanceView(params: Params): FinanceView {
     if (value !== undefined) (journal as Record<string, unknown>)[key] = value;
   }
   const status = keep('status', oneOf(PAYOUT_STATUSES, one(params, 'status')));
-  const provider = keep(
-    'provider',
-    PROVIDER.test(one(params, 'provider') ?? '') ? one(params, 'provider') : undefined,
-  );
+  // A person types the provider: "Stripe" is stripe, the form the accounting service records (#1040 re-review).
+  const typedProvider = one(params, 'provider')?.toLowerCase();
+  const provider = keep('provider', PROVIDER.test(typedProvider ?? '') ? typedProvider : undefined);
   // Payouts declare no `currency`: it is never sent to listPayouts.
   const payouts: PayoutsQuery = {
     ...period,
@@ -247,6 +290,7 @@ export function readFinanceView(params: Params): FinanceView {
     payouts,
     parked: { ...(page ? { page } : {}), ...(limit ? { limit } : {}) },
     ignored,
+    invalid,
   };
 }
 

@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import type { AdminError } from '@/lib/api/admin-client';
 import { NOT_IMPLEMENTED } from '@/lib/api/not-implemented';
+import { INVALID_FILTERS } from '@/lib/table/filter-rules';
 import { RetryButton } from './retry-button';
 
 /**
@@ -226,6 +227,7 @@ export function NotImplementedPanel({ error }: { error: AdminError }) {
 
 export function RequestErrorPanel({ status, error }: { status: number; error: AdminError }) {
   if (error.code === NOT_IMPLEMENTED) return <NotImplementedPanel error={error} />;
+  if (error.code === INVALID_FILTERS) return <InvalidFiltersPanel error={error} />;
   const unreachable = status === 0;
   return (
     <StatePanel
@@ -237,6 +239,35 @@ export function RequestErrorPanel({ status, error }: { status: number; error: Ad
         {unreachable
           ? 'In Phase 1 this app talks to the Prism mock — start it with `pnpm mock`, then retry.'
           : 'This is usually temporary. If it keeps happening, the API is the place to look.'}
+      </p>
+    </StatePanel>
+  );
+}
+
+/**
+ * The admin read nothing because a filter in the address can't be used (`lib/table/filter-rules.ts`). Leaving
+ * the filter out would have shown more than was asked for, so the panel names it and offers a clean list.
+ */
+export function InvalidFiltersPanel({
+  error,
+  clearHref = '?',
+}: {
+  error: AdminError;
+  /** Where Clear filters goes: the bare list by default; a page with a section or a scope keeps it (Finance's entity and tab). */
+  clearHref?: string;
+}) {
+  return (
+    <StatePanel
+      title="These filters can't be used"
+      description={error.message}
+      action={
+        <Link href={clearHref}>
+          <Button variant="secondary">Clear filters</Button>
+        </Link>
+      }
+    >
+      <p className="text-muted text-sm">
+        A link or a bookmark may hold a value this list doesn&rsquo;t take. Nothing was read.
       </p>
     </StatePanel>
   );
@@ -266,6 +297,7 @@ export function ApiStatePanel({
   hint?: string;
 }) {
   if (error.code === NOT_IMPLEMENTED) return <NotImplementedPanel error={error} />;
+  if (error.code === INVALID_FILTERS) return <InvalidFiltersPanel error={error} />;
   if (status === 401) return <UnauthorizedPanel />;
   if (status === 403) {
     return <ForbiddenPanel error={error} {...(hint === undefined ? {} : { hint })} />;

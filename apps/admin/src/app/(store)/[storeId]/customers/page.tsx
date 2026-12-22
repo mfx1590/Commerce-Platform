@@ -1,5 +1,10 @@
 import { StoreSectionGuard } from '@/components/shell/section-guard';
-import { EmptyPanel } from '@/components/states/state-panel';
+import {
+  invalidFiltersFailure,
+  paramsFromRecord,
+  readUnlessInvalid,
+} from '@/lib/table/filter-rules';
+import { EmptyPanel, InvalidFiltersPanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { SelectFilter } from '@/components/table/url-filters';
 import { listCustomerGroups, listCustomers, listPriceLists } from '@/lib/api/admin';
@@ -8,7 +13,12 @@ import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { mayAdministerCustomer } from '@/lib/customers/permissions';
 import { loadPrincipal } from '@/lib/principal';
 import { CustomersTable } from './customers-table';
-import { CUSTOMERS_TABLE_DEFAULTS, CUSTOMER_URL_FILTER_KEYS } from './customers-table.config';
+import {
+  CUSTOMER_FILTER_RULES,
+  CUSTOMER_URL_FILTER_KEYS,
+  CUSTOMERS_SORTABLE_COLUMNS,
+  CUSTOMERS_TABLE_DEFAULTS,
+} from './customers-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,13 +47,17 @@ export default async function CustomersPage({
   const { storeId } = await params;
   const raw = await searchParams;
 
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
 
   // `CUSTOMER_URL_FILTER_KEYS` is #946's: the search term is never one of them (it stays in memory).
-  const query = parseTableQuery(search, CUSTOMER_URL_FILTER_KEYS, CUSTOMERS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    CUSTOMER_URL_FILTER_KEYS,
+    CUSTOMERS_TABLE_DEFAULTS,
+    CUSTOMERS_SORTABLE_COLUMNS,
+    CUSTOMER_FILTER_RULES,
+  );
   /*
    * `listPriceLists` is read for one sentence in the bulk confirmation: a group that a price list
    * is scoped to changes what those customers PAY, and that belongs in the question rather than in
@@ -51,7 +65,9 @@ export default async function CustomersPage({
    * not fatal — the dialog simply says less.
    */
   const [result, groups, principal, priceLists] = await Promise.all([
-    listCustomers(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () =>
+      listCustomers(storeId, toContractQuery(query, { sortable: true })),
+    ),
     listCustomerGroups(storeId),
     loadPrincipal(),
     listPriceLists(storeId),
@@ -81,38 +97,46 @@ export default async function CustomersPage({
           description="Personal data — visible because your relation is support or above. Nothing here is logged."
         />
         <CardBody className="space-y-3">
-          <div className="flex flex-wrap items-end gap-3">
-            <SelectFilter
-              query={query}
-              defaults={CUSTOMERS_TABLE_DEFAULTS}
-              filterKey="group_id"
-              label="Group"
-              anyLabel="Any group"
-              options={groupOptions}
-            />
-            {!groups.ok && (
-              <p role="note" className="text-muted text-xs">
-                The group list could not be read ({groups.status}), so the picker is empty. A
-                `group_id` already in the address still filters.
-              </p>
-            )}
-          </div>
-          <CustomersTable
-            canAssignGroup={canAssignGroup}
-            groupsWithPriceList={groupsWithPriceList}
-            storeId={storeId}
-            groupNames={groupNames}
-            rows={result.ok ? forCustomerRows(result.data.items) : []}
-            total={result.ok ? result.data.total : 0}
-            query={query}
-            emptyState={
-              <EmptyPanel
-                title="No customers yet"
-                description="Customers appear here when they check out or register on the storefront."
+          {/* A filter that can't be used: only the refusal and Clear filters, no export, search, bulk or paging
+              that would act on the wider list (#1040 review). */}
+          {(query.invalidFilters ?? []).length > 0 ? (
+            <InvalidFiltersPanel error={invalidFiltersFailure(query.invalidFilters ?? []).error} />
+          ) : (
+            <>
+              <div className="flex flex-wrap items-end gap-3">
+                <SelectFilter
+                  query={query}
+                  defaults={CUSTOMERS_TABLE_DEFAULTS}
+                  filterKey="group_id"
+                  label="Group"
+                  anyLabel="Any group"
+                  options={groupOptions}
+                />
+                {!groups.ok && (
+                  <p role="note" className="text-muted text-xs">
+                    The group list could not be read ({groups.status}), so the picker is empty. A
+                    `group_id` already in the address still filters.
+                  </p>
+                )}
+              </div>
+              <CustomersTable
+                canAssignGroup={canAssignGroup}
+                groupsWithPriceList={groupsWithPriceList}
+                storeId={storeId}
+                groupNames={groupNames}
+                rows={result.ok ? forCustomerRows(result.data.items) : []}
+                total={result.ok ? result.data.total : 0}
+                query={query}
+                emptyState={
+                  <EmptyPanel
+                    title="No customers yet"
+                    description="Customers appear here when they check out or register on the storefront."
+                  />
+                }
+                error={result.ok ? undefined : { status: result.status, error: result.error }}
               />
-            }
-            error={result.ok ? undefined : { status: result.status, error: result.error }}
-          />
+            </>
+          )}
         </CardBody>
       </Card>
     </StoreSectionGuard>

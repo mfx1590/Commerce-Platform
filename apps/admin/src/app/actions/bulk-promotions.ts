@@ -5,7 +5,10 @@ import type { AdminComponents } from '@/lib/api/admin-client';
 import type { ActionResult } from '@/lib/forms/action-result';
 import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk';
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
-import { PROMOTION_FILTER_KEYS } from '@/app/(store)/[storeId]/promotions/promotions-table.config';
+import {
+  PROMOTION_FILTER_KEYS,
+  PROMOTION_FILTER_RULES,
+} from '@/app/(store)/[storeId]/promotions/promotions-table.config';
 // `windowNote` is synchronous, and every export of a 'use server' module must be an async
 // function, so it lives in a pure module: `next build` refuses it here even though tsc and the
 // unit tests do not.
@@ -58,6 +61,7 @@ export async function bulkSetPromotionStatusAction(
     storeId,
     selection,
     filterKeys: PROMOTION_FILTER_KEYS,
+    filterRules: PROMOTION_FILTER_RULES,
     idOf: (promotion) => promotion.id,
     labelOf: (promotion) => labelOf(promotion),
     listPage: (filters) => (page, limit) => listPromotions(storeId, { ...filters, page, limit }),

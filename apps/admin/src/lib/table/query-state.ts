@@ -9,6 +9,8 @@
  * Pure: no `next/*`, no I/O.
  */
 
+import { checkFilters, type FilterRules } from './filter-rules';
+
 export type SortOrder = 'asc' | 'desc';
 
 export interface TableQuery {
@@ -18,6 +20,11 @@ export interface TableQuery {
   order: SortOrder;
   /** Contract filter parameters (`q`, `status`, `category_id`, …), already narrowed to strings. */
   filters: Readonly<Record<string, string>>;
+  /**
+   * Filters given in the address that can't be used, when the caller passed their rules. The page must then
+   * read nothing and name them (`filter-rules.ts`): dropping one would widen the result.
+   */
+  invalidFilters?: readonly string[];
 }
 
 export const DEFAULT_LIMIT = 20;
@@ -33,6 +40,8 @@ export interface TableQueryDefaults {
 /** A minimal read-only view of URLSearchParams, so tests need no DOM. */
 export interface ReadableParams {
   get: (name: string) => string | null;
+  /** Every value of a key; when present, a filter given more than once is named invalid (it would widen). */
+  getAll?: (name: string) => string[];
 }
 
 function positiveInt(raw: string | null, fallback: number, max?: number): number {
@@ -56,14 +65,39 @@ export function parseTableQuery(
    * Optional on purpose: every existing caller behaves exactly as before until it passes one.
    */
   sortable?: readonly string[],
+  /**
+   * The rules of the operation's filters (`filter-rules.ts`). Given, a value that breaks its rule is left out
+   * of `filters` and named in `invalidFilters`, and only keys of `filterKeys` are read either way.
+   */
+  rules?: FilterRules,
 ): TableQuery {
-  const filters: Record<string, string> = {};
+  const raw: Record<string, string | string[]> = {};
   for (const key of filterKeys) {
+    const all = params.getAll?.(key) ?? [];
+    if (rules !== undefined && all.length > 1) {
+      raw[key] = all;
+      continue;
+    }
     const value = params.get(key);
     if (value !== null && value !== '') {
-      filters[key] = value;
+      raw[key] = value;
     }
   }
+  const checked =
+    rules === undefined
+      ? {
+          filters: Object.fromEntries(
+            Object.entries(raw).filter(
+              (entry): entry is [string, string] => typeof entry[1] === 'string',
+            ),
+          ),
+          invalid: [] as string[],
+        }
+      : checkFilters(
+          raw,
+          Object.fromEntries(Object.entries(rules).filter(([key]) => filterKeys.includes(key))),
+        );
+  const filters = checked.filters;
 
   const rawOrder = params.get('order');
   const rawSort = params.get('sort');
@@ -78,6 +112,7 @@ export function parseTableQuery(
     sort,
     order: rawOrder === 'asc' || rawOrder === 'desc' ? rawOrder : (defaults.order ?? 'desc'),
     filters,
+    ...(rules === undefined ? {} : { invalidFilters: checked.invalid }),
   };
 }
 

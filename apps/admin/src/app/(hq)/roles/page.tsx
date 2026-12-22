@@ -1,4 +1,5 @@
 import { HqSectionGuard } from '@/components/shell/section-guard';
+import { paramsFromRecord, readUnlessInvalid } from '@/lib/table/filter-rules';
 import { isServiceAccount } from '@/lib/roles';
 import { mayManageRoles } from '@/lib/roles/gate';
 import { forStaffUserRows } from '@/lib/roles/user-row';
@@ -9,9 +10,10 @@ import { listAuditLog, listStores, listUserRoles, listUsers } from '@/lib/api/ad
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { StaffUsersTable } from './users-table';
 import {
+  USER_FILTER_RULES,
+  USER_URL_FILTER_KEYS,
   USERS_SORTABLE_COLUMNS,
   USERS_TABLE_DEFAULTS,
-  USER_URL_FILTER_KEYS,
 } from './users-table.config';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import { loadPrincipal } from '@/lib/principal';
@@ -78,19 +80,18 @@ export default async function RolesPage({
    * `searchStaffUsersAction` (POST), and `?user=` is not a filter — it is carried by `keepParams`
    * and never sent to the API.
    */
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
   const query = parseTableQuery(
     search,
     USER_URL_FILTER_KEYS,
     USERS_TABLE_DEFAULTS,
     USERS_SORTABLE_COLUMNS,
+    USER_FILTER_RULES,
   );
 
   const [users, stores] = await Promise.all([
-    listUsers(toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () => listUsers(toContractQuery(query, { sortable: true }))),
     listStores({ limit: 100 }),
   ]);
   const storeOptions: StoreOption[] = stores.ok

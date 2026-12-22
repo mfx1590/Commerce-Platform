@@ -2191,6 +2191,43 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - No sort: `listStockItems` takes no `sort` parameter, so the list offers none rather than inventing
   an order the operation cannot honour.
 
+### Fixed — #870 item 2: sort and filter values are checked on every list
+
+- **Sort:** every list passes the columns its operation sorts by; an unknown sort falls back to the default. The
+  customers and orders searches (POST) did not check the sort in their request body; they do now.
+- **Filters:** each value is checked against its contract type before the API is called. A bad one is named on screen
+  ("These filters can't be used", with Clear filters) and nothing is read.
+- **On every path, with the same rules:** the page, the POST search, bulk "all matching" and the CSV export each refuse
+  the same bad filter before any read.
+- **HQ › Warehouse:** a store filter that wasn't an id was dropped, which listed every store's items. Now it is named
+  and nothing is read.
+- Tests: `list-params-drift` (new) pins every list's sortable columns, filters and filter types to `admin-api.yaml`
+  and fails on a list that skips the checks; `list-validation` (new) refuses the same bad filter on each path. `js-yaml`
+  (5.5.0, already in the lockfile through `@platform/contracts`) is a dev dependency of the admin for the drift test.
+- **#1040 review: a refused page offers Clear filters and nothing else.** Export, search, bulk, page-size and paging
+  controls used to stay on screen and act on the list WITHOUT the refused filter (`/orders?status=shipped` exported
+  every order). The pages render the refusal only, and `DataTable` does the same if a refused query reaches it.
+  HQ › Warehouse hides its page size and export while a filter is refused.
+- **A filter given twice is named**, not dropped and not narrowed to the first value (`?status=draft&status=published`
+  widened the list): on the pages, in the warehouse, and in the POST searches, which also name a non-string value.
+- **Store Inventory and pick lists are checked too:** a bad `warehouse_id` or `below_available` used to be dropped
+  (every warehouse listed); pick lists forwarded raw values. **HQ › Finance** read the wider ledger under an
+  "Ignored" note; a bad or repeated journal or payout filter now stops the read and is named.
+- New rule kinds `date` (a calendar day) and `integer`; a date-time on a day that doesn't exist (`2026-02-30T…`) is
+  refused. The drift table covers inventory, pick lists and the two Accounting lists, and fails on a list page that
+  doesn't read through `readUnlessInvalid`. Tests: `list-refusal-controls` (new) checks the rendered pages.
+- **#1040 re-review:** the server paths (bulk "all matching" and both CSV exports) send the CHECKED values
+  (`checkedQuery`), never the raw input. A one-item list used to pass the check and then be dropped, which exported
+  every order. Every list value is named, an empty one included, and so is one in the POST search body.
+- **HQ › Warehouse** refuses before any read, on the stock items, the item panel (its `warehouse_id` and
+  reservation `status`) and the cycle counts (`warehouse_id`, `stock_item_id`, `status`). No panel and no links
+  that drop the refused filter; Clear filters stays on the tab. An unknown status is now named, not dropped or
+  turned into "open".
+- What a person types is trimmed before the check ("5 " in Available below is 5). Finance's provider is matched
+  without case ("Stripe" is stripe), and its Clear filters keeps the books and the tab.
+- Tests: `list-refusal-controls` walks every rule of every checked list (a bad value and a repeat for each) and
+  asserts nothing is read; the drift table has rows for the cycle counts and the item panel's two lists.
+
 ### Added — #995: an accessibility gate for the admin (axe, WCAG 2.1 AA)
 
 `e2e/a11y.spec.ts`, modelled on `apps/storefronts/brand-a/e2e/a11y.spec.ts` (#140) — the admin had

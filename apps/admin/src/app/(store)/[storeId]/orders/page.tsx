@@ -1,7 +1,12 @@
 import Link from 'next/link';
+import {
+  invalidFiltersFailure,
+  paramsFromRecord,
+  readUnlessInvalid,
+} from '@/lib/table/filter-rules';
 import { DateRangeFilter } from '@/components/table/url-filters';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
-import { EmptyPanel } from '@/components/states/state-panel';
+import { EmptyPanel, InvalidFiltersPanel } from '@/components/states/state-panel';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { getStore, listOrders } from '@/lib/api/admin';
@@ -11,7 +16,12 @@ import { loadPrincipal } from '@/lib/principal';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { OrderFilters } from './order-filters';
 import { OrdersTable } from './orders-table';
-import { ORDERS_TABLE_DEFAULTS, ORDER_URL_FILTER_KEYS } from './orders-table.config';
+import {
+  ORDER_FILTER_RULES,
+  ORDER_URL_FILTER_KEYS,
+  ORDERS_SORTABLE_COLUMNS,
+  ORDERS_TABLE_DEFAULTS,
+} from './orders-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -30,14 +40,18 @@ export default async function OrdersPage({
   const { storeId } = await params;
   const raw = await searchParams;
 
-  const search = new URLSearchParams();
-  for (const [key, value] of Object.entries(raw)) {
-    if (typeof value === 'string') search.set(key, value);
-  }
+  // Every value kept: a filter given twice is named, not dropped (#1040 review).
+  const search = paramsFromRecord(raw);
 
-  const query = parseTableQuery(search, ORDER_URL_FILTER_KEYS, ORDERS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    ORDER_URL_FILTER_KEYS,
+    ORDERS_TABLE_DEFAULTS,
+    ORDERS_SORTABLE_COLUMNS,
+    ORDER_FILTER_RULES,
+  );
   const [result, store, principal] = await Promise.all([
-    listOrders(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () => listOrders(storeId, toContractQuery(query, { sortable: true }))),
     getStore(storeId),
     loadPrincipal(),
   ]);
@@ -64,47 +78,55 @@ export default async function OrdersPage({
             : {})}
         />
         <CardBody className="space-y-3">
-          {query.filters['customer_id'] !== undefined && (
-            <p
-              role="note"
-              className="border-line flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
-            >
-              <span>Showing one customer&rsquo;s orders.</span>
-              <Link
-                href={`/${storeId}/customers/${query.filters['customer_id']}`}
-                className="text-accent hover:underline"
-              >
-                Open the customer
-              </Link>
-              <Link href={`/${storeId}/orders`} className="text-accent hover:underline">
-                Show all orders
-              </Link>
-            </p>
-          )}
-          <OrderFilters query={query} />
-          <DateRangeFilter
-            query={query}
-            defaults={ORDERS_TABLE_DEFAULTS}
-            fromKey="placed_from"
-            toKey="placed_to"
-            label="Placed"
-          />
-          <OrdersTable
-            storeId={storeId}
-            locale={locale}
-            rows={result.ok ? forOrderRows(result.data.items) : []}
-            total={result.ok ? result.data.total : 0}
-            query={query}
-            emptyState={
-              <EmptyPanel
-                title="No orders yet"
-                description="Orders appear here the moment a checkout completes on the storefront."
+          {/* A filter that can't be used: only the refusal and Clear filters, no export, search, bulk or paging
+              that would act on the wider list (#1040 review). */}
+          {(query.invalidFilters ?? []).length > 0 ? (
+            <InvalidFiltersPanel error={invalidFiltersFailure(query.invalidFilters ?? []).error} />
+          ) : (
+            <>
+              {query.filters['customer_id'] !== undefined && (
+                <p
+                  role="note"
+                  className="border-line flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm"
+                >
+                  <span>Showing one customer&rsquo;s orders.</span>
+                  <Link
+                    href={`/${storeId}/customers/${query.filters['customer_id']}`}
+                    className="text-accent hover:underline"
+                  >
+                    Open the customer
+                  </Link>
+                  <Link href={`/${storeId}/orders`} className="text-accent hover:underline">
+                    Show all orders
+                  </Link>
+                </p>
+              )}
+              <OrderFilters query={query} />
+              <DateRangeFilter
+                query={query}
+                defaults={ORDERS_TABLE_DEFAULTS}
+                fromKey="placed_from"
+                toKey="placed_to"
+                label="Placed"
               />
-            }
-            error={result.ok ? undefined : { status: result.status, error: result.error }}
-            canCancel={access?.canEditOrder ?? false}
-            canCapture={access?.canCapture ?? false}
-          />
+              <OrdersTable
+                storeId={storeId}
+                locale={locale}
+                rows={result.ok ? forOrderRows(result.data.items) : []}
+                total={result.ok ? result.data.total : 0}
+                query={query}
+                emptyState={
+                  <EmptyPanel
+                    title="No orders yet"
+                    description="Orders appear here the moment a checkout completes on the storefront."
+                  />
+                }
+                error={result.ok ? undefined : { status: result.status, error: result.error }}
+                canCancel={access?.canEditOrder ?? false}
+                canCapture={access?.canCapture ?? false}
+              />
+            </>
+          )}
         </CardBody>
       </Card>
     </StoreSectionGuard>

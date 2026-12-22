@@ -5,6 +5,7 @@ import { actionError, type ActionResult } from '../forms/action-result';
 import { mapServerError } from '../forms/server-errors';
 import { refusalFor, refuseUnlessPermitted, type GuardedOperation } from '../permissions/guard';
 import { loadPrincipal } from '../principal';
+import { checkedQuery, invalidFiltersMessage, type FilterRules } from './filter-rules';
 import {
   resolveSelection,
   runBulk,
@@ -29,6 +30,7 @@ export async function runStoreBulkAction<T>({
   storeId,
   selection,
   filterKeys,
+  filterRules,
   idOf,
   labelOf,
   listPage,
@@ -40,6 +42,11 @@ export async function runStoreBulkAction<T>({
   selection: BulkSelection;
   /** The filters the table offers; anything else in the request is dropped. */
   filterKeys: readonly string[];
+  /**
+   * What each filter may hold. Given, an "all matching" selection with a filter that breaks its rule is refused,
+   * before any read: dropping the filter would act on MORE rows than the person chose.
+   */
+  filterRules?: FilterRules;
   idOf: (row: T) => string;
   /** The row's name on screen, when the list read gave the row. */
   labelOf: (row: T) => string;
@@ -57,15 +64,25 @@ export async function runStoreBulkAction<T>({
     return actionError(mapServerError({ status: principal.status, error: principal.error }));
   }
 
+  let checked: Record<string, string> | null = null;
+  if (selection.mode === 'all-matching' && filterRules !== undefined) {
+    const result = checkedQuery(selection.filters, filterKeys, filterRules);
+    if (result.invalid.length > 0) {
+      return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(result.invalid) });
+    }
+    // The CHECKED values go downstream, never the raw input (#1040 re-review).
+    checked = result.filters;
+  }
   const allowed = new Set(filterKeys);
   const filters =
-    selection.mode === 'all-matching'
-      ? Object.fromEntries(
+    selection.mode !== 'all-matching'
+      ? {}
+      : (checked ??
+        Object.fromEntries(
           Object.entries(selection.filters).filter(
             ([key, value]) => allowed.has(key) && typeof value === 'string',
           ),
-        )
-      : {};
+        ));
   const resolved = await resolveSelection<T>(
     selection.mode === 'all-matching' ? { ...selection, filters } : selection,
     idOf,

@@ -6,6 +6,7 @@ import { visibleHqSections, visibleStoreSections } from '../nav/navigation';
 import { HQ_SECTIONS, STORE_SECTIONS } from '../nav/sections';
 import { loadPrincipal } from '../principal';
 import { EXPORT_CAP, toCsv, type CsvCell } from './csv';
+import { checkedQuery, invalidFiltersMessage, type FilterRules } from './filter-rules';
 
 export { EXPORT_CAP };
 
@@ -98,6 +99,7 @@ export async function exportStoreList<T>({
   sectionId,
   filters,
   filterKeys,
+  filterRules,
   sort,
   sortKeys,
   listPage,
@@ -108,6 +110,8 @@ export async function exportStoreList<T>({
   sectionId: string;
   filters: Record<string, string>;
   filterKeys: readonly string[];
+  /** What each filter may hold: a value that breaks its rule refuses the export, before any read. */
+  filterRules: FilterRules;
   sort: { sort: string | null; order: 'asc' | 'desc' };
   sortKeys: readonly string[];
   listPage: (query: Record<string, string | number>) => Promise<Page<T>>;
@@ -117,10 +121,14 @@ export async function exportStoreList<T>({
   const refused = await refuseUnlessSection(storeId, sectionId);
   if (refused !== null) return refused;
 
-  const allowed = new Set(filterKeys);
-  const query: Record<string, string | number> = Object.fromEntries(
-    Object.entries(filters).filter(([key, value]) => allowed.has(key) && typeof value === 'string'),
-  );
+  // A file that silently left a filter out would hold MORE than the list on screen.
+  // The CHECKED values go downstream, never the raw input: a one-item array passed the check and was then
+  // dropped, which exported every row (#1040 re-review).
+  const checked = checkedQuery(filters, filterKeys, filterRules);
+  if (checked.invalid.length > 0) {
+    return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(checked.invalid) });
+  }
+  const query: Record<string, string | number> = { ...checked.filters };
   if (sort.sort !== null && sortKeys.includes(sort.sort)) {
     query['sort'] = sort.sort;
     query['order'] = sort.order === 'asc' ? 'asc' : 'desc';
@@ -164,6 +172,7 @@ export async function exportHqList<T>({
   sectionId,
   filters,
   filterKeys,
+  filterRules,
   listPage,
   header,
   toRow,
@@ -171,6 +180,8 @@ export async function exportHqList<T>({
   sectionId: string;
   filters: Record<string, string>;
   filterKeys: readonly string[];
+  /** What each filter may hold: a value that breaks its rule refuses the export, before any read. */
+  filterRules: FilterRules;
   listPage: (query: Record<string, string | number>) => Promise<Page<T>>;
   header: readonly string[];
   toRow: (row: T) => readonly CsvCell[];
@@ -178,10 +189,14 @@ export async function exportHqList<T>({
   const refused = await refuseUnlessHqSection(sectionId);
   if (refused !== null) return refused;
 
-  const allowed = new Set(filterKeys);
-  const query: Record<string, string | number> = Object.fromEntries(
-    Object.entries(filters).filter(([key, value]) => allowed.has(key) && typeof value === 'string'),
-  );
+  // A file that silently left a filter out would hold MORE than the list on screen.
+  // The CHECKED values go downstream, never the raw input: a one-item array passed the check and was then
+  // dropped, which exported every row (#1040 re-review).
+  const checked = checkedQuery(filters, filterKeys, filterRules);
+  if (checked.invalid.length > 0) {
+    return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(checked.invalid) });
+  }
+  const query: Record<string, string | number> = { ...checked.filters };
 
   const rows: T[] = [];
   let total = 0;
