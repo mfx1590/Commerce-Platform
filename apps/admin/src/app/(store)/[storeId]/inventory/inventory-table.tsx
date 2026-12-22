@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { Badge } from '@/components/ui/badge';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import { inventoryRowKey } from '@/lib/warehouse';
@@ -25,7 +26,7 @@ export function InventoryTable({
 }) {
   if (rows.length === 0) return <p className="text-muted text-sm">No inventory rows match.</p>;
   return (
-    <div className="overflow-x-auto">
+    <ScrollRegion label="Inventory levels">
       <table className="w-full text-sm" aria-label="Inventory levels">
         <thead className="text-muted text-left text-xs">
           <tr>
@@ -72,6 +73,6 @@ export function InventoryTable({
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
   );
 }

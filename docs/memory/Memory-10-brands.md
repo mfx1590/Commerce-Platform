@@ -607,6 +607,206 @@ clean. `useSearchParams` in `DataTable` needs **no Suspense boundary**: every ad
 pages. Do not push to it again until the verdict.
 
 
+## Done — axe follow-up: ScrollRegion for the other thirteen wrappers (2026-12-22)
+
+Stacked on `integration/admin-e2e-axe` (#1034 approved, waiting on its first CI run) because the
+component touches the same files.
+
+`src/components/ui/scroll-region.tsx` is now the only place `overflow-x-auto` is written; eleven
+wrappers converted; `test/scroll-regions.test.ts` fails on a raw one anywhere in `src/**`.
+
+### The question the manager asked, answered with evidence rather than agreement
+
+They asked to keep the extra tab stop out of regions whose content is already keyboard-reachable.
+**No call site can promise that**, and I said so instead of guessing:
+
+- the order lines table **does** hold buttons and inputs — and axe flagged it anyway, because the
+  scanned order was not editable so none of them rendered. Conditional focusables are the norm here:
+  row links need rows, sortable headers need sortable columns, row actions need a permitted
+  principal;
+- a focusable child does not make the **scroll** operable (WCAG 2.1.1). axe exempts that case to
+  avoid false positives, not because it serves anybody.
+
+So: every region gets the stop, one per table, which is what GOV.UK and most systems do. Offered to
+add the carve-out if they still want it after that.
+
+### Ownership, respected rather than assumed
+
+`(hq)/bi/_v2`'s three tables have the same gap and are **window 12's** — filed as **#1036** rather
+than edited, with the exemption listed in the source test by exact path and the issue named in it,
+so a NEW raw wrapper under `_v2` fails today. **#1037** is the REQUEST for window 3: the palette
+matrix (text tones on their own tint) for `packages/ui` and the starter, with the admin's test as a
+worked example.
+
+### Gotcha that cost me a conversion
+
+`git checkout -- <file>` to undo a mutation check **reverted the uncommitted conversion too** — the
+file went back to its committed state, which still had the raw wrapper, and the full suite then
+failed the test I had just written. Use a backup copy for mutation checks on files with uncommitted
+work; `git checkout` is only safe when the work is already committed.
+
+## Done — axe PR 1, and it found two real AA failures (2026-12-22)
+
+Docker came up (the owner started it; the manager said so), so the six-state walk **ran here** —
+and failed on its first run, which is the whole argument for the gate.
+
+**Found, both on the order detail, both serious, both ours:**
+
+1. `--color-danger` **failed AA**. `globals.css` said "critical on surface 4.8:1" — true of plain
+   text on `surface` and of nothing else. A `Badge` paints `bg-danger/10` behind its own text, so
+   the real background is that wash over the surface: 10% critical over surface is **#282029**,
+   where #e0566b comes to **4.29:1**. axe reported exactly that pair. Measuring the whole matrix by
+   hand then found a case the gate never reached: **4.37:1 as plain text on `surface-2`**, under the
+   threshold with nothing blended. Now **#e56f81** — worst case 4.65:1 (its own wash over
+   surface-2), 5.3:1 plain there, 5.78:1 on surface.
+2. `scrollable-region-focusable` on the order lines' `overflow-x-auto` wrapper: a sideways-scrolling
+   region nobody could reach without a pointer. `tabIndex={0}` + `role="region"` + a name.
+
+States 1, 2, 5 and 6 (list at rest, list with rows ticked, refusal panel, form with errors) were
+**clean** — so this was two defects, not a pile, and the fix-now policy applied rather than the
+suppression list. The list is still empty.
+
+**Also added `test/palette-contrast.test.ts`**: every text tone × every surface, plain and under a
+10% wash of itself, tokens parsed out of `globals.css` so the test cannot drift from the stylesheet.
+19 cases, milliseconds, no browser. Reverting the token reddens two of them. Brand A makes the same
+pair (unit palette test + e2e scan) for the same reason.
+
+### Lessons worth keeping
+
+- **A measured-contrast comment is not a measurement.** One number against one of six backgrounds
+  stood in for a matrix for months. Where a design system writes ratios down, check the matrix.
+- **A tone's own tint is part of its background.** `bg-X/10 text-X` is the standard badge recipe
+  here, so every tone needs checking against a wash of itself — that is the case nobody measures.
+- The spec collects violations across **all** states and asserts once at the end: a scan that threw
+  where it stood reported one bad state and hid the other five.
+
+### Local cost, measured
+
+Whole file (both tests) **1m32s**; the no-browser test alone **~1m18s**, which is `next build` plus
+Prism. So the six-state walk itself is **≈14 s** — one Keycloak sign-in and six `analyze()` calls.
+Approximate (two runs, different caches), and stated as such; the CI job delta goes in the PR body
+once the branch run lands.
+
+## In progress — axe PR 1, the admin's six states (2026-12-22)
+
+Branch `integration/admin-e2e-axe`, main merged. Plan approved exactly as written; built as
+planned. `apps/admin/e2e/a11y.spec.ts` + `@axe-core/playwright` in apps/admin's devDeps.
+
+### What I could and could not verify locally
+
+- `pnpm lint`, `pnpm --filter @platform/admin typecheck`, `format:check`: green.
+- `npx playwright test --list` loads the file and lists both tests, so the imports, the config
+  wiring and the syntax are real.
+- **The pinned-suppression test passes under the real runner** (1.3 min: the config builds the app
+  and boots Prism; that test needs no browser steps). No client-manifest error locally, for what
+  that is worth against #1017's CI failure.
+- **The six-state walk could NOT be run here: Docker is not running**, so Keycloak is down, and the
+  admin journeys sign in against the real realm. Starting the shared stack unasked is the
+  intervention my own rule says to get an OK for first, and a 16-day pause is not the moment to
+  assume. So CI is the first run of the scan itself — **pushed to the branch with no PR open**,
+  which costs a CI run and blocks nobody. The PR goes up once that run is green, with the measured
+  job delta in its body.
+
+### Selectors, all taken from journeys that already pass on Prism
+
+Catalog table "Products" (`store-admin.spec.ts:68`); `Select row …` checkbox + the bar's own
+`Clear` button; order `#1000` detail (`:189`); the refund confirm, opened and deliberately left
+unanswered (`:242` — that test is skipped only in core mode, so it is Prism-reachable); `/roles`
+refusal (`hq-roles.spec.ts:15`); the promotion form's "Enter a percentage" (`:322`). On Prism
+`/admin/me` is always the store-admin example, so every state is one a store admin can reach.
+
+## In progress — axe in the e2e journeys (#995 item), PLANNED 2026-12-06, no code yet
+
+Branch `integration/admin-e2e-axe` from main. **Plan commit only**; the manager OKs before code.
+
+### First, a correction to my own #995 audit line
+
+I wrote that axe-core is "used in two unit tests and **zero** e2e specs". The unit half is right;
+the e2e half is wrong. **`apps/storefronts/brand-a/e2e/a11y.spec.ts` already exists** (#140) and it
+is the best version of this in the repo: nine public pages × WCAG 2.1 A/AA tags, per-page
+`disableRules`, a failure message that names the selector and the colour pair, a dedicated
+`color-contrast` regression test, and — the part worth copying most — **a test that pins the
+suppression list itself**, so a red build cannot be made green by quietly adding a rule id.
+`.github/workflows/ci.yml` says the same thing in a comment at the perf job. So this task is
+**extend a working pattern**, not introduce one.
+
+### What is and is not covered today
+
+| surface | axe in e2e | owner |
+| --- | --- | --- |
+| brand A storefront, 9 public pages | **yes** | me (window 10) |
+| brand A signed-in pages (account, checkout) | no — the file itself defers them to #143 | me |
+| brands B, C, D | **no** (no `a11y.spec.ts` at all) | me |
+| storefront-starter | no (ci.yml says so) | window 3 → REQUEST |
+| apps/admin, 11 specs / ~1,470 lines | **no, nothing** | admin work, integration branch |
+
+`@axe-core/playwright` is a devDependency of **brand-a only**; apps/admin has plain `axe-core` for
+unit tests.
+
+### The proposal
+
+**Rule set**: `['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']` — brand A's exact tags, which is
+WCAG 2.1 AA including 2.0 AA. Not `best-practice` (noisy, not a standard).
+
+**Reporting**: brand A's shape verbatim — build one string of `id (impact): help` plus each node's
+target selector and `failureSummary`, and assert it is `''`. The reason is the one brand A's comment
+gives: "2 violations" sends the reader to the trace, a selector and a colour pair send them to the
+token.
+
+**Admin states to scan (6).** Chosen as six distinct DOM shapes, not six pages of one shape, and
+each attached to an **existing** journey step so it costs a page load and not a sign-in:
+
+1. a list screen with the shared table at rest (`/{store}/catalog`);
+2. the same with the **bulk bar open** (rows ticked) — a region that only exists after interaction,
+   with a live count and typed confirmation;
+3. a **confirm dialog** open — "publishing asks first", or the refund confirm that states its
+   ceiling. Focus, labelling and the accessible name of a destructive button;
+4. a **refusal panel** — the 403 a store admin gets on an HQ section. Every state panel is supposed
+   to carry a heading and a next action, so this is a check that the pattern holds;
+5. a **form showing validation errors** — the promotion form, which validates per type before
+   anything is sent, or the price-list CSV preview that rejects a row;
+6. a **detail screen with panels** — an order detail, or the stock-item ledger opened under the
+   warehouse list.
+
+**Storefronts: yes, and they are the cheapest win.** Brands B, C, D get brand A's file adapted to
+their own locales and routes (no sign-in, no new fixtures). Brand A's deferred signed-in states
+(account, checkout) come after, since they need the customer-realm session its journey already
+builds. The starter is window 3's file: **REQUEST**, so it re-syncs into every brand.
+
+**Existing violations.** I do not know the count yet, and the first PR's first job is to find out —
+so the policy has to say what happens either way:
+
+- **Fix now** anything in code the PR's own window owns. Brand A's precedent is exactly this: the
+  only suppression in that file is a defect **inherited from the starter**, filed as REQUEST #286
+  with "delete this constant and re-sync when it lands" written next to it.
+- **A shrink-only list** for everything else, with brand A's four properties kept: per **page/state**
+  and never global; every entry naming its issue; the list **pinned by a test** that fails if it
+  grows; and `color-contrast` never suppressible anywhere. I would add a fifth — each entry carries
+  a date and an owning window — and a sixth: the pinning test asserts the file still names each
+  issue, so an entry cannot outlive its ticket silently.
+- If a state turns out to have many real violations, that is a finding to report, not something to
+  bury in a list: it would get its own issue and the state would be scanned in a later PR rather
+  than added with ten suppressions.
+
+**CI cost.** Nothing new is scheduled: `infra/ci/run-e2e.sh` already globs every
+`apps/*/playwright.config.*` **and** `apps/storefronts/*/...` (brands included by default since
+#295), so these run inside the existing e2e job. An `analyze()` is ~1–2s; the real cost is page
+loads, and a **sign-in through the real Keycloak** is the expensive one — hence attaching the admin
+scans to existing journey steps. Brands add ~9 page loads each with no sign-in. I will measure the
+actual delta in the first PR and report it rather than estimate it here.
+
+**First PR scope (recommended): apps/admin only.** `@axe-core/playwright` as a devDependency, one
+`e2e/a11y.spec.ts` modelled on brand A's (including the pinned-suppression test), the six states,
+real fixes for what the admin owns, and the measured CI delta in the PR body. Then PR 2: brands B,
+C, D. Then the starter REQUEST, and brand A's signed-in pages.
+
+### Note for the manager
+
+`test/marketing/template-form.test.tsx` (window 3/17's, from #1010): the flake, with the failing
+assertion, is in the message I sent — "a new updated_at under the open form > after its own save it
+says 'Saved', not that anything was dropped". Failed once in a full run, passed alone and on a full
+rerun.
+
 ## STOPPED on the owner's order (2026-12-04, 12:54Z) — PR 2 is NOT started
 
 Tree clean, everything pushed, nothing in flight. **#999 is MERGED** (10:57Z), so #870 item 2's two

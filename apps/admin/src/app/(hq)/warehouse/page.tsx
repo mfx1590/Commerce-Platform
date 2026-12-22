@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { HqSectionGuard } from '@/components/shell/section-guard';
 import { RequestErrorPanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
@@ -690,7 +691,7 @@ async function CycleCounts({
           ) : counts.length === 0 ? (
             <p className="text-muted text-sm">No counts match.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <ScrollRegion label="Cycle counts">
               <table className="w-full text-sm" aria-label="Cycle counts">
                 <thead className="text-muted text-left text-xs">
                   <tr>
@@ -749,7 +750,7 @@ async function CycleCounts({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollRegion>
           )}
           {result.ok && (
             <Pager
