@@ -25,11 +25,13 @@ type OrderSummary = AdminComponents['OrderSummary'];
 export async function bulkCancelOrdersAction(
   storeId: string,
   selection: BulkSelection,
-  reason: string,
+  reasonCode: string,
 ): Promise<ActionResult<BulkReport>> {
-  const parsed = orderCancelSchema.safeParse({ reason: reason.trim() });
+  // One code for every order, and no note: a note is about one order, and copying it onto many multiplies
+  // personal text (#922, manager decision).
+  const parsed = orderCancelSchema.safeParse({ reason_code: reasonCode });
   if (!parsed.success) {
-    return actionError({ fieldErrors: {}, formError: 'Say why the orders are cancelled.' });
+    return actionError({ fieldErrors: {}, formError: 'Choose why the orders are cancelled.' });
   }
   return runStoreBulkAction<OrderSummary>({
     operation: 'cancelOrder',
@@ -50,7 +52,7 @@ export async function bulkCancelOrdersAction(
       if (before.status === 'cancelled') {
         return { outcome: 'skipped' as RowOutcome, message: 'Already cancelled.', label };
       }
-      const result = await cancelOrder(storeId, orderId, parsed.data);
+      const result = await cancelOrder(storeId, orderId, { reason_code: parsed.data.reason_code });
       if (!result.ok) return { ...outcomeOf(result, ''), label };
       return {
         outcome: 'done' as RowOutcome,

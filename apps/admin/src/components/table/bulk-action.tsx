@@ -52,6 +52,7 @@ export function BulkAction({
   onClose,
   question,
   reason,
+  choice,
   destructive = false,
   filterNames,
 }: {
@@ -75,6 +76,11 @@ export function BulkAction({
   question: (count: number, words: string) => string;
   /** A free-text reason sent with every row (required when given). */
   reason?: { label: string; placeholder?: string };
+  /**
+   * A reason CHOSEN from a list instead (#922: an order's cancel code), sent with every row in the same place
+   * as `reason`. Nothing is chosen at first, and nothing runs until something is.
+   */
+  choice?: { label: string; options: readonly { value: string; label: string }[] };
   destructive?: boolean;
 }) {
   const router = useRouter();
@@ -136,7 +142,8 @@ export function BulkAction({
     );
   }
 
-  const missingReason = reason !== undefined && text.trim() === '';
+  const missingReason = (reason !== undefined || choice !== undefined) && text.trim() === '';
+  const chosen = choice?.options.find((option) => option.value === text);
   // No undo (archive has no unarchive; a cancelled order stays cancelled): the count, typed.
   const unconfirmed = destructive && typed.trim() !== String(count);
   const scope = describeFilters(filters, filterNames);
@@ -177,6 +184,28 @@ export function BulkAction({
             onChange={(event) => setText(event.currentTarget.value)}
             className="border-line bg-surface h-9 rounded-md border px-3"
           />
+        </label>
+      )}
+      {choice !== undefined && (
+        <label className="flex flex-col gap-1 text-sm">
+          <span>{choice.label}</span>
+          <select
+            value={text}
+            onChange={(event) => setText(event.currentTarget.value)}
+            className="border-line bg-surface h-9 rounded-md border px-2"
+          >
+            <option value="">Choose…</option>
+            {choice.options.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+          {chosen !== undefined && (
+            <span className="text-muted text-xs">
+              Every {noun.one} gets the reason “{chosen.label}”.
+            </span>
+          )}
         </label>
       )}
       {destructive && (

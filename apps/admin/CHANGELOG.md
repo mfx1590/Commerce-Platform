@@ -2176,3 +2176,15 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - A field with a declared shape now renders ONLY through that shape (`formatFieldValue`): plain text written under
   such a name is redacted instead of printed as a scalar. `null` still reads "none".
 - The export allow-list is unchanged. Tests: `test/audit-redaction.test.ts` +5.
+
+### Changed — #922: cancelling an order takes a reason code and an optional note
+
+- **Order page:** "Reason" is a select of the contract's six codes, nothing chosen at first. "Note (optional)" takes
+  at most 500 characters with a live counter, and says where it goes: "Kept on the order, never in the audit log,
+  removed by customer erasure."
+- **Bulk Cancel…** asks once for a code, sends it with every order and names it in the confirmation. No note in bulk.
+- **Timeline:** "Order cancelled" is driven by `cancel_reason_code`, so a cancellation without a note still shows (it
+  showed only when there was free text). An order cancelled before codes shows its old text under "Other".
+- **Audit export:** `reason_code` and `note_present` join the order allow-list, as on the screen.
+- Tests: `cancel-reasons` (new) pins the codes and the 500 limit to the yaml; the order screen, bulk, timeline,
+  `term-search` and the Prism contract test send and read the new body.

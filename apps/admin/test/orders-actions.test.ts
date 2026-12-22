@@ -53,7 +53,7 @@ const CASES = [
     'cancelOrder',
     'storeStaff',
     'storeAdmin',
-    () => actions.cancelOrderAction(STORE, ORDER, { reason: 'customer asked' }),
+    () => actions.cancelOrderAction(STORE, ORDER, { reason_code: 'customer_request' }),
   ],
   [
     'lowerLineItemAction',

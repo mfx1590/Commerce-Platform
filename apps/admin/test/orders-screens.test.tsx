@@ -202,14 +202,55 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
     expect(actions.cancelOrderAction).not.toHaveBeenCalled();
     const confirm = screen.getByRole('button', { name: 'Yes, cancel the order' });
     expect(confirm).toBeDisabled();
-    await user.type(screen.getByLabelText(/Reason/), 'duplicate order');
+    // Nothing chosen at first.
+    expect(screen.getByLabelText(/^Reason/)).toHaveValue('');
+    await user.selectOptions(screen.getByLabelText(/^Reason/), 'duplicate');
     await user.click(confirm);
+    // No note: the body has the code alone.
     await waitFor(() =>
       expect(actions.cancelOrderAction).toHaveBeenCalledWith('store-1', IDS.order, {
-        reason: 'duplicate order',
+        reason_code: 'duplicate',
       }),
     );
     await waitFor(() => expect(refresh).toHaveBeenCalled());
+  });
+
+  it('the cancel note: optional, at most 500 with a counter, and says where it goes', async () => {
+    const user = userEvent.setup();
+    actions.cancelOrderAction.mockResolvedValue(success(order({ status: 'cancelled' })));
+    render(
+      <OrderActions
+        storeId="store-1"
+        order={forActions(order())}
+        locale="en-GB"
+        permissions={ALL}
+        supportRefundLimitMinor={null}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    await user.selectOptions(screen.getByLabelText(/^Reason/), 'customer_request');
+    const note = screen.getByLabelText('Note (optional)');
+    expect(
+      screen.getByText('Kept on the order, never in the audit log, removed by customer erasure.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('0 / 500')).toBeInTheDocument();
+    const confirm = screen.getByRole('button', { name: 'Yes, cancel the order' });
+
+    await user.click(note);
+    await user.paste('x'.repeat(501));
+    expect(screen.getByText('501 / 500')).toBeInTheDocument();
+    expect(note).toHaveAttribute('aria-invalid', 'true');
+    expect(confirm).toBeDisabled();
+
+    await user.clear(note);
+    await user.type(note, '  asked by phone  ');
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(actions.cancelOrderAction).toHaveBeenCalledWith('store-1', IDS.order, {
+        reason_code: 'customer_request',
+        note: 'asked by phone',
+      }),
+    );
   });
 
   it('a refund retried after a network failure reuses the idempotency key; the next refund gets a new one', async () => {

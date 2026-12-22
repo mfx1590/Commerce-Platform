@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { SelectField, TextField } from '@/components/form/fields';
 import { MoneyField } from '@/components/form/money-field';
 import { ActionRefusal } from '@/components/states/action-refusal';
@@ -10,6 +11,13 @@ import { cancelOrderAction, createRefundAction, createReturnAction } from '@/app
 import type { ActionRefusalInfo, ActionResult } from '@/lib/forms/action-result';
 import { formatMoney } from '@/lib/forms/money';
 import { REFUND_REASONS } from '@/lib/forms/schemas';
+import {
+  CANCEL_NOTE_MAX,
+  CANCEL_NOTE_PRIVACY,
+  CANCEL_REASON_CODES,
+  CANCEL_REASON_LABELS,
+  isCancelReasonCode,
+} from '@/lib/orders/cancel-reasons';
 import type { OrderPermissions } from '@/lib/orders/permissions';
 import type { OrderForActions } from '@/lib/orders/projection';
 import { cancellable, hasReturnableLines, returnable } from '@/lib/orders/quantities';
@@ -54,7 +62,9 @@ export function OrderActions({
     formatMoney(amountMinor, currency, locale);
 
   // cancel
-  const [reason, setReason] = useState('');
+  const [reasonCode, setReasonCode] = useState('');
+  const [note, setNote] = useState('');
+  const noteTooLong = note.trim().length > CANCEL_NOTE_MAX;
   // refund
   const ceiling = refundableMinor(order);
   const [amountMinor, setAmountMinor] = useState<number | null>(ceiling > 0 ? ceiling : null);
@@ -142,24 +152,61 @@ export function OrderActions({
           aria-label="Cancel order"
           onSubmit={(event) => {
             event.preventDefault();
-            run(() => cancelOrderAction(storeId, order.id, { reason }), 'Order cancelled.');
+            if (!isCancelReasonCode(reasonCode)) return;
+            const trimmed = note.trim();
+            run(
+              () =>
+                cancelOrderAction(storeId, order.id, {
+                  reason_code: reasonCode,
+                  ...(trimmed === '' ? {} : { note: trimmed }),
+                }),
+              'Order cancelled.',
+            );
           }}
         >
           <p className="text-sm">
             Cancel order #{order.display_id}? Stock is released and the payment voided or refunded.
           </p>
-          <TextField
+          <SelectField
             label="Reason"
             required
-            value={reason}
-            onChange={(event) => setReason(event.currentTarget.value)}
+            value={reasonCode}
+            onChange={(event) => setReasonCode(event.currentTarget.value)}
+            options={[
+              { value: '', label: 'Choose…' },
+              ...CANCEL_REASON_CODES.map((code) => ({
+                value: code,
+                label: CANCEL_REASON_LABELS[code],
+              })),
+            ]}
           />
+          <div className="flex flex-col gap-1 text-sm">
+            <label htmlFor={`cancel-note-${order.id}`}>Note (optional)</label>
+            <textarea
+              id={`cancel-note-${order.id}`}
+              value={note}
+              rows={3}
+              aria-describedby={`cancel-note-${order.id}-help`}
+              aria-invalid={note.trim().length > CANCEL_NOTE_MAX}
+              onChange={(event) => setNote(event.currentTarget.value)}
+              className="border-line bg-surface rounded-md border px-3 py-2"
+            />
+            <p id={`cancel-note-${order.id}-help`} className="text-muted flex gap-2 text-xs">
+              <span>{CANCEL_NOTE_PRIVACY}</span>
+              <span
+                className={cn('ml-auto tabular-nums', noteTooLong && 'text-danger')}
+                aria-live="polite"
+              >
+                {note.trim().length} / {CANCEL_NOTE_MAX}
+              </span>
+            </p>
+          </div>
           <div className="flex gap-2">
             <Button
               type="submit"
               variant="danger"
               size="sm"
-              disabled={isPending || reason.trim() === ''}
+              disabled={isPending || !isCancelReasonCode(reasonCode) || noteTooLong}
             >
               Yes, cancel the order
             </Button>

@@ -250,7 +250,25 @@ describe('orders: the bulk bar only for who may cancel', () => {
     await user.click(screen.getByRole('checkbox', { name: `Select row ${ID_1}` }));
     await user.click(screen.getByRole('button', { name: 'Cancel…' }));
     expect(screen.getByRole('alertdialog', { name: /^Cancel 1 order\?/ })).toBeInTheDocument();
-    expect(screen.getByLabelText('Reason (sent with every order)')).toBeInTheDocument();
+    const reason = screen.getByLabelText('Reason (the same for every order; no note in bulk)');
+    // Nothing chosen at first, and only the contract's six codes; no note field.
+    expect(reason).toHaveValue('');
+    expect([...(reason as HTMLSelectElement).options].map((option) => option.value)).toEqual([
+      '',
+      'customer_request',
+      'payment_failed',
+      'fraud',
+      'out_of_stock',
+      'duplicate',
+      'other',
+    ]);
+    expect(screen.queryByRole('textbox', { name: /note/i })).toBeNull();
+    // The count typed, and still nothing runs until a reason is chosen.
+    await user.type(screen.getByRole('textbox', { name: 'Type 1 to confirm' }), '1');
+    expect(screen.getByRole('button', { name: /^Yes, cancel/ })).toBeDisabled();
+    await user.selectOptions(reason, 'out_of_stock');
+    expect(screen.getByRole('button', { name: /^Yes, cancel/ })).toBeEnabled();
+    expect(screen.getByText('Every order gets the reason “Out of stock”.')).toBeInTheDocument();
   });
 });
 
