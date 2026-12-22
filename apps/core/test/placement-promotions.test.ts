@@ -197,11 +197,16 @@ describe('placement freezes what was applied and counts the use', () => {
     expect((placed.totals as { discount_minor: number }).discount_minor).toBe(discount);
   });
 
-  it("the storefront's cart metadata cannot pre-write the core's order keys (fraud, promotions)", async () => {
+  it("the storefront's cart metadata cannot pre-write the core's order keys (fraud, promotions, refund_attention)", async () => {
     const v = freshVariant();
     const cart = await readyCart({
       variantId: v.id,
-      metadata: { note: 'gift', fraud: { status: 'cleared' }, promotions: [{ promotion_id: 'x' }] },
+      metadata: {
+        note: 'gift',
+        fraud: { status: 'cleared' },
+        promotions: [{ promotion_id: 'x' }],
+        refund_attention: { refund_id: 'forged', reason: 'forged', at: 'forged' },
+      },
     });
     const { order } = await place(cart.id);
     const row = (

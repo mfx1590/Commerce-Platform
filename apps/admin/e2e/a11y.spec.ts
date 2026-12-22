@@ -1,6 +1,8 @@
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { AGAINST_CORE, stamped } from './api-mode';
+import { placeCoreOrder } from './core-order';
 import { BRAND_A, signIn } from './staff';
 
 /**
@@ -30,9 +32,24 @@ import { BRAND_A, signIn } from './staff';
  * `analyze()` is a second or two. So the states are reached in one walk, as steps, and each one is
  * scanned where the existing journeys already go.
  *
- * Against Prism (the default, and what CI runs) `/admin/me` is always the store-admin example, so
- * every state here is one a store admin can reach — including the refusal, which is what HQ › Roles
- * gives them.
+ * `/admin/me` is the store-admin example against Prism and the seeded store admin against the core,
+ * so every state here is one a store admin can reach — including the refusal, which is what HQ ›
+ * Roles gives them.
+ *
+ * ## Both runs, and what each can reach
+ *
+ * CI runs these specs **twice**: once against Prism ("live auth + end-to-end") and once against the
+ * real core ("admin e2e against the core"). The first version of this file assumed Prism, and the
+ * core run failed on an Orders table that was not there — the core's seed holds no orders, and
+ * relying on rows a shared database happens to hold is what #285 removed from these journeys.
+ *
+ * So, as `store-admin.spec.ts` does: **the core run places its own order first** (`placeCoreOrder`,
+ * stamped so reruns never collide), and the order states are reached from that. One state is still
+ * out of reach there and is skipped **by name**, never silently: the refund confirm needs a captured
+ * payment, and the only provider a seeded core can complete a cart with is `manual`, which
+ * authorises and never captures (capture is Stripe-only) — the same reason `store-admin.spec.ts`
+ * skips its own refund test in core mode. The assertion at the end expects exactly the list that run
+ * could reach, so a skip can never pass as coverage.
  */
 
 /** WCAG 2.1 AA, including 2.0 AA. Not `best-practice`: noisy, and not a standard. */
@@ -61,6 +78,15 @@ const STATES = [
   'promotion form with validation errors',
 ] as const;
 
+/**
+ * What this run can actually reach. The core cannot produce a refundable order (see above), so that
+ * state is named here rather than quietly dropped — and the Prism run must still confirm all six.
+ */
+const UNREACHABLE_AGAINST_CORE = ['refund confirm dialog'] as const;
+const EXPECTED_STATES: readonly string[] = AGAINST_CORE
+  ? STATES.filter((state) => !(UNREACHABLE_AGAINST_CORE as readonly string[]).includes(state))
+  : STATES;
+
 async function scan(page: Page, state: (typeof STATES)[number]): Promise<string> {
   const results = await new AxeBuilder({ page })
     .withTags(WCAG_AA)
@@ -82,7 +108,29 @@ async function scan(page: Page, state: (typeof STATES)[number]): Promise<string>
   return detail;
 }
 
-test('the admin has no WCAG A/AA violations in six states', async ({ page }) => {
+/**
+ * The order number the order states should open, or null when the run reads Prism's example.
+ *
+ * Against the core this places a real order through the Store API, exactly as
+ * `store-admin.spec.ts` does, because the core's seed holds none and a journey that depends on rows
+ * a shared database happens to hold is what #285 removed.
+ */
+async function placedOrder(request: APIRequestContext): Promise<number | null> {
+  if (!AGAINST_CORE) return null;
+  const order = await placeCoreOrder(
+    request,
+    process.env.CORE_URL ?? 'http://localhost:9000',
+    stamped('order'),
+  );
+  return order.display_id;
+}
+
+// The name says "reachable" rather than "six" because the core run reaches five of them and
+// says which one it cannot (see UNREACHABLE_AGAINST_CORE); the Prism run must confirm all six.
+test('the admin has no WCAG A/AA violations in the states this run can reach', async ({
+  page,
+  request,
+}) => {
   /*
    * Collect, then assert at the end. A scan that threw where it stood would report the first bad
    * state and hide the other five, and the first thing anybody wants from a new gate is the whole
@@ -112,15 +160,19 @@ test('the admin has no WCAG A/AA violations in six states', async ({ page }) => 
   });
 
   await test.step('3. an order detail', async () => {
+    // The core's seed has no orders, so this run places one; Prism answers its own example (#1000).
+    const placed = await placedOrder(request);
     await page.goto(`/${BRAND_A}/orders`);
     const orders = page.getByRole('table', { name: 'Orders' });
     await expect(orders).toBeVisible();
-    await orders.getByRole('link', { name: '#1000' }).click();
+    await orders.getByRole('link', { name: placed === null ? '#1000' : `#${placed}` }).click();
     await page.waitForURL(new RegExp(`/${BRAND_A}/orders/[0-9a-f-]{36}$`));
     await check('order detail');
   });
 
   await test.step('4. a confirm dialog', async () => {
+    // Skipped by name against the core: no run there can produce a refundable order.
+    if (AGAINST_CORE) return;
     // Asked, never answered: this scan opens the question and leaves it. `store-admin.spec.ts`
     // covers the answer; a refund is not something an accessibility scan should perform.
     await page.getByRole('button', { name: 'Refund', exact: true }).click();
@@ -148,8 +200,8 @@ test('the admin has no WCAG A/AA violations in six states', async ({ page }) => 
 
   // The guard brand A's file teaches: a redirect, a 404 or a state that quietly failed to render
   // would make an empty scan pass. This fails instead.
-  expect(scanned, 'every state this suite claims to cover was reached and scanned').toEqual([
-    ...STATES,
+  expect(scanned, 'every state this run could reach was reached and scanned').toEqual([
+    ...EXPECTED_STATES,
   ]);
 
   const report = [...found.entries()]

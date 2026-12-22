@@ -69,6 +69,14 @@ export const SAFE_VALUE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // An exchange's whole content is the pair of ids it links; both are store-scoped, neither is PII.
     'return_id',
     'exchanged_order_id',
+    // #918, `orders/service.ts`. `order.refund_attention` writes ONE nested object,
+    // `refund_attention: { refund_id, reason, at, manual? }` — summarised by `SHAPES` below, never
+    // printed: the reason is a PSP failure code or the core's own collision code, and the renderer
+    // refuses anything that is not shaped like one. `order.refund_attention_cleared` writes the two
+    // refund ids it is about; both are store-scoped uuids, neither is PII.
+    'refund_attention',
+    'failed_refund_id',
+    'settled_by_refund_id',
   ],
   product_variant: ['sku', 'title', 'inventory_quantity', 'allow_backorder', 'manage_inventory'],
   product_category: ['name', 'handle'],
@@ -178,8 +186,40 @@ const countOf =
     return `${value.length} ${noun}${value.length === 1 ? '' : 's'}`;
   };
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A machine code: what a PSP calls a failure (`expired_or_canceled_card`), never a sentence. */
+const CODE = /^[a-z][a-z0-9_]{1,63}$/;
+/** The core's code for two refund rows that contradict each other; a refund id follows the colon. */
+const KEY_COLLISION = 'reconciled_refund_key_held_by';
+
+/**
+ * `{ refund_id, reason, at, manual? }` (#918) → the reason code, and whether a person must clear
+ * it. Fails closed: the refund must be a uuid and the reason a bare code — or the collision code
+ * with a refund id — so a reason that ever carried free text is redacted, not printed. The ids are
+ * not printed: they say nothing to a reader here.
+ */
+const refundAttention: ShapeRenderer = (value) => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const flag = value as { refund_id?: unknown; reason?: unknown; manual?: unknown };
+  if (typeof flag.refund_id !== 'string' || !UUID.test(flag.refund_id)) return null;
+  if (typeof flag.reason !== 'string') return null;
+  if (flag.manual !== undefined && typeof flag.manual !== 'boolean') return null;
+  const [code, holder, ...rest] = flag.reason.split(':');
+  if (rest.length > 0 || code === undefined) return null;
+  if (holder === undefined) {
+    if (!CODE.test(code)) return null;
+    return flag.manual === true ? `${code} (cleared by a person only)` : code;
+  }
+  if (code !== KEY_COLLISION || !UUID.test(holder)) return null;
+  return 'two refund rows share one key (cleared by a person only)';
+};
+
 export const SHAPES: Readonly<Record<string, Readonly<Record<string, ShapeRenderer>>>> = {
-  order: { lines: lineQuantities, refund_ids: countOf('refund') },
+  order: {
+    lines: lineQuantities,
+    refund_ids: countOf('refund'),
+    refund_attention: refundAttention,
+  },
 };
 
 /**
@@ -193,13 +233,17 @@ export const SHAPES: Readonly<Record<string, Readonly<Record<string, ShapeRender
  * the single gate, and a shape is a presentation detail behind it.
  */
 export function formatFieldValue(entityType: string, field: string, value: unknown): string | null {
-  const scalar = formatValue(value);
-  if (scalar !== null) return scalar;
-  if (!isSafeField(entityType, field)) return null;
-  if (!Object.hasOwn(SHAPES, entityType)) return null;
-  const shapes = SHAPES[entityType]!;
-  if (!Object.hasOwn(shapes, field)) return null;
-  return shapes[field]!(value);
+  const shape =
+    isSafeField(entityType, field) &&
+    Object.hasOwn(SHAPES, entityType) &&
+    Object.hasOwn(SHAPES[entityType]!, field)
+      ? SHAPES[entityType]![field]!
+      : null;
+  // A field with a declared shape renders through it ONLY (#918 review of the admin side): were the
+  // core ever to write plain text under that name, the scalar path would print it unreviewed. Null
+  // stays the word "none" — that is "no value", not a value.
+  if (shape !== null && value !== null && value !== undefined) return shape(value);
+  return formatValue(value);
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -283,6 +327,9 @@ const VERBS: Readonly<Record<string, string>> = {
   ship: 'shipped',
   return: 'return received',
   exchange_link: 'linked to an exchange',
+  // #918
+  refund_attention: 'refund needs attention',
+  refund_attention_cleared: 'refund attention cleared',
   delete: 'deleted',
   publish: 'published',
   archive: 'archived',

@@ -13,6 +13,8 @@ import { principals, SEED, type PrincipalKey } from './fixtures/principals';
 
 vi.mock('server-only', () => ({}));
 vi.mock('next/navigation', () => ({
+  // `DataTable` reads the current query string (keepParams, #870 item 2).
+  useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn(), back: vi.fn() }),
   usePathname: () => '/store-1/customers',
 }));
