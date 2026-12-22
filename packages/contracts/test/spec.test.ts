@@ -245,7 +245,7 @@ describe('admin-api.yaml', () => {
   const ops = operations(text);
 
   it('covers the nine areas from the Phase 0 brief plus marketing (0.3.0) and search (0.4.0)', () => {
-    expect(text).toMatch(/version: 0\.4\.31/);
+    expect(text).toMatch(/version: 0\.4\.32/);
     for (const tag of [
       'registry',
       'catalog',
@@ -1159,7 +1159,7 @@ describe('customer identity (contracts 0.4.24, Admin API 0.4.21, #504)', () => {
       .slice(1);
 
   it('getCustomerIdentity: HQ-only (support on organization:hq), ids only, 401 / 403 / 404', () => {
-    expect(admin).toMatch(/^ {2}version: 0\.4\.31$/m);
+    expect(admin).toMatch(/^ {2}version: 0\.4\.32$/m);
     expect(store).toMatch(/^ {2}version: 0\.5\.10$/m); // 0.5.10 (#744) changed no customer-identity path
     expect(adminOps.length).toBe(147); // +getCustomerCohorts / getOperationsBacklog / listMetricDimensionValues at 0.4.31 (#935); +listMetricMovers / getInventoryHealth at 0.4.30 (#871); +getStoreReadiness at 0.4.29 (#839); +updateShippingOption at 0.4.28 (#811); +askMetrics / askMetricsFeedback at 0.4.27 (#668); +draftProductCopy at 0.4.26 (#664); 130 at 0.4.20; +getCustomerIdentity at 0.4.21 (#504); +4 tax-rate operations at 0.4.23 (#522); +2 metrics operations at 0.4.25 (#603)
     const start = admin.indexOf('\n  /admin/customer-identities/{identityId}:\n');
@@ -1202,7 +1202,7 @@ describe('customer identity (contracts 0.4.24, Admin API 0.4.21, #504)', () => {
 describe('segment consent never_asked (contracts 0.4.25, Admin API 0.4.22, #508 / #491)', () => {
   const admin = readFileSync(resolve(here, '../openapi/admin-api.yaml'), 'utf8');
   it('the SegmentPredicate consent op gains never_asked; granted and not_granted stay', () => {
-    expect(admin).toMatch(/^ {2}version: 0\.4\.31$/m);
+    expect(admin).toMatch(/^ {2}version: 0\.4\.32$/m);
     expect(admin).toMatch(/op: \{ type: string, enum: \[granted, not_granted, never_asked\] \}/);
   });
 });
@@ -1220,7 +1220,7 @@ describe('store tax rates (contracts 0.4.26, Admin API 0.4.23, #522 / #520)', ()
     admin.slice(admin.indexOf(`\n  ${path}:\n`), admin.indexOf(`\n  ${next}:\n`));
 
   it('the four operations on their paths, after the sales channels, with their x-permission and codes', () => {
-    expect(admin).toMatch(/^ {2}version: 0\.4\.31$/m);
+    expect(admin).toMatch(/^ {2}version: 0\.4\.32$/m);
     expect(store).toMatch(/^ {2}version: 0\.5\.10$/m); // 0.5.10 (#744) changed no tax-rate path
     expect(adminOps.length).toBe(147); // +getCustomerCohorts / getOperationsBacklog / listMetricDimensionValues at 0.4.31 (#935); +listMetricMovers / getInventoryHealth at 0.4.30 (#871); +getStoreReadiness at 0.4.29 (#839); +updateShippingOption at 0.4.28 (#811); +askMetrics / askMetricsFeedback at 0.4.27 (#668); +draftProductCopy at 0.4.26 (#664); 131 at 0.4.22; +listTaxRates / createTaxRate / updateTaxRate / deleteTaxRate; +listMetrics / queryMetrics at 0.4.25 (#603)
     const list = admin.indexOf('\n  /admin/stores/{storeId}/tax-rates:\n');
@@ -1308,7 +1308,7 @@ describe('store readiness (contracts 0.4.36, Admin API 0.4.29, #839)', () => {
   const admin = read('admin-api.yaml');
   const ops = operations(admin);
   it('activateStore names payment_method; getStoreReadiness (viewer) returns the closed StoreReadiness', () => {
-    expect(admin).toMatch(/^ {2}version: 0\.4\.31$/m);
+    expect(admin).toMatch(/^ {2}version: 0\.4\.32$/m);
     const activate = ops.find((o) => o.id === 'activateStore')!.body;
     expect(activate).toMatch(
       /\(`payment_method`: `card` when the store has its Stripe key, `invoice` when\s+`settings\.payment\.invoice_allowed`/,
@@ -1896,9 +1896,9 @@ describe('BI v2 Phase A wave 2 (contracts 0.4.38, Admin API 0.4.31, #935)', () =
   const doc = parseYaml(admin) as { components: { schemas: Record<string, Node> } };
   const parsed = (name: string) => doc.components.schemas[name]!;
 
-  it('versions: Admin API 0.4.31, CONTRACTS_VERSION 0.4.38', () => {
-    expect(admin).toMatch(/^ {2}version: 0\.4\.31$/m);
-    expect(CONTRACTS_VERSION).toBe('0.4.38');
+  it('versions (landed as Admin API 0.4.31 / CONTRACTS_VERSION 0.4.38; now 0.4.32 / 0.4.39, #975)', () => {
+    expect(admin).toMatch(/^ {2}version: 0\.4\.32$/m);
+    expect(CONTRACTS_VERSION).toBe('0.4.39');
   });
 
   it('getCustomerCohorts, getOperationsBacklog, listMetricDimensionValues: tag reports, viewer on store:*', () => {
@@ -2010,5 +2010,147 @@ describe('rate limits (contracts 0.4.34, Store API 0.5.10, #744)', () => {
   it('rate_limited is in ERROR_CODES and the Store Error.code description', () => {
     expect(ERROR_CODES).toContain('rate_limited');
     expect(store).toMatch(/expired, rate_limited, internal'/);
+  });
+});
+
+describe('update preconditions, store settings, cancel reason (contracts 0.4.39, Admin API 0.4.32, #975 / #967 / #969 / #972 / #922)', () => {
+  const admin = read('admin-api.yaml');
+  const ops = operations(admin);
+  const op = (id: string) => ops.find((o) => o.id === id)!.body;
+  type Node = Record<string, unknown>;
+  const doc = parseYaml(admin) as {
+    components: { schemas: Record<string, Node>; responses: Record<string, Node> };
+  };
+  const schema = (name: string) => doc.components.schemas[name]!;
+  const props = (name: string) => schema(name).properties as Record<string, Node>;
+  const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+
+  it('the five full-object PATCHes take <X>Update = allOf[<X>Input, UpdatePrecondition]; the Input schemas stay as they were', () => {
+    const bodies: Record<string, string> = {
+      updateStore: 'StoreUpdate',
+      updateCampaign: 'CampaignUpdate',
+      updateSegment: 'SegmentUpdate',
+      updateFeed: 'ProductFeedUpdate',
+      updateSegmentTemplate: 'SegmentUpdate',
+    };
+    for (const [id, update] of Object.entries(bodies)) {
+      expect(op(id), id).toContain(`schema: { $ref: '#/components/schemas/${update}' }`);
+    }
+    expect(schema('StoreUpdate').allOf).toEqual([ref('StoreInput'), ref('UpdatePrecondition')]);
+    expect(schema('CampaignUpdate').allOf).toEqual([
+      ref('CampaignInput'),
+      ref('UpdatePrecondition'),
+    ]);
+    expect(schema('SegmentUpdate').allOf).toEqual([ref('SegmentInput'), ref('UpdatePrecondition')]);
+    expect(schema('ProductFeedUpdate').allOf).toEqual([
+      ref('ProductFeedInput'),
+      ref('UpdatePrecondition'),
+    ]);
+    expect(props('UpdatePrecondition')).toEqual({ expected_updated_at: ref('ExpectedUpdatedAt') });
+    // Campaign and Segment are allOf[<X>Input, …]: a precondition on the Input would leak into every RESPONSE
+    for (const input of ['StoreInput', 'CampaignInput', 'SegmentInput', 'ProductFeedInput']) {
+      expect(props(input), input).not.toHaveProperty('expected_updated_at');
+    }
+    // the creates keep the plain Input
+    for (const [id, input] of Object.entries({
+      createStore: 'StoreInput',
+      createCampaign: 'CampaignInput',
+      createSegment: 'SegmentInput',
+      createFeed: 'ProductFeedInput',
+      createSegmentTemplate: 'SegmentInput',
+    })) {
+      expect(op(id), id).toContain(`schema: { $ref: '#/components/schemas/${input}' }`);
+    }
+  });
+
+  it('ExpectedUpdatedAt: an optional date-time, millisecond precision, sent back exactly as returned', () => {
+    const s = schema('ExpectedUpdatedAt');
+    expect(s).toMatchObject({ type: 'string', format: 'date-time' });
+    expect(s.description).toMatch(/409 `stale` and nothing is written/);
+    expect(s.description).toMatch(/millisecond precision/);
+    expect(s.description).toMatch(/exactly as the API returned it/);
+    expect(s.description).toMatch(/background job\s+\(a segment refresh, a feed publish\)/);
+  });
+
+  it('updateShippingOption: the patch takes the precondition, ShippingOption returns updated_at', () => {
+    expect(props('ShippingOptionPatch').expected_updated_at).toEqual(ref('ExpectedUpdatedAt'));
+    expect(schema('ShippingOptionPatch').additionalProperties).toBe(false);
+    expect(schema('ShippingOption').required).toContain('updated_at');
+    expect(props('ShippingOption').updated_at).toEqual({ type: 'string', format: 'date-time' });
+    expect(props('ShippingOptionInput')).not.toHaveProperty('expected_updated_at');
+  });
+
+  it('all six document the stale 409, told apart from their other conflicts by `code`', () => {
+    const stale = "'409': { $ref: '#/components/responses/StaleOrConflict' }";
+    for (const id of [
+      'updateCampaign',
+      'updateSegment',
+      'updateFeed',
+      'updateSegmentTemplate',
+      'updateShippingOption',
+    ]) {
+      expect(op(id), id).toContain(stale);
+    }
+    expect(op('updateStore')).toContain(
+      "'409': { $ref: '#/components/responses/ActivationBlockedOrStale' }",
+    );
+    // activateStore has no precondition: it keeps the plain ActivationBlocked
+    expect(op('activateStore')).toContain(
+      "'409': { $ref: '#/components/responses/ActivationBlocked' }",
+    );
+    expect(doc.components.responses.StaleOrConflict!.description).toMatch(/`code: stale`/);
+    expect(doc.components.responses.StaleOrConflict!.description).toMatch(/`code: conflict`/);
+    expect(doc.components.responses.ActivationBlockedOrStale!.description).toMatch(/`code: stale`/);
+    expect(ERROR_CODES).toContain('stale');
+    expect(admin).toMatch(/payload_too_large, stale, ai_disabled/);
+  });
+
+  it('Store.settings, StoreInput.settings and the onboarding input share StoreSettings, which lists the paths the core reads', () => {
+    expect(props('Store').settings).toEqual(ref('StoreSettings'));
+    expect(props('StoreInput').settings).toEqual(ref('StoreSettings'));
+    expect(op('onboardStore')).toBeTruthy();
+    expect(
+      admin.match(/settings: \{ \$ref: '#\/components\/schemas\/StoreSettings' \}/g),
+    ).toHaveLength(3);
+    const s = schema('StoreSettings');
+    expect(s).toMatchObject({ type: 'object', additionalProperties: true });
+    const listed = String(s.description)
+      .split('\n')
+      .map((line) => /^ {4}([a-z_.]+) {2,}(\S.*)$/.exec(line))
+      .filter((m): m is RegExpExecArray => m !== null)
+      .map((m) => [m[1], m[2]]);
+    expect(listed).toHaveLength(24);
+    expect(Object.fromEntries(listed)).toMatchObject({
+      'payment.invoice_allowed': 'boolean',
+      'payment.methods': 'derived by the server (never stored)',
+      support_refund_limit_minor: 'object of store currency → integer >= 0',
+      'shipping.services': 'removed (never stored)',
+      'content.audience': 'string of 1–200 characters',
+    });
+    // the per-currency limit fails closed, and says so
+    expect(s.description).toMatch(/a missing entry never means unlimited/);
+    expect(s.description).toMatch(/`\{\}` refuses every support\s+refund/);
+  });
+
+  it('cancelOrder: a closed body with reason_code (enum) and an optional note of at most 500 characters', () => {
+    const body = op('cancelOrder');
+    expect(body).toMatch(/required: \[reason_code\]\n\s+additionalProperties: false/);
+    expect(body).toContain("reason_code: { $ref: '#/components/schemas/OrderCancelReasonCode' }");
+    expect(body).toMatch(/note:\n\s+type: string\n\s+maxLength: 500/);
+    expect(body).not.toMatch(/^\s+reason: /m);
+    expect(schema('OrderCancelReasonCode').enum).toEqual([
+      'customer_request',
+      'payment_failed',
+      'fraud',
+      'out_of_stock',
+      'duplicate',
+      'other',
+    ]);
+    const order = (schema('Order').allOf as Node[])[1]!;
+    expect(order.required).toEqual(expect.arrayContaining(['cancel_reason', 'cancel_reason_code']));
+    expect((order.properties as Record<string, Node>).cancel_reason_code!.oneOf).toEqual([
+      ref('OrderCancelReasonCode'),
+      { type: 'null' },
+    ]);
   });
 });

@@ -6,6 +6,7 @@ const STATUS: Record<ErrorCode, number> = {
   forbidden: 403,
   not_found: 404,
   conflict: 409,
+  stale: 409,
   out_of_stock: 409,
   cart_completed: 409,
   price_changed: 409,

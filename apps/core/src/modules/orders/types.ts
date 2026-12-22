@@ -79,6 +79,45 @@ export interface OrderAccess {
   verifiedEmail?: string | null | undefined;
 }
 
+// ---- cancel reason (#922) ----
+
+/**
+ * Why an order was cancelled — the contract's `OrderCancelReasonCode`, the CHECK on `"order".cancel_reason_code`
+ * (@platform/db 0212). The code is what the audit log and `order.cancelled` (`reason`) carry.
+ */
+export const ORDER_CANCEL_REASON_CODES = [
+  'customer_request',
+  'payment_failed',
+  'fraud',
+  'out_of_stock',
+  'duplicate',
+  'other',
+] as const;
+export type OrderCancelReasonCode = (typeof ORDER_CANCEL_REASON_CODES)[number];
+
+/**
+ * The optional free-text note of a cancel: at most this many characters — Unicode code points, counted after
+ * trimming, which is how the contract's `maxLength` and Postgres count (an emoji is one, not two). It lives on the
+ * order only (`"order".cancel_reason`) — never in the audit log (which records that a note was given), never in an
+ * event, never sent to a payment provider — and customer erasure removes it. An order of an ERASED customer never
+ * gets one: erasure does not run again for them, so nothing would ever remove it.
+ */
+export const CANCEL_NOTE_MAX = 500;
+
+/** What `cancelOrder` takes. */
+export interface CancelOrderInput {
+  reasonCode: OrderCancelReasonCode;
+  note?: string | null | undefined;
+  /**
+   * What happens to a note when the order's customer has been erased (no note can be kept for them):
+   * `refuse` (the default) — a 400 naming `note`: a person typed it and must be told it was not kept, never have it
+   * dropped silently; `drop` — the cancel goes through with the code only, for a caller whose note is not something
+   * a person typed and who cannot be asked again (the payment webhook).
+   */
+  noteForErasedCustomer?: 'refuse' | 'drop' | undefined;
+  actor: Actor;
+}
+
 // ---- transition ----
 
 export type StatusField = 'status' | 'payment_status' | 'fulfillment_status';
@@ -93,8 +132,8 @@ export interface TransitionChange {
   status?: OrderStatus | undefined;
   payment_status?: PaymentStatus | undefined;
   fulfillment_status?: FulfillmentStatus | undefined;
-  /** `cancel_reason` when cancelling. */
-  reason?: string | null | undefined;
+  /** Required with `status: 'cancelled'` (#922): the reason code, and the optional note (`cancel_reason`). */
+  cancel?: { reasonCode: OrderCancelReasonCode; note?: string | null | undefined } | undefined;
   /** Extra `changed_fields` for `order.updated` (order edits: `line_items`, totals…). */
   changed_fields?: readonly string[] | undefined;
   actor: Actor;
@@ -142,7 +181,9 @@ export interface OrderRow {
   placed_at: Date;
   cancelled_at: Date | null;
   completed_at: Date | null;
+  /** The optional note given with the cancel (free text, ≤ 500); the reason itself is `cancel_reason_code`. */
   cancel_reason: string | null;
+  cancel_reason_code: OrderCancelReasonCode | null;
   metadata: Record<string, unknown>;
 }
 

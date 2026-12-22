@@ -27,16 +27,22 @@ const LOADED = '2026-11-25T10:00:00.000Z';
 const SETTINGS = {
   tax: { provider: 'table', prices_include_tax: false, shipping_taxable: true },
   fraud: { providers: ['rules'], velocity: { max_orders: 5, window_minutes: 60 } },
-  support_refund_limit_minor: 5000,
+  support_refund_limit_minor: { EUR: 5000, JPY: 5000 },
 };
 
-const form = (cardId: 'tax' | 'fraud' | 'refunds', currency = 'EUR') => (
+const form = (
+  cardId: 'tax' | 'fraud' | 'refunds',
+  currency = 'EUR',
+  settings: Record<string, unknown> = SETTINGS,
+  currencies: readonly string[] = ['EUR', 'JPY', 'GBP'],
+) => (
   <SettingsCardForm
     storeId={STORE}
     cardId={cardId}
-    current={cardValues(cardId, SETTINGS)}
+    current={cardValues(cardId, settings)}
     updatedAt={LOADED}
     currency={currency}
+    currencies={currencies}
     locale="en-GB"
   />
 );
@@ -156,63 +162,127 @@ describe('a consequential change is shown before it is asked about', () => {
   });
 });
 
-describe('money is the store’s own', () => {
-  it('reads an amount and sends minor units', async () => {
+describe('the support refund limit: one amount per store currency (#969)', () => {
+  const limitBox = (code: string) => screen.getByLabelText(code, { exact: true });
+
+  it('shows each store currency in its own unit, and an unlisted one as "may not"', () => {
+    render(form('refunds'));
+    expect(limitBox('EUR')).toHaveValue('50.00');
+    // 5000 minor units of JPY is ¥5,000 — never 50.00.
+    expect(limitBox('JPY')).toHaveValue('5000');
+    expect(limitBox('GBP')).toHaveValue('');
+    expect(screen.getByText('Empty: support may not refund in GBP.')).toBeTruthy();
+  });
+
+  it('a raised amount is sent in that currency’s minor units, after a diff in words', async () => {
     const user = userEvent.setup();
     render(form('refunds'));
-
-    const input = screen.getByLabelText(/Support refund limit/);
-    expect(input).toHaveValue('50.00');
-    await user.clear(input);
-    await user.type(input, '600');
+    await user.clear(limitBox('EUR'));
+    await user.type(limitBox('EUR'), '600');
+    await user.type(limitBox('GBP'), '45');
     await user.click(screen.getByRole('button', { name: /Save refunds/ }));
 
     const dialog = screen.getByRole('group', { name: /Confirm the refunds change/ });
-    // The diff speaks in the store's currency, not in minor units.
-    expect(within(dialog).getByText('€50.00')).toBeTruthy();
-    expect(within(dialog).getByText('€600.00')).toBeTruthy();
+    expect(
+      within(dialog).getByText('EUR €50.00, JPY JP¥5,000; support may not refund in GBP'),
+    ).toBeTruthy();
+    expect(within(dialog).getByText('EUR €600.00, GBP £45.00, JPY JP¥5,000')).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Yes, save it' }));
+    const to = { EUR: 60_000, JPY: 5000, GBP: 4500 };
+    expect(save).toHaveBeenCalledWith(
+      STORE,
+      'refunds',
+      { support_refund_limit_minor: to },
+      LOADED,
+      [{ path: 'support_refund_limit_minor', to }],
+    );
+  });
 
+  it('emptying ONE currency means support may no longer refund in it: the entry is left out', async () => {
+    const user = userEvent.setup();
+    render(form('refunds'));
+    await user.clear(limitBox('JPY'));
+    expect(screen.getByText('Empty: support may not refund in JPY.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /Save refunds/ }));
+    await user.click(screen.getByRole('button', { name: 'Yes, save it' }));
+    expect(save).toHaveBeenCalledWith(
+      STORE,
+      'refunds',
+      { support_refund_limit_minor: { EUR: 5000 } },
+      LOADED,
+      [{ path: 'support_refund_limit_minor', to: { EUR: 5000 } }],
+    );
+  });
+
+  it('every box empty is not "no limit": support may not refund in any currency, and the diff says so', async () => {
+    const user = userEvent.setup();
+    render(form('refunds'));
+    await user.clear(limitBox('EUR'));
+    await user.clear(limitBox('JPY'));
+    await user.click(screen.getByRole('button', { name: /Save refunds/ }));
+    const dialog = screen.getByRole('group', { name: /Confirm the refunds change/ });
+    expect(
+      within(dialog).getByText('support may not refund in any currency (EUR, GBP, JPY)'),
+    ).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Yes, save it' }));
     expect(save).toHaveBeenCalledWith(
       STORE,
       'refunds',
-      { support_refund_limit_minor: 60_000 },
+      { support_refund_limit_minor: {} },
       LOADED,
-      [{ path: 'support_refund_limit_minor', to: 60_000 }],
+      [{ path: 'support_refund_limit_minor', to: {} }],
     );
   });
 
-  it('a zero-decimal currency never shows or sends a fractional amount', async () => {
+  it('removing the WHOLE limit is its own control, and asks first in words', async () => {
     const user = userEvent.setup();
-    render(form('refunds', 'JPY'));
-
-    const input = screen.getByLabelText(/Support refund limit/);
-    // 5000 minor units of JPY is ¥5,000 — not 50.00.
-    expect(input).toHaveValue('5000');
-    await user.clear(input);
-    await user.type(input, '1980');
+    render(form('refunds'));
+    await user.click(
+      screen.getByRole('button', { name: 'Remove the limit: support may refund any amount' }),
+    );
+    expect(screen.getByText(/support may refund any amount, in any currency/)).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /Save refunds/ }));
-    await user.click(screen.getByRole('button', { name: 'Yes, save it' }));
-
+    const dialog = screen.getByRole('group', { name: /Confirm the refunds change/ });
+    expect(
+      within(dialog).getByText('not set: support may refund any amount, in any currency'),
+    ).toBeTruthy();
+    expect(save).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Yes, save it' }));
     expect(save).toHaveBeenCalledWith(
       STORE,
       'refunds',
-      { support_refund_limit_minor: 1980 },
+      { support_refund_limit_minor: null },
       LOADED,
-      [{ path: 'support_refund_limit_minor', to: 1980 }],
+      [{ path: 'support_refund_limit_minor', to: null }],
     );
   });
 
-  it('refuses an amount that is not one, before anything is sent', async () => {
+  it('with no limit set, it says so, and starts one per currency on request', async () => {
+    const user = userEvent.setup();
+    render(form('refunds', 'EUR', {}, ['EUR', 'JPY']));
+    expect(screen.queryByLabelText('EUR', { exact: true })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Set a limit per currency' }));
+    await user.type(limitBox('EUR'), '20');
+    await user.click(screen.getByRole('button', { name: /Save refunds/ }));
+    await user.click(screen.getByRole('button', { name: 'Yes, save it' }));
+    expect(save).toHaveBeenCalledWith(
+      STORE,
+      'refunds',
+      { support_refund_limit_minor: { EUR: 2000 } },
+      LOADED,
+      [{ path: 'support_refund_limit_minor', to: { EUR: 2000 } }],
+    );
+  });
+
+  it('refuses an amount that is not one, naming the currency, before anything is sent', async () => {
     const user = userEvent.setup();
     render(form('refunds'));
-    const input = screen.getByLabelText(/Support refund limit/);
-    await user.clear(input);
-    await user.type(input, 'lots');
+    await user.clear(limitBox('EUR'));
+    await user.type(limitBox('EUR'), 'lots');
     await user.click(screen.getByRole('button', { name: /Save refunds/ }));
-
     expect(save).not.toHaveBeenCalled();
-    expect(screen.getByText(/not an amount in this currency/)).toBeTruthy();
+    expect(screen.getByRole('alert')).toHaveTextContent('lots is not an amount in EUR.');
   });
 });
 
@@ -230,6 +300,7 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
       })}
       updatedAt={LOADED}
       currency="EUR"
+      currencies={['EUR']}
       locale="en-GB"
     />
   );
@@ -281,6 +352,7 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
         })}
         updatedAt={LOADED}
         currency="EUR"
+        currencies={['EUR']}
         locale="en-GB"
       />,
     );
@@ -316,9 +388,9 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
     expect(save).toHaveBeenCalledWith(
       STORE,
       'shipping',
-      { 'shipping.carrier_account_ids': undefined },
+      { 'shipping.carrier_account_ids': null },
       LOADED,
-      [{ path: 'shipping.carrier_account_ids', to: undefined }],
+      [{ path: 'shipping.carrier_account_ids', to: null }],
     );
   });
 
@@ -337,6 +409,7 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
         current={cardValues('fulfillment', {})}
         updatedAt={LOADED}
         currency="EUR"
+        currencies={['EUR']}
         locale="en-GB"
       />,
     );
@@ -357,6 +430,7 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
         current={cardValues('shipping', {})}
         updatedAt={LOADED}
         currency="EUR"
+        currencies={['EUR']}
         locale="en-GB"
       />,
     );
@@ -383,6 +457,7 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
         current={cardValues('fulfillment', {})}
         updatedAt={LOADED}
         currency="EUR"
+        currencies={['EUR']}
         locale="en-GB"
       />,
     );
@@ -392,28 +467,6 @@ describe('lists and the country map (#870 item 7 PR B)', () => {
 
     expect(save).not.toHaveBeenCalled();
     expect(screen.getByText(/"Netherlands = wh-eu" is not/)).toBeTruthy();
-  });
-});
-
-describe('clearing a value', () => {
-  it('an emptied limit means "no ceiling", and the diff says so before it is saved', async () => {
-    const user = userEvent.setup();
-    render(form('refunds'));
-    await user.clear(screen.getByLabelText(/Support refund limit/));
-    await user.click(screen.getByRole('button', { name: /Save refunds/ }));
-
-    const dialog = screen.getByRole('group', { name: /Confirm the refunds change/ });
-    expect(within(dialog).getByText('€50.00')).toBeTruthy();
-    expect(within(dialog).getByText('not set')).toBeTruthy();
-
-    await user.click(within(dialog).getByRole('button', { name: 'Yes, save it' }));
-    expect(save).toHaveBeenCalledWith(
-      STORE,
-      'refunds',
-      { support_refund_limit_minor: undefined },
-      LOADED,
-      [{ path: 'support_refund_limit_minor', to: undefined }],
-    );
   });
 });
 

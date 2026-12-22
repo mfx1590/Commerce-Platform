@@ -97,7 +97,10 @@ function validateOnboardingInput(input: StoreOnboardingInput): void {
   const hostname = input.domain?.hostname?.trim().toLowerCase();
   if (!hostname || !HOSTNAME.test(hostname)) problems['domain.hostname'] = 'lowercase hostname';
   if (Object.keys(problems).length) throw validationError('invalid onboarding input', problems);
-  validateStoreSettings(input.settings); // 422, after the 400s
+  // 422, after the 400s. The new store's currencies are all in this request (#969: the limit's keys must be among them).
+  validateStoreSettings(input.settings, {
+    currencies: [input.default_currency, ...(input.currencies ?? [])],
+  });
 }
 
 const sortedSet = (def: string, rest: string[] | undefined): string[] =>

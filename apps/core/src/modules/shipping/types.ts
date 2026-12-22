@@ -169,8 +169,6 @@ export interface StoreCarrierConfig {
   provider: CarrierProviderName;
   /** Provider-side carrier accounts to shop. */
   carrierAccountIds: string[];
-  /** Restrict shopping to these service codes; empty = all. */
-  services: string[];
   /** Default parcel used when nothing better is known (task 2.2 derives one from the cart). */
   defaultParcel: Parcel;
   /** Label format to buy. */

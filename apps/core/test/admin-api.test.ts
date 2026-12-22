@@ -718,26 +718,41 @@ describe('orders (task 2.3): listOrders, getOrder, cancelOrder', () => {
 
   it('POST /admin/stores/{storeId}/orders/{orderId}/cancel: store_admin only; body validated; 200 Order cancelled; idempotent', async () => {
     const forbidden = await storeStaff.post(`/admin/stores/${A}/orders/${orderId}/cancel`, {
-      reason: 'x',
+      reason_code: 'other',
     });
     expect(forbidden.status).toBe(403);
     const noReason = await storeAdmin.post(`/admin/stores/${A}/orders/${orderId}/cancel`, {});
     expect(noReason.status).toBe(400);
+    // #922: the body is closed — the old free-text `reason`, a code outside the enum and an over-long note are 400s
+    for (const bad of [
+      { reason: 'customer request' },
+      { reason_code: 'customer_request', reason: 'customer request' },
+      { reason_code: 'changed mind' },
+      { reason_code: 'other', note: 'x'.repeat(501) },
+    ]) {
+      const refused = await storeAdmin.post(`/admin/stores/${A}/orders/${orderId}/cancel`, bad);
+      expect(refused.status, JSON.stringify(bad).slice(0, 80)).toBe(400);
+    }
     const res = await storeAdmin.post(`/admin/stores/${A}/orders/${orderId}/cancel`, {
-      reason: 'customer request',
+      reason_code: 'customer_request',
+      note: 'customer request',
     });
     expect(res.status).toBe(200);
     spec.assertSchema('Order', res.body);
     expect(res.body).toMatchObject({
       status: 'cancelled',
+      cancel_reason_code: 'customer_request',
       cancel_reason: 'customer request',
       payments: [{ status: 'cancelled' }],
     });
     const again = await storeAdmin.post(`/admin/stores/${A}/orders/${orderId}/cancel`, {
-      reason: 'again',
+      reason_code: 'duplicate',
+      note: 'again',
     });
     expect(again.status).toBe(200);
+    // idempotent: the first cancel's code and note stand
     expect(again.body.cancel_reason).toBe('customer request');
+    expect(again.body.cancel_reason_code).toBe('customer_request');
     const list = await storeStaff.get(`/admin/stores/${A}/orders?status=cancelled`);
     expect(list.body.items.map((o: { id: string }) => o.id)).toContain(orderId);
   });

@@ -94,9 +94,14 @@ export async function cancelOrderAction(
   if (blocked !== null) return blocked;
   const parsed = orderCancelSchema.safeParse(values);
   if (!parsed.success) return invalid();
-  const result = await cancelOrder(storeId, orderId, parsed.data);
+  const { reason_code, note } = parsed.data;
+  const result = await cancelOrder(storeId, orderId, {
+    reason_code,
+    ...(note === undefined ? {} : { note }),
+  });
   if (result.ok) revalidateOrder(storeId, orderId);
-  return toActionResult(result, fieldNames(orderCancelSchema));
+  // The core refuses a note for an erased customer as `details.note: <sentence>` (#922): shown on the note.
+  return toActionResult(result, fieldNames(orderCancelSchema), ['note']);
 }
 
 export async function lowerLineItemAction(

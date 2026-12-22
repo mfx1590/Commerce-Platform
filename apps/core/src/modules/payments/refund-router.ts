@@ -20,6 +20,7 @@ import { validationError } from '../../lib/errors';
 import { permission } from './admin-permission';
 import { mountCaptureRoute, type CaptureRouteStripeOptions } from './capture-route';
 import { createRefund, type RefundReason } from './refunds';
+import { supportRefundLimits } from './refunds';
 
 export const REFUNDS_PATH = '/admin/stores/:storeId/orders/:orderId/refunds';
 const IDEMPOTENCY_HEADER = 'idempotency-key';
@@ -67,8 +68,9 @@ export function paymentsAdminRouter(opts: PaymentsAdminRouterOptions = {}): Rout
       const client = storeClientFor(p, storeId);
 
       // Support limit: store admins of this store and organization finance (owner is implied by both) refund
-      // any amount; everyone else is capped by the store setting.
-      let limitMinor: number | null = null;
+      // any amount; everyone else is capped by the store setting — a map of currency → minor units (#969). The
+      // payment's currency is only known inside the refund, so the MAP goes down and `createRefundIn` resolves it.
+      let limitByCurrency: Record<string, number> | null = null;
       // Two independent OpenFGA checks: asked in parallel (one round trip of latency, not two).
       const [isStoreAdmin, isFinance] = await Promise.all([
         can(p, 'store_admin', `store:${storeId}`),
@@ -79,8 +81,7 @@ export function paymentsAdminRouter(opts: PaymentsAdminRouterOptions = {}): Rout
           `SELECT settings FROM store WHERE id = $1`,
           [storeId],
         );
-        const v = s.rows[0]?.settings?.[SUPPORT_REFUND_LIMIT_SETTING];
-        limitMinor = typeof v === 'number' && Number.isFinite(v) ? v : null;
+        limitByCurrency = supportRefundLimits(s.rows[0]?.settings?.[SUPPORT_REFUND_LIMIT_SETTING]);
       }
 
       const { refund } = await createRefund(client, {
@@ -92,7 +93,7 @@ export function paymentsAdminRouter(opts: PaymentsAdminRouterOptions = {}): Rout
         idempotencyKey,
         actor: p.actor,
         requestedBy: p.user.id,
-        limitMinor,
+        limitByCurrency,
       });
       res.status(201).json(refund);
     }),

@@ -166,6 +166,7 @@ export function order(overrides: Partial<Order> = {}): Order {
     shipments: [],
     returns: [],
     cancel_reason: null,
+    cancel_reason_code: null,
     metadata: {},
     ...overrides,
   };

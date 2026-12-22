@@ -200,7 +200,9 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
   it('EUR: one refund of the full capture, refund.issued (cancellation) before order.cancelled, payment_status refunded; re-cancel refunds nothing', async () => {
     const o = await capturedOrder(A, 'EUR', NL);
     expect((await state(o.orderId)).payment_status).toBe('captured');
-    const res = await storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'customer request' });
+    const res = await storeAdminApi.post(cancelPath(A, o.orderId), {
+      reason_code: 'customer_request',
+    });
     expect(res.status).toBe(200);
     spec.assertSchema('Order', res.body);
     expect(res.body).toMatchObject({ status: 'cancelled', payment_status: 'refunded' });
@@ -247,7 +249,9 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
     });
 
     // re-cancel: 200, same order, no second refund anywhere
-    const again = await storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'again' });
+    const again = await storeAdminApi.post(cancelPath(A, o.orderId), {
+      reason_code: 'customer_request',
+    });
     expect(again.status).toBe(200);
     expect(again.body.status).toBe('cancelled');
     const s2 = await state(o.orderId);
@@ -258,7 +262,7 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
 
   it('JPY (brand D, zero-decimal): the whole-yen capture is refunded exactly', async () => {
     const o = await capturedOrder(D, 'JPY', JP);
-    const res = await ownerApi.post(cancelPath(D, o.orderId), { reason: 'customer request' });
+    const res = await ownerApi.post(cancelPath(D, o.orderId), { reason_code: 'customer_request' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ status: 'cancelled', payment_status: 'refunded' });
     const s = await state(o.orderId);
@@ -287,7 +291,9 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
       requestedBy: SEED_IDS.users.storeAdmin,
     });
     expect((await state(o.orderId)).payment_status).toBe('partially_refunded');
-    const res = await storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'customer request' });
+    const res = await storeAdminApi.post(cancelPath(A, o.orderId), {
+      reason_code: 'customer_request',
+    });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ status: 'cancelled', payment_status: 'refunded' });
     const s = await state(o.orderId);
@@ -302,7 +308,9 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
     const o = await capturedOrder(A, 'EUR', NL);
     const before = await state(o.orderId);
     fake.failNextRefund = 'charge_disputed';
-    const res = await storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'customer request' });
+    const res = await storeAdminApi.post(cancelPath(A, o.orderId), {
+      reason_code: 'customer_request',
+    });
     expect(res.status).toBe(402);
     spec.assertSchema('Error', res.body);
     expect(res.body.code).toBe('payment_failed');
@@ -326,7 +334,7 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
     expect(after.topics).not.toContain('order.cancelled');
     // Real Stripe replays a saved refusal on the SAME key for ~24 h — the retry must not use it: attempt 2
     const retry = await storeAdminApi.post(cancelPath(A, o.orderId), {
-      reason: 'customer request',
+      reason_code: 'customer_request',
     });
     expect(retry.status).toBe(200);
     const keys = fake.calls.filter((c) => c.method === 'createRefund').map((c) => c.idempotencyKey);
@@ -343,8 +351,8 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
   it('two concurrent cancels: the order row lock serializes them — one refund at the PSP, both answer 200', async () => {
     const o = await capturedOrder(A, 'EUR', NL);
     const [r1, r2] = await Promise.all([
-      storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'first' }),
-      storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'second' }),
+      storeAdminApi.post(cancelPath(A, o.orderId), { reason_code: 'customer_request' }),
+      storeAdminApi.post(cancelPath(A, o.orderId), { reason_code: 'customer_request' }),
     ]);
     expect([r1.status, r2.status]).toEqual([200, 200]);
     expect(fake.refunds.size).toBe(1);
@@ -355,13 +363,15 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
     const o = await capturedOrder(A, 'EUR', NL);
     const before = await state(o.orderId);
     fake.loseNextRefundAnswer = true;
-    const res = await storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'customer request' });
+    const res = await storeAdminApi.post(cancelPath(A, o.orderId), {
+      reason_code: 'customer_request',
+    });
     expect(res.status).toBeGreaterThanOrEqual(500);
     expect(await state(o.orderId)).toEqual(before);
     expect(fake.refunds.size).toBe(1); // the PSP did refund
     const keys = fake.calls.filter((c) => c.method === 'createRefund').map((c) => c.idempotencyKey);
     const retry = await storeAdminApi.post(cancelPath(A, o.orderId), {
-      reason: 'customer request',
+      reason_code: 'customer_request',
     });
     expect(retry.status).toBe(200);
     const after = fake.calls
@@ -378,7 +388,9 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
   it('a refund the PSP has only accepted (pending): the order is cancelled, the row pending, refund.issued waits for the webhook', async () => {
     const o = await capturedOrder(A, 'EUR', NL);
     fake.pendingNextRefund = true;
-    const res = await storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'customer request' });
+    const res = await storeAdminApi.post(cancelPath(A, o.orderId), {
+      reason_code: 'customer_request',
+    });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('cancelled');
     const s = await state(o.orderId);
@@ -397,7 +409,9 @@ describe('cancelOrder on a captured payment refunds what is still captured (#905
     const o = await capturedOrder(A, 'EUR', NL);
     const before = await state(o.orderId);
     setCancelRefunder(null);
-    const res = await storeAdminApi.post(cancelPath(A, o.orderId), { reason: 'customer request' });
+    const res = await storeAdminApi.post(cancelPath(A, o.orderId), {
+      reason_code: 'customer_request',
+    });
     expect(res.status).toBe(503);
     expect(await state(o.orderId)).toEqual(before);
     expect(fake.refunds.size).toBe(0);

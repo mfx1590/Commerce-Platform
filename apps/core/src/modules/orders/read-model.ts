@@ -26,7 +26,7 @@ export const ORDER_COLS = `id, organization_id, store_id, display_id::text, sale
   currency, locale, status, payment_status, fulfillment_status, shipping_address, billing_address,
   shipping_option_id, shipping_method, promotion_codes, subtotal_minor::text, discount_minor::text,
   shipping_minor::text, tax_minor::text, total_minor::text, placed_at, cancelled_at, completed_at, cancel_reason,
-  metadata`;
+  cancel_reason_code, metadata`;
 
 /** `ORDER_COLS` qualified with the `o` alias (list query joins nothing, but the alias keeps the filters readable). */
 const ORDER_COLS_O = ORDER_COLS.split(',')
@@ -419,7 +419,9 @@ export async function renderAdminOrder(tx: Queryable, orderId: string): Promise<
     })),
     shipments,
     returns: returnItems,
+    // #922: the reason is the code; `cancel_reason` is the optional note (Admin API only — the Store read has neither)
     cancel_reason: o.cancel_reason,
+    cancel_reason_code: o.cancel_reason_code,
     metadata: o.metadata,
   };
 }

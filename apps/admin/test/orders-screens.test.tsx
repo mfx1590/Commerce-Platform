@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LineItemsPanel } from '@/app/(store)/[storeId]/orders/[orderId]/line-items-panel';
@@ -12,7 +12,7 @@ import type { ActionResult } from '@/lib/forms/action-result';
 import type { OrderPermissions } from '@/lib/orders/permissions';
 import { forActions, forFulfilment, forLines, forOrderRows } from '@/lib/orders/projection';
 import { DEFAULT_LIMIT, type TableQuery } from '@/lib/table/query-state';
-import { IDS, line, order, ret, shipment } from './fixtures/orders';
+import { IDS, line, order, payment, ret, shipment } from './fixtures/orders';
 
 const refresh = vi.hoisted(() => vi.fn());
 const push = vi.hoisted(() => vi.fn());
@@ -52,6 +52,7 @@ vi.mock('@/app/actions/bulk-capture', () => ({
 }));
 
 const ALL: OrderPermissions = {
+  refundUnlimited: true,
   canEditOrder: true,
   canCapture: true,
   canBuyLabel: true,
@@ -61,6 +62,7 @@ const ALL: OrderPermissions = {
   canReceiveReturn: true,
 };
 const NONE: OrderPermissions = {
+  refundUnlimited: false,
   canEditOrder: false,
   canCapture: false,
   canBuyLabel: false,
@@ -147,7 +149,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={NONE}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     expect(screen.queryByRole('button')).toBeNull();
@@ -161,7 +163,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     expect(screen.getByRole('button', { name: 'Cancel order' })).toBeInTheDocument();
@@ -180,7 +182,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         )}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     expect(screen.queryByRole('button', { name: 'Cancel order' })).toBeNull();
@@ -197,21 +199,223 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Cancel order' }));
     expect(actions.cancelOrderAction).not.toHaveBeenCalled();
     const confirm = screen.getByRole('button', { name: 'Yes, cancel the order' });
     expect(confirm).toBeDisabled();
-    await user.type(screen.getByLabelText(/Reason/), 'duplicate order');
+    // Nothing chosen at first.
+    expect(screen.getByLabelText(/^Reason/)).toHaveValue('');
+    await user.selectOptions(screen.getByLabelText(/^Reason/), 'duplicate');
     await user.click(confirm);
+    // No note: the body has the code alone.
     await waitFor(() =>
       expect(actions.cancelOrderAction).toHaveBeenCalledWith('store-1', IDS.order, {
-        reason: 'duplicate order',
+        reason_code: 'duplicate',
       }),
     );
     await waitFor(() => expect(refresh).toHaveBeenCalled());
+  });
+
+  it('a refusal the core pins on the note (an erased customer) is shown ON the note, and nothing else', async () => {
+    const user = userEvent.setup();
+    const message = 'this customer was erased; no note can be kept';
+    actions.cancelOrderAction.mockResolvedValue({
+      status: 'error',
+      fieldErrors: { note: message },
+      formError: null,
+    });
+    render(
+      <OrderActions
+        storeId="store-1"
+        order={forActions(order())}
+        locale="en-GB"
+        permissions={ALL}
+        storeSettings={{}}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    await user.selectOptions(screen.getByLabelText(/^Reason/), 'customer_request');
+    const note = screen.getByLabelText('Note (optional)');
+    await user.type(note, 'asked by phone');
+    await user.click(screen.getByRole('button', { name: 'Yes, cancel the order' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(note).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.queryByText('Could not do that.')).toBeNull();
+    // Editing the note withdraws it, so the next attempt (without a note) is clean.
+    await user.clear(note);
+    expect(screen.queryByText(message)).toBeNull();
+  });
+
+  it('a guest order’s note is not promised to erasure (#1012)', async () => {
+    const user = userEvent.setup();
+    render(
+      <OrderActions
+        storeId="store-1"
+        order={forActions(order({ customer_id: null }))}
+        locale="en-GB"
+        permissions={ALL}
+        storeSettings={{}}
+        guestOrder
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    expect(
+      screen.getByText(
+        'Kept on the order and never in the audit log. This is a guest order, so customer erasure does not remove it (#1012).',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/removed by customer erasure/)).toBeNull();
+  });
+
+  it('counts the note in characters, as the core does: 500 emoji fit', async () => {
+    const user = userEvent.setup();
+    render(
+      <OrderActions
+        storeId="store-1"
+        order={forActions(order())}
+        locale="en-GB"
+        permissions={ALL}
+        storeSettings={{}}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    await user.click(screen.getByLabelText('Note (optional)'));
+    await user.paste('😀'.repeat(500));
+    expect(screen.getByText('500 / 500')).toBeInTheDocument();
+  });
+
+  it('the cancel note: optional, at most 500 with a counter, and says where it goes', async () => {
+    const user = userEvent.setup();
+    actions.cancelOrderAction.mockResolvedValue(success(order({ status: 'cancelled' })));
+    render(
+      <OrderActions
+        storeId="store-1"
+        order={forActions(order())}
+        locale="en-GB"
+        permissions={ALL}
+        storeSettings={{}}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Cancel order' }));
+    await user.selectOptions(screen.getByLabelText(/^Reason/), 'customer_request');
+    const note = screen.getByLabelText('Note (optional)');
+    expect(
+      screen.getByText('Kept on the order, never in the audit log, removed by customer erasure.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('0 / 500')).toBeInTheDocument();
+    const confirm = screen.getByRole('button', { name: 'Yes, cancel the order' });
+
+    await user.click(note);
+    await user.paste('x'.repeat(501));
+    expect(screen.getByText('501 / 500')).toBeInTheDocument();
+    expect(note).toHaveAttribute('aria-invalid', 'true');
+    expect(confirm).toBeDisabled();
+
+    await user.clear(note);
+    await user.type(note, '  asked by phone  ');
+    await user.click(confirm);
+    await waitFor(() =>
+      expect(actions.cancelOrderAction).toHaveBeenCalledWith('store-1', IDS.order, {
+        reason_code: 'customer_request',
+        note: 'asked by phone',
+      }),
+    );
+  });
+
+  describe('the support refund limit is per currency, by the PAYMENT refunded (#969)', () => {
+    const SUPPORT = { ...ALL, canEditOrder: false, canCapture: false, refundUnlimited: false };
+    const open = async (storeSettings: Record<string, unknown> | null, permissions = SUPPORT) => {
+      const user = userEvent.setup();
+      render(
+        <OrderActions
+          storeId="store-1"
+          order={forActions(order())}
+          locale="en-GB"
+          permissions={permissions}
+          storeSettings={storeSettings}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: 'Refund' }));
+      return user;
+    };
+
+    it('no setting at all: support has no ceiling, and says so', async () => {
+      await open({});
+      expect(
+        screen.getByText('The store sets no refund limit: support may refund any amount.'),
+      ).toBeInTheDocument();
+    });
+
+    it('a currency the setting does not list: support may not refund in it, said BEFORE submitting', async () => {
+      for (const settings of [
+        { support_refund_limit_minor: { JPY: 5000 } },
+        { support_refund_limit_minor: {} },
+      ]) {
+        await open(settings);
+        expect(screen.getByRole('alert')).toHaveTextContent(
+          "The store's refund limit lists no amount for EUR: support may not refund in EUR. A store admin or finance can.",
+        );
+        expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeDisabled();
+        cleanup();
+      }
+    });
+
+    it('a listed currency: its ceiling, and an amount above it is held for support', async () => {
+      await open({ support_refund_limit_minor: { EUR: 2000, JPY: 9000 } });
+      expect(
+        screen.getByText(
+          'Support may refund up to €20.00 per refund in EUR. Store admins and finance are not limited.',
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(/Above what support may refund: at most €20\.00/),
+      ).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeDisabled();
+    });
+
+    it('goes by the currency of the payment chosen, not the order’s', async () => {
+      const user = userEvent.setup();
+      render(
+        <OrderActions
+          storeId="store-1"
+          order={forActions(
+            order({
+              payments: [
+                payment({ id: 'pay-eur' }),
+                payment({ id: 'pay-jpy', amount: { amount_minor: 9000, currency: 'JPY' } }),
+              ],
+            }),
+          )}
+          locale="en-GB"
+          permissions={SUPPORT}
+          storeSettings={{ support_refund_limit_minor: { EUR: 2000 } }}
+        />,
+      );
+      await user.click(screen.getByRole('button', { name: 'Refund' }));
+      expect(screen.queryByRole('alert')).toBeNull();
+      await user.selectOptions(screen.getByLabelText('Payment'), 'pay-jpy');
+      expect(screen.getByRole('alert')).toHaveTextContent('support may not refund in JPY');
+    });
+
+    it('organization finance is not held either, though it cannot edit the order (refund-router.ts)', async () => {
+      await open({ support_refund_limit_minor: {} }, { ...SUPPORT, refundUnlimited: true });
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeEnabled();
+    });
+
+    it('a store admin is told the limit and is not held by it', async () => {
+      await open({ support_refund_limit_minor: {} }, ALL);
+      expect(screen.queryByRole('alert')).toBeNull();
+      expect(screen.getByRole('button', { name: /^Yes, refund/ })).toBeEnabled();
+    });
+
+    it('a store that could not be read claims nothing', async () => {
+      await open(null);
+      expect(screen.getByText(/refund limit could not be read/)).toBeInTheDocument();
+    });
   });
 
   it('a refund retried after a network failure reuses the idempotency key; the next refund gets a new one', async () => {
@@ -230,7 +434,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={5000}
+        storeSettings={{ support_refund_limit_minor: { EUR: 5000 } }}
         mintKey={mintKey}
       />,
     );
@@ -238,7 +442,11 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
     await user.click(screen.getByRole('button', { name: 'Refund' }));
     // The ceiling and the support limit are both stated.
     expect(screen.getByText(/Up to €53\.37 can still be refunded/)).toBeInTheDocument();
-    expect(screen.getByText(/may refund up to €50\.00 per refund/)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Support may refund up to €50\.00 per refund in EUR\. Store admins and finance are not limited\./,
+      ),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Yes, refund/ }));
     await waitFor(() => expect(actions.createRefundAction).toHaveBeenCalledTimes(1));
@@ -275,7 +483,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Refund' }));
@@ -292,7 +500,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         order={forActions(order())}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Refund' }));
@@ -319,7 +527,7 @@ describe('order actions: gating, confirmation and the refund idempotency key', (
         )}
         locale="en-GB"
         permissions={ALL}
-        supportRefundLimitMinor={null}
+        storeSettings={{}}
       />,
     );
     await user.click(screen.getByRole('button', { name: 'Request return' }));

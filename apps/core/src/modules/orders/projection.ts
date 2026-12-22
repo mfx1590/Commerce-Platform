@@ -20,7 +20,8 @@ export interface OrderProjection {
   placed_at: string;
   cancelled_at: string | null;
   completed_at: string | null;
-  cancel_reason: string | null;
+  /** `order.cancelled`'s `reason` — the reason CODE since #922. The note is in no event, so no projection has it. */
+  cancel_reason_code: string | null;
   /** Every event applied, in order (topic only) — handy in test failures. */
   applied: string[];
 }
@@ -72,7 +73,7 @@ export function applyOrderEvent(
       placed_at: String(p.placed_at),
       cancelled_at: null,
       completed_at: null,
-      cancel_reason: null,
+      cancel_reason_code: null,
       applied: ['order.placed'],
     };
   }
@@ -90,7 +91,7 @@ export function applyOrderEvent(
     case 'order.cancelled':
       next.status = 'cancelled';
       next.cancelled_at = String(p.cancelled_at);
-      next.cancel_reason = (p.reason as string | null) ?? null;
+      next.cancel_reason_code = (p.reason as string | null) ?? null;
       next.totals = totalsOf(p, state.totals);
       return next;
     case 'order.updated':

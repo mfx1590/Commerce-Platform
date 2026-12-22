@@ -402,6 +402,8 @@ describe('eraseCustomer / buildCustomerExport (#414, GDPR)', () => {
           addresses_deleted: 1,
           consents_deleted: 0,
           exports_deleted: 0,
+          // #922: the free-text cancel notes on the customer's orders (none here); the orders themselves stay
+          order_cancel_notes_erased: 0,
           identity_unlinked: true,
           identity_deleted: false,
         },

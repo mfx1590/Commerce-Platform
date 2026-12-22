@@ -615,6 +615,56 @@
   metadata naming another order, the lock order with a second session holding the order row) and the collision test
   extended (sibling orphan, later refund, ordinary flag). Mutation-checked (6).
 
+### 2026-12-22 · update preconditions, per-currency support refund limit, cancel reason code (#975, #967, #969, #972, #922; PR #1011)
+
+- **`expected_updated_at` on the six wholesale PATCHes (#975).** `updateStore`, `updateCampaign`, `updateSegment`,
+  `updateSegmentTemplate`, `updateFeed` and `updateShippingOption` apply the write only when the row's
+  `updated_at` is exactly the instant the client read; otherwise 409 `stale` (new error code) and nothing is
+  written — no row, no audit row, no event. New `src/lib/precondition.ts`; the comparison is made in SQL on the
+  stored value (millisecond columns since @platform/db 0210), as the client sent it. Optional: a caller that sends
+  none is served as before.
+- **What counts as an edit of a store.** A change of the currency or locale set (through `updateStore`,
+  `addCurrency` or `addLocale`) moves `store.updated_at`; an `updateStore` that changes nothing writes nothing and
+  moves nothing; placing an order does not move it (db 0210). `ShippingOption` responses carry `updated_at`.
+- **`support_refund_limit_minor` is a map of currency → minor units (#969)** and fails closed: a currency missing from
+  the map means `support` may not refund in it (403 naming the currency), `{}` refuses every support refund, and a
+  stored value nobody can read is never "no ceiling". Its keys must be currencies the store has after the request
+  (422 on `support_refund_limit_minor.<CUR>`). Store admins and finance are not limited. The seed writes
+  `{ <default currency>: 5000 }`.
+- **`shipping.services` is refused (#972):** 422 on a write (it stays listed in `STORE_SETTINGS_SHAPES` as removed —
+  an unlisted key would be stored untouched); `carrierConfigFor` no longer has `services`.
+- **The contract lists what the core checks (#967):** `settings-schema.test.ts` pins the `StoreSettings` list in
+  admin-api.yaml to `STORE_SETTINGS_SHAPES`, path by path and expectation text by expectation text.
+- **`cancelOrder` takes `reason_code` + an optional `note` (≤ 500) (#922).** The code is stored in
+  `"order".cancel_reason_code`, written to the audit row (`reason_code`, `note_present`) and to `order.cancelled`
+  (`reason`), and is what a payment provider's void receives. The note is `"order".cancel_reason` and nothing else:
+  not in the audit log, not in an event, not sent to a provider. `eraseCustomer` nulls it through the orders
+  module's `eraseCancelNotesForCustomer` (one `order.updated` and one empty audit row `order.cancel_note_erase` per
+  order). A cancel that arrives from Stripe is `payment_failed` with Stripe's own reason value as the note.
+  BREAKING for a caller that sends `{ reason }`.
+- Tests: `test/update-preconditions.test.ts`, `test/precondition.test.ts`, `test/store-settings-limits.test.ts`,
+  `test/cancel-reason.test.ts`, additions to `settings-schema.test.ts`, `payments/refunds.test.ts`,
+  `payments/webhooks.test.ts`, `test/order-audit.test.ts`, `test/admin-api.test.ts`.
+
+### Fixed — a customer who is already erased keeps no cancel note (#922 review)
+
+- **`cancelOrder` refuses a note on an order whose customer is erased**: 400 `validation_error` with
+  `details.note` = "this customer was erased; no note can be kept", before anything is voided or refunded. Erasure
+  removes a customer's notes once; a note written afterwards would have stayed for good. The same cancel without a
+  note goes through. The check reads the customer row `FOR SHARE` under the order's lock, so a cancel and an erasure
+  running at the same time cannot both miss each other. Guest orders are unaffected (#1012).
+- New `CancelOrderInput.noteForErasedCustomer`: `refuse` (default) or `drop`. The payment webhook passes `drop`: a
+  provider-side cancel of an erased customer's order stores the code only, not Stripe's reason token.
+- **`eraseCustomer` / `eraseMe` on an already-erased customer run the note sweep again** before answering
+  `erased: false`. Nothing else is repeated (no second `customer.erased`, no second `customer.erase` audit row); the
+  sweep writes only where it finds a note.
+- `eraseCancelNotesForCustomer(tx, { storeId, customerId }, actor)` — the store is now part of the statement, so
+  it is confined to the customer's store on an organization-scope client too (row security already confined a store
+  client).
+- **One length rule for the note**: at most 500 Unicode code points after trimming — what the contract's `maxLength`
+  and Postgres count. The core counted UTF-16 units, so a note of 251–500 emoji passed the contract and got a 400.
+- `supportRefundLimits` builds its map without a prototype (#969 review nit).
+
 ## Phase 2 (window 1, contracts-v0.3)
 
 ### 2026-10-03 · the customer on carts and orders — review fixes (#325)
