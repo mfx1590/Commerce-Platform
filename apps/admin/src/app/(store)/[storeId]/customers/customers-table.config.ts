@@ -1,4 +1,5 @@
 import type { TableQueryDefaults } from '@/lib/table/query-state';
+import { text, uuid, type FilterRules } from '@/lib/table/filter-rules';
 
 /** Plain module (no `'use client'`) — imported by the server page as well as the client table. */
 
@@ -7,6 +8,9 @@ export const CUSTOMERS_SORTABLE_COLUMNS = ['created_at', 'email', 'last_name'] a
 
 /** The contract's own filter parameters — anything else would be a 400. */
 export const CUSTOMER_FILTER_KEYS = ['q', 'group_id'] as const;
+
+/** What each filter may hold: `listCustomers`' parameter types (`test/list-params-drift.test.ts`). */
+export const CUSTOMER_FILTER_RULES: FilterRules = { q: text(), group_id: uuid() };
 
 /**
  * What the ADDRESS may carry (#946): every filter except the free-text `q`. A typed email in the URL lands in

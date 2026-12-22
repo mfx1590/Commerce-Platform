@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { readUnlessInvalid } from '@/lib/table/filter-rules';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -9,7 +10,12 @@ import { holds, type PermissionRule } from '@/lib/permissions/rules';
 import { loadPrincipal } from '@/lib/principal';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { ProductsTable } from './products-table';
-import { PRODUCTS_TABLE_DEFAULTS, PRODUCT_FILTER_KEYS } from './products-table.config';
+import {
+  PRODUCT_FILTER_KEYS,
+  PRODUCT_FILTER_RULES,
+  PRODUCTS_SORTABLE_COLUMNS,
+  PRODUCTS_TABLE_DEFAULTS,
+} from './products-table.config';
 import { StatusFilter } from './status-filter';
 
 export const dynamic = 'force-dynamic';
@@ -30,9 +36,17 @@ export default async function CatalogPage({
     if (typeof value === 'string') search.set(key, value);
   }
 
-  const query = parseTableQuery(search, PRODUCT_FILTER_KEYS, PRODUCTS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    PRODUCT_FILTER_KEYS,
+    PRODUCTS_TABLE_DEFAULTS,
+    PRODUCTS_SORTABLE_COLUMNS,
+    PRODUCT_FILTER_RULES,
+  );
   const [result, categories, principal] = await Promise.all([
-    listProducts(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () =>
+      listProducts(storeId, toContractQuery(query, { sortable: true })),
+    ),
     listCategories(storeId),
     loadPrincipal(),
   ]);

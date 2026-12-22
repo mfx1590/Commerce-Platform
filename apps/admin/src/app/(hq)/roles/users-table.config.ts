@@ -1,4 +1,5 @@
 import type { TableQueryDefaults } from '@/lib/table/query-state';
+import { text, type FilterRules } from '@/lib/table/filter-rules';
 
 /** Plain module (no `'use client'`) — imported by the server page as well as the client table. */
 
@@ -7,6 +8,9 @@ export const USERS_SORTABLE_COLUMNS = ['email', 'display_name', 'created_at'] as
 
 /** The operation's only filter parameter; anything else would be a 400. */
 export const USER_FILTER_KEYS = ['q'] as const;
+
+/** What each filter may hold: `listUsers`' parameter types (`test/list-params-drift.test.ts`). */
+export const USER_FILTER_RULES: FilterRules = { q: text() };
 
 /**
  * What the ADDRESS may carry: nothing (#946, #1009 review). `q` on this list is a staff **name or

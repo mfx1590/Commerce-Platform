@@ -5,7 +5,10 @@ import type { AdminComponents } from '@/lib/api/admin-client';
 import type { ActionResult } from '@/lib/forms/action-result';
 import { outcomeOf, type BulkReport, type BulkSelection } from '@/lib/table/bulk';
 import { runStoreBulkAction } from '@/lib/table/bulk-server';
-import { PRODUCT_FILTER_KEYS } from '@/app/(store)/[storeId]/catalog/products-table.config';
+import {
+  PRODUCT_FILTER_KEYS,
+  PRODUCT_FILTER_RULES,
+} from '@/app/(store)/[storeId]/catalog/products-table.config';
 
 type Product = AdminComponents['Product'];
 
@@ -17,6 +20,7 @@ type Product = AdminComponents['Product'];
  */
 const products = {
   filterKeys: PRODUCT_FILTER_KEYS,
+  filterRules: PRODUCT_FILTER_RULES,
   idOf: (product: Product) => product.id,
   labelOf: (product: Product) => product.title,
 };

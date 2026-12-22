@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { readUnlessInvalid } from '@/lib/table/filter-rules';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -9,7 +10,12 @@ import { loadPrincipal } from '@/lib/principal';
 import { listCampaigns } from '../_api';
 import { MarketingNav } from '../section-nav';
 import { CampaignsTable } from './campaigns-table';
-import { CAMPAIGNS_TABLE_DEFAULTS, CAMPAIGN_FILTER_KEYS } from './campaigns-table.config';
+import {
+  CAMPAIGN_FILTER_KEYS,
+  CAMPAIGN_FILTER_RULES,
+  CAMPAIGNS_SORTABLE_COLUMNS,
+  CAMPAIGNS_TABLE_DEFAULTS,
+} from './campaigns-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -29,9 +35,17 @@ export default async function CampaignsPage({
     if (typeof value === 'string') search.set(key, value);
   }
 
-  const query = parseTableQuery(search, CAMPAIGN_FILTER_KEYS, CAMPAIGNS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    CAMPAIGN_FILTER_KEYS,
+    CAMPAIGNS_TABLE_DEFAULTS,
+    CAMPAIGNS_SORTABLE_COLUMNS,
+    CAMPAIGN_FILTER_RULES,
+  );
   const [result, principal] = await Promise.all([
-    listCampaigns(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () =>
+      listCampaigns(storeId, toContractQuery(query, { sortable: true })),
+    ),
     loadPrincipal(),
   ]);
   const canAdmin =

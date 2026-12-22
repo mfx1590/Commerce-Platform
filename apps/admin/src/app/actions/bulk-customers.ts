@@ -9,6 +9,7 @@ import { refuseUnlessPermitted } from '@/lib/permissions/guard';
 import {
   CUSTOMER_FILTER_KEYS,
   displayName,
+  CUSTOMER_FILTER_RULES,
 } from '@/app/(store)/[storeId]/customers/customers-table.config';
 
 type Customer = AdminComponents['Customer'];
@@ -85,6 +86,7 @@ export async function bulkAssignCustomerGroupAction(
     storeId,
     selection,
     filterKeys: CUSTOMER_FILTER_KEYS,
+    filterRules: CUSTOMER_FILTER_RULES,
     idOf: (customer) => customer.id,
     labelOf: (customer) => displayName(customer),
     listPage: (filters) => (page, limit) => listCustomers(storeId, { ...filters, page, limit }),

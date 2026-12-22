@@ -1,4 +1,5 @@
 import { StoreSectionGuard } from '@/components/shell/section-guard';
+import { readUnlessInvalid } from '@/lib/table/filter-rules';
 import { EmptyPanel } from '@/components/states/state-panel';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { SelectFilter } from '@/components/table/url-filters';
@@ -8,7 +9,12 @@ import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { mayAdministerCustomer } from '@/lib/customers/permissions';
 import { loadPrincipal } from '@/lib/principal';
 import { CustomersTable } from './customers-table';
-import { CUSTOMERS_TABLE_DEFAULTS, CUSTOMER_URL_FILTER_KEYS } from './customers-table.config';
+import {
+  CUSTOMER_FILTER_RULES,
+  CUSTOMER_URL_FILTER_KEYS,
+  CUSTOMERS_SORTABLE_COLUMNS,
+  CUSTOMERS_TABLE_DEFAULTS,
+} from './customers-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,7 +49,13 @@ export default async function CustomersPage({
   }
 
   // `CUSTOMER_URL_FILTER_KEYS` is #946's: the search term is never one of them (it stays in memory).
-  const query = parseTableQuery(search, CUSTOMER_URL_FILTER_KEYS, CUSTOMERS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    CUSTOMER_URL_FILTER_KEYS,
+    CUSTOMERS_TABLE_DEFAULTS,
+    CUSTOMERS_SORTABLE_COLUMNS,
+    CUSTOMER_FILTER_RULES,
+  );
   /*
    * `listPriceLists` is read for one sentence in the bulk confirmation: a group that a price list
    * is scoped to changes what those customers PAY, and that belongs in the question rather than in
@@ -51,7 +63,9 @@ export default async function CustomersPage({
    * not fatal — the dialog simply says less.
    */
   const [result, groups, principal, priceLists] = await Promise.all([
-    listCustomers(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () =>
+      listCustomers(storeId, toContractQuery(query, { sortable: true })),
+    ),
     listCustomerGroups(storeId),
     loadPrincipal(),
     listPriceLists(storeId),

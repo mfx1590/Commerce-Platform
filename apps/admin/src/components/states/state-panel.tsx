@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import type { AdminError } from '@/lib/api/admin-client';
 import { NOT_IMPLEMENTED } from '@/lib/api/not-implemented';
+import { INVALID_FILTERS } from '@/lib/table/filter-rules';
 import { RetryButton } from './retry-button';
 
 /**
@@ -226,6 +227,7 @@ export function NotImplementedPanel({ error }: { error: AdminError }) {
 
 export function RequestErrorPanel({ status, error }: { status: number; error: AdminError }) {
   if (error.code === NOT_IMPLEMENTED) return <NotImplementedPanel error={error} />;
+  if (error.code === INVALID_FILTERS) return <InvalidFiltersPanel error={error} />;
   const unreachable = status === 0;
   return (
     <StatePanel
@@ -248,6 +250,28 @@ export function RequestErrorPanel({ status, error }: { status: number; error: Ad
  * Screens should call this rather than branching on status themselves — that is what keeps the
  * pattern one pattern.
  */
+/**
+ * The admin read nothing because a filter in the address can't be used (`lib/table/filter-rules.ts`). Leaving
+ * the filter out would have shown more than was asked for, so the panel names it and offers a clean list.
+ */
+export function InvalidFiltersPanel({ error }: { error: AdminError }) {
+  return (
+    <StatePanel
+      title="These filters can't be used"
+      description={error.message}
+      action={
+        <Link href="?">
+          <Button variant="secondary">Clear filters</Button>
+        </Link>
+      }
+    >
+      <p className="text-muted text-sm">
+        A link or a bookmark may hold a value this list doesn&rsquo;t take. Nothing was read.
+      </p>
+    </StatePanel>
+  );
+}
+
 export function ApiStatePanel({
   status,
   error,
@@ -266,6 +290,7 @@ export function ApiStatePanel({
   hint?: string;
 }) {
   if (error.code === NOT_IMPLEMENTED) return <NotImplementedPanel error={error} />;
+  if (error.code === INVALID_FILTERS) return <InvalidFiltersPanel error={error} />;
   if (status === 401) return <UnauthorizedPanel />;
   if (status === 403) {
     return <ForbiddenPanel error={error} {...(hint === undefined ? {} : { hint })} />;

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { checkFilters, readUnlessInvalid } from '@/lib/table/filter-rules';
 import { HqSectionGuard } from '@/components/shell/section-guard';
 import { RequestErrorPanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
@@ -16,7 +17,11 @@ import {
 } from '@/lib/warehouse';
 import { ExportStockItemsButton } from './export-stock-items';
 import { StockItemDetail, type DetailView } from './stock-item-detail';
-import { STOCK_ITEM_DEFAULT_LIMIT, STOCK_ITEM_PAGE_SIZES } from './stock-items.config';
+import {
+  STOCK_ITEM_DEFAULT_LIMIT,
+  STOCK_ITEM_FILTER_RULES,
+  STOCK_ITEM_PAGE_SIZES,
+} from './stock-items.config';
 import {
   ApproveButton,
   PoolVariantForm,
@@ -232,23 +237,30 @@ async function StockItems({
   /** Active warehouses: where stock can be moved. */
   warehouseOptions: { value: string; label: string }[];
 }) {
-  const sku = param(raw, 'sku');
-  const storeId = uuidParam(raw, 'store_id');
-  const shared = param(raw, 'shared') === 'true';
+  // Checked against the operation's types (`STOCK_ITEM_FILTER_RULES`). A store id that is not one used to be
+  // dropped, which listed every store's items under a filter the reader thought was on: now nothing is read
+  // and the filter is named (#870 item 2).
+  const checked = checkFilters(
+    { sku: param(raw, 'sku'), store_id: param(raw, 'store_id'), shared: param(raw, 'shared') },
+    STOCK_ITEM_FILTER_RULES,
+  );
+  const sku = checked.filters['sku'] ?? '';
+  const storeId = checked.filters['store_id'] ?? '';
+  const shared = checked.filters['shared'] === 'true';
   const page = pageParam(raw);
   const limit = limitParam(raw);
   /*
    * The three filters the operation takes, built once: the list reads them, and the CSV export is
-   * handed the same object so the file is the list on screen and nothing wider. `store_id` keeps
-   * its uuid check here — `listStockItems` would answer 400 on anything else, and a filter that
-   * silently matched nothing is worse than one that is ignored.
+   * handed the same object so the file is the list on screen and nothing wider.
    */
   const filters: Record<string, string> = {
     ...(sku === '' ? {} : { sku }),
     ...(storeId === '' ? {} : { store_id: storeId }),
     ...(shared ? { shared: 'true' } : {}),
   };
-  const result = await listStockItems({ ...filters, page, limit });
+  const result = await readUnlessInvalid({ invalidFilters: checked.invalid }, () =>
+    listStockItems({ ...filters, page, limit }),
+  );
   const items: StockItem[] = result.ok ? result.data.items : [];
 
   // One item's ledger or reservations, opened from its row (`?item=&view=`; `dpage` pages it).

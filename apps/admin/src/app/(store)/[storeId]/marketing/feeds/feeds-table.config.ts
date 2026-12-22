@@ -1,4 +1,5 @@
 import type { TableQueryDefaults } from '@/lib/table/query-state';
+import { oneOf, type FilterRules } from '@/lib/table/filter-rules';
 
 /** Plain module (not `'use client'`) — see the note in `campaigns-table.config.ts`. */
 
@@ -24,4 +25,13 @@ export const CHANNEL_LABEL: Record<string, string> = {
   meta: 'Meta',
   tiktok: 'TikTok',
   pinterest: 'Pinterest',
+};
+
+/** `ProductFeed.status`, as `listFeeds` filters it. */
+export const FEED_STATUSES = ['draft', 'active', 'paused', 'error'] as const;
+
+/** What each filter may hold: `listFeeds`' parameter types (`test/list-params-drift.test.ts`). */
+export const FEED_FILTER_RULES: FilterRules = {
+  channel: oneOf(FEED_CHANNELS),
+  status: oneOf(FEED_STATUSES),
 };

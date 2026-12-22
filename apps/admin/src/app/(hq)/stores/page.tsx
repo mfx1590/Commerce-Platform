@@ -5,7 +5,11 @@ import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { listStores } from '@/lib/api/admin';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { StoresTable } from './stores-table';
-import { STORES_TABLE_DEFAULTS } from './stores-table.config';
+import {
+  STORES_FILTER_RULES,
+  STORES_SORTABLE_COLUMNS,
+  STORES_TABLE_DEFAULTS,
+} from './stores-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +30,13 @@ export default async function StoresPage({
 
   // `listStores` (Admin API 0.2.0) takes page, limit, sort and order — no filters.
   // `created_at` desc is the contract's own default, so it is omitted from the URL.
-  const query = parseTableQuery(params, [], STORES_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    params,
+    [],
+    STORES_TABLE_DEFAULTS,
+    STORES_SORTABLE_COLUMNS,
+    STORES_FILTER_RULES,
+  );
   const result = await listStores(toContractQuery(query, { sortable: true }));
 
   return (

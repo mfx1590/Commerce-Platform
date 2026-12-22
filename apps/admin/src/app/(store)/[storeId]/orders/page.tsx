@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { readUnlessInvalid } from '@/lib/table/filter-rules';
 import { DateRangeFilter } from '@/components/table/url-filters';
 import { StoreSectionGuard } from '@/components/shell/section-guard';
 import { EmptyPanel } from '@/components/states/state-panel';
@@ -11,7 +12,12 @@ import { loadPrincipal } from '@/lib/principal';
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { OrderFilters } from './order-filters';
 import { OrdersTable } from './orders-table';
-import { ORDERS_TABLE_DEFAULTS, ORDER_URL_FILTER_KEYS } from './orders-table.config';
+import {
+  ORDER_FILTER_RULES,
+  ORDER_URL_FILTER_KEYS,
+  ORDERS_SORTABLE_COLUMNS,
+  ORDERS_TABLE_DEFAULTS,
+} from './orders-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,9 +41,15 @@ export default async function OrdersPage({
     if (typeof value === 'string') search.set(key, value);
   }
 
-  const query = parseTableQuery(search, ORDER_URL_FILTER_KEYS, ORDERS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    ORDER_URL_FILTER_KEYS,
+    ORDERS_TABLE_DEFAULTS,
+    ORDERS_SORTABLE_COLUMNS,
+    ORDER_FILTER_RULES,
+  );
   const [result, store, principal] = await Promise.all([
-    listOrders(storeId, toContractQuery(query, { sortable: true })),
+    readUnlessInvalid(query, () => listOrders(storeId, toContractQuery(query, { sortable: true }))),
     getStore(storeId),
     loadPrincipal(),
   ]);

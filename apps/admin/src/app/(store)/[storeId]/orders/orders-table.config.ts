@@ -1,4 +1,5 @@
 import type { TableQueryDefaults } from '@/lib/table/query-state';
+import { dateTime, oneOf, text, uuid, type FilterRules } from '@/lib/table/filter-rules';
 
 /**
  * Plain module, not the `'use client'` one — a constant exported from a client module and imported
@@ -28,6 +29,20 @@ export const ORDER_FILTER_KEYS = [
  * POST bodies, through `ORDER_FILTER_KEYS`.
  */
 export const ORDER_URL_FILTER_KEYS = ORDER_FILTER_KEYS.filter((key) => key !== 'q');
+
+/**
+ * What each filter may hold: `listOrders`' parameter types (`test/list-params-drift.test.ts`). The contract
+ * types `payment_status` and `fulfillment_status` as plain strings, so they are text here too.
+ */
+export const ORDER_FILTER_RULES: FilterRules = {
+  q: text(),
+  status: oneOf(['pending', 'confirmed', 'processing', 'completed', 'cancelled']),
+  payment_status: text(),
+  fulfillment_status: text(),
+  customer_id: uuid(),
+  placed_from: dateTime(),
+  placed_to: dateTime(),
+};
 
 export const ORDERS_TABLE_DEFAULTS: TableQueryDefaults = { sort: 'placed_at', order: 'desc' };
 

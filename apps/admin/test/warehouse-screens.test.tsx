@@ -221,9 +221,19 @@ describe('stock items', () => {
     });
   });
 
-  it('a non-uuid store filter is dropped', async () => {
+  it('a store filter that is not an id is named, and nothing is read: dropping it would list every store', async () => {
     await renderPage({ store_id: 'nope' });
-    expect(api.listStockItems).toHaveBeenCalledWith({ page: 1, limit: 25 });
+    expect(api.listStockItems).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole('heading', { name: "These filters can't be used" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/the store id filter can't be used/)).toBeInTheDocument();
+  });
+
+  it('shared must be true or false', async () => {
+    await renderPage({ shared: 'yes' });
+    expect(api.listStockItems).not.toHaveBeenCalled();
+    expect(screen.getByText(/the shared filter can't be used/)).toBeInTheDocument();
   });
 
   it('offers 25 / 50 / 100 rows, marks the current one, and starts over at page 1', async () => {

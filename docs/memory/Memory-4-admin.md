@@ -557,6 +557,10 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     the `redirect_uri` matched the registered one — the only simulated hop is the browser itself.
 
 ## In progress
+- **12-22: sort and filter validation on every list** (`admin/phase6-list-validation`, after #1009). Rules in
+  `lib/table/filter-rules.ts`, the drift table in `test/list-params-drift.test.ts`. Merchandising rules exempt (no
+  API filters, #991). Next: the cancel dialog (#922) on window 1's `integration/core-preconditions` after its
+  commit 5, waiting for the manager's word. #1029 (vite) merged.
 - **12-06 resumed.** Merged: #970, #996, #997, #998, #1004, #1005, #1006. Now: `admin/phase6-review-nits` (the
   nits of those verdicts). Next, once window 10's #1009 (sort allow-list in `parseTableQuery`) merges: adopt it on
   every other list, sortable columns from the yaml, pinned by a drift test. Plan it read-only until then. The stack is

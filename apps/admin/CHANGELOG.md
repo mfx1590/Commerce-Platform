@@ -2190,3 +2190,17 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   whose ledger was open.
 - No sort: `listStockItems` takes no `sort` parameter, so the list offers none rather than inventing
   an order the operation cannot honour.
+
+### Fixed — #870 item 2: sort and filter values are checked on every list
+
+- **Sort:** every list passes the columns its operation sorts by; an unknown sort falls back to the default. The
+  customers and orders searches (POST) did not check the sort in their request body; they do now.
+- **Filters:** each value is checked against its contract type before the API is called. A bad one is named on screen
+  ("These filters can't be used", with Clear filters) and nothing is read.
+- **On every path, with the same rules:** the page, the POST search, bulk "all matching" and the CSV export each refuse
+  the same bad filter before any read.
+- **HQ › Warehouse:** a store filter that wasn't an id was dropped, which listed every store's items. Now it is named
+  and nothing is read.
+- Tests: `list-params-drift` (new) pins every list's sortable columns, filters and filter types to `admin-api.yaml`
+  and fails on a list that skips the checks; `list-validation` (new) refuses the same bad filter on each path. `js-yaml`
+  (5.5.0, already in the lockfile through `@platform/contracts`) is a dev dependency of the admin for the drift test.

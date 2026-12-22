@@ -9,9 +9,10 @@ import { listAuditLog, listStores, listUserRoles, listUsers } from '@/lib/api/ad
 import { parseTableQuery, toContractQuery } from '@/lib/table/query-state';
 import { StaffUsersTable } from './users-table';
 import {
+  USER_FILTER_RULES,
+  USER_URL_FILTER_KEYS,
   USERS_SORTABLE_COLUMNS,
   USERS_TABLE_DEFAULTS,
-  USER_URL_FILTER_KEYS,
 } from './users-table.config';
 import type { AdminComponents } from '@/lib/api/admin-client';
 import { loadPrincipal } from '@/lib/principal';
@@ -87,6 +88,7 @@ export default async function RolesPage({
     USER_URL_FILTER_KEYS,
     USERS_TABLE_DEFAULTS,
     USERS_SORTABLE_COLUMNS,
+    USER_FILTER_RULES,
   );
 
   const [users, stores] = await Promise.all([

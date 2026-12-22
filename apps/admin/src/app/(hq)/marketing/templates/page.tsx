@@ -22,7 +22,7 @@ export default async function TemplatesPage({
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value === 'string') params.set(key, value);
   }
-  const query = parseTableQuery(params, [], { sort: null, order: 'desc' });
+  const query = parseTableQuery(params, [], { sort: null, order: 'desc' }, [], {});
   const [result, principal] = await Promise.all([
     listSegmentTemplates(toContractQuery(query)),
     loadPrincipal(),

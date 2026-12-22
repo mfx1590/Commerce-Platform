@@ -15,6 +15,8 @@ import { PromotionsTable } from './promotions-table';
 import {
   PROMOTIONS_TABLE_DEFAULTS,
   PROMOTION_FILTER_KEYS,
+  PROMOTION_FILTER_RULES,
+  PROMOTIONS_SORTABLE_COLUMNS,
   last30Days,
 } from './promotions-table.config';
 
@@ -42,7 +44,13 @@ export default async function PromotionsPage({
   for (const [key, value] of Object.entries(raw)) {
     if (typeof value === 'string') search.set(key, value);
   }
-  const query = parseTableQuery(search, PROMOTION_FILTER_KEYS, PROMOTIONS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    PROMOTION_FILTER_KEYS,
+    PROMOTIONS_TABLE_DEFAULTS,
+    PROMOTIONS_SORTABLE_COLUMNS,
+    PROMOTION_FILTER_RULES,
+  );
   const range = last30Days();
 
   // Four reads in parallel, each failing alone: the report is window 17's route and the core may

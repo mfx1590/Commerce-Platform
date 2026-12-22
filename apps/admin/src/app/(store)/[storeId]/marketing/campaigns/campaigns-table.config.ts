@@ -1,4 +1,5 @@
 import type { TableQueryDefaults } from '@/lib/table/query-state';
+import { oneOf, type FilterRules } from '@/lib/table/filter-rules';
 
 /**
  * Plain module, not the `'use client'` one — a constant exported from a client module and imported by a server
@@ -40,3 +41,9 @@ export const CAMPAIGN_STATUS_TONE: Record<string, 'success' | 'neutral' | 'warni
  */
 export const LAUNCHABLE: readonly string[] = ['draft', 'scheduled', 'paused'];
 export const ENDABLE: readonly string[] = ['active', 'paused'];
+
+/** What each filter may hold: `listCampaigns`' parameter types (`test/list-params-drift.test.ts`). */
+export const CAMPAIGN_FILTER_RULES: FilterRules = {
+  status: oneOf(CAMPAIGN_STATUSES),
+  type: oneOf(CAMPAIGN_TYPES),
+};

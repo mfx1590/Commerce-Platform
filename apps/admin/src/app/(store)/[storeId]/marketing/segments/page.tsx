@@ -9,7 +9,12 @@ import { loadPrincipal } from '@/lib/principal';
 import { listSegments } from '../_api';
 import { MarketingNav } from '../section-nav';
 import { SegmentsTable } from './segments-table';
-import { SEGMENTS_TABLE_DEFAULTS, SEGMENT_FILTER_KEYS } from './segments-table.config';
+import {
+  SEGMENT_FILTER_KEYS,
+  SEGMENT_FILTER_RULES,
+  SEGMENTS_SORTABLE_COLUMNS,
+  SEGMENTS_TABLE_DEFAULTS,
+} from './segments-table.config';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +33,13 @@ export default async function SegmentsPage({
     if (typeof value === 'string') search.set(key, value);
   }
 
-  const query = parseTableQuery(search, SEGMENT_FILTER_KEYS, SEGMENTS_TABLE_DEFAULTS);
+  const query = parseTableQuery(
+    search,
+    SEGMENT_FILTER_KEYS,
+    SEGMENTS_TABLE_DEFAULTS,
+    SEGMENTS_SORTABLE_COLUMNS,
+    SEGMENT_FILTER_RULES,
+  );
   const [result, principal] = await Promise.all([
     listSegments(storeId, toContractQuery(query, { sortable: true })),
     loadPrincipal(),

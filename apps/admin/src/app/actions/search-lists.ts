@@ -24,13 +24,18 @@ import {
   type TableQuery,
   type TableQueryDefaults,
 } from '@/lib/table/query-state';
+import { invalidFiltersMessage, type FilterRules } from '@/lib/table/filter-rules';
 import { MAX_SEARCH_TERM } from '@/lib/table/search-term';
 import {
+  CUSTOMERS_SORTABLE_COLUMNS,
   CUSTOMERS_TABLE_DEFAULTS,
+  CUSTOMER_FILTER_RULES,
   CUSTOMER_URL_FILTER_KEYS,
 } from '@/app/(store)/[storeId]/customers/customers-table.config';
 import {
+  ORDERS_SORTABLE_COLUMNS,
   ORDERS_TABLE_DEFAULTS,
+  ORDER_FILTER_RULES,
   ORDER_URL_FILTER_KEYS,
 } from '@/app/(store)/[storeId]/orders/orders-table.config';
 import {
@@ -68,6 +73,7 @@ function toQuery(
   filterKeys: readonly string[],
   defaults: TableQueryDefaults,
   sortable?: readonly string[],
+  rules?: FilterRules,
 ): TableQuery {
   const params = new URLSearchParams();
   const source = (typeof request === 'object' && request !== null ? request : {}) as Record<
@@ -84,7 +90,12 @@ function toQuery(
       if (typeof value === 'string') params.set(key, value);
     }
   }
-  return parseTableQuery(params, filterKeys, defaults, sortable);
+  return parseTableQuery(params, filterKeys, defaults, sortable, rules);
+}
+
+/** A filter that breaks its rule: nothing is read, because leaving it out would widen the result. */
+function invalidFilters(invalid: readonly string[]) {
+  return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(invalid) });
 }
 
 const INVALID_TERM = actionError({
@@ -107,7 +118,14 @@ export async function searchCustomersAction(
   if (refused) return refused;
   const q = normaliseTerm(term);
   if (q === null) return INVALID_TERM;
-  const query = toQuery(request, CUSTOMER_URL_FILTER_KEYS, CUSTOMERS_TABLE_DEFAULTS);
+  const query = toQuery(
+    request,
+    CUSTOMER_URL_FILTER_KEYS,
+    CUSTOMERS_TABLE_DEFAULTS,
+    CUSTOMERS_SORTABLE_COLUMNS,
+    CUSTOMER_FILTER_RULES,
+  );
+  if (query.invalidFilters?.length) return invalidFilters(query.invalidFilters);
   const result = await listCustomers(storeId, { ...toContractQuery(query, { sortable: true }), q });
   if (!result.ok) return failure(result.status, result.error);
   return {
@@ -126,7 +144,14 @@ export async function searchOrdersAction(
   if (refused) return refused;
   const q = normaliseTerm(term);
   if (q === null) return INVALID_TERM;
-  const query = toQuery(request, ORDER_URL_FILTER_KEYS, ORDERS_TABLE_DEFAULTS);
+  const query = toQuery(
+    request,
+    ORDER_URL_FILTER_KEYS,
+    ORDERS_TABLE_DEFAULTS,
+    ORDERS_SORTABLE_COLUMNS,
+    ORDER_FILTER_RULES,
+  );
+  if (query.invalidFilters?.length) return invalidFilters(query.invalidFilters);
   const result = await listOrders(storeId, { ...toContractQuery(query, { sortable: true }), q });
   if (!result.ok) return failure(result.status, result.error);
   return {

@@ -9,6 +9,8 @@
  * Pure: no `next/*`, no I/O.
  */
 
+import { checkFilters, type FilterRules } from './filter-rules';
+
 export type SortOrder = 'asc' | 'desc';
 
 export interface TableQuery {
@@ -18,6 +20,11 @@ export interface TableQuery {
   order: SortOrder;
   /** Contract filter parameters (`q`, `status`, `category_id`, …), already narrowed to strings. */
   filters: Readonly<Record<string, string>>;
+  /**
+   * Filters given in the address that can't be used, when the caller passed their rules. The page must then
+   * read nothing and name them (`filter-rules.ts`): dropping one would widen the result.
+   */
+  invalidFilters?: readonly string[];
 }
 
 export const DEFAULT_LIMIT = 20;
@@ -56,14 +63,27 @@ export function parseTableQuery(
    * Optional on purpose: every existing caller behaves exactly as before until it passes one.
    */
   sortable?: readonly string[],
+  /**
+   * The rules of the operation's filters (`filter-rules.ts`). Given, a value that breaks its rule is left out
+   * of `filters` and named in `invalidFilters`, and only keys of `filterKeys` are read either way.
+   */
+  rules?: FilterRules,
 ): TableQuery {
-  const filters: Record<string, string> = {};
+  const raw: Record<string, string> = {};
   for (const key of filterKeys) {
     const value = params.get(key);
     if (value !== null && value !== '') {
-      filters[key] = value;
+      raw[key] = value;
     }
   }
+  const checked =
+    rules === undefined
+      ? { filters: raw, invalid: [] as string[] }
+      : checkFilters(
+          raw,
+          Object.fromEntries(Object.entries(rules).filter(([key]) => filterKeys.includes(key))),
+        );
+  const filters = checked.filters;
 
   const rawOrder = params.get('order');
   const rawSort = params.get('sort');
@@ -78,6 +98,7 @@ export function parseTableQuery(
     sort,
     order: rawOrder === 'asc' || rawOrder === 'desc' ? rawOrder : (defaults.order ?? 'desc'),
     filters,
+    ...(rules === undefined ? {} : { invalidFilters: checked.invalid }),
   };
 }
 

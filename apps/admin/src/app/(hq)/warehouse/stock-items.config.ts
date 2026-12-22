@@ -1,3 +1,4 @@
+import { flag, text, uuid, type FilterRules } from '@/lib/table/filter-rules';
 /** Plain module (no `'use client'`) — imported by the server page, the client control and the action. */
 
 /**
@@ -7,6 +8,13 @@
  * The export sends back exactly these keys, so a crafted request cannot widen it.
  */
 export const STOCK_ITEM_FILTER_KEYS = ['sku', 'store_id', 'shared'] as const;
+
+/** What each filter may hold: `listStockItems`' parameter types (`test/list-params-drift.test.ts`). */
+export const STOCK_ITEM_FILTER_RULES: FilterRules = {
+  sku: text(),
+  store_id: uuid(),
+  shared: flag(),
+};
 
 /** The page sizes the list offers; the contract's cap is 100. */
 export const STOCK_ITEM_PAGE_SIZES = [25, 50, 100] as const;
