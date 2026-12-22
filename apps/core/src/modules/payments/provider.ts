@@ -16,7 +16,7 @@ import type {
   VoidResult,
   StorePaymentSession,
 } from '../checkout';
-import { validationError } from '../../lib/errors';
+import { conflict, validationError } from '../../lib/errors';
 import { stripeCredentialsFor, type StripeCredentials } from './credentials';
 import {
   StripeClient,
@@ -41,6 +41,11 @@ const AUTHORIZED_STATUSES: ReadonlyArray<StripePaymentIntent['status']> = [
 
 /** Stripe's code when an operation does not match the intent's current state (cancel of a canceled intent). */
 const UNEXPECTED_STATE = 'payment_intent_unexpected_state';
+
+/** Stripe refund metadata names (#918): our refund idempotency key (stored form, `<store_id>:<key>`) and return. */
+export const REFUND_METADATA_KEY = 'idempotency_key';
+export const REFUND_METADATA_RETURN = 'return_id';
+const STRIPE_METADATA_VALUE_MAX = 500;
 
 function sessionStatus(intent: StripePaymentIntent): PaymentSessionStatus {
   return AUTHORIZED_STATUSES.includes(intent.status) ? 'authorized' : 'pending';
@@ -292,6 +297,7 @@ export function createStripePaymentProvider(opts: StripeProviderOptions = {}): P
       amountMinor,
       idempotencyKey,
       reason,
+      returnId,
     }: RefundInput): Promise<RefundResult> {
       const payment = await tx.query<{ store_id: string }>(
         `SELECT store_id FROM payment WHERE provider = 'stripe' AND provider_payment_id = $1`,
@@ -307,8 +313,29 @@ export function createStripePaymentProvider(opts: StripeProviderOptions = {}): P
       }
       const api = await apiFor(tx, storeId);
       try {
+        // #918: `order_id` + `reason` on the refund, so an orphan (the PSP refunded, our transaction did not commit)
+        // can be reconciled with its reason; Stripe keeps metadata on the refund object. Our idempotency key and
+        // the return ride along too: the reconcile records the orphan under its ORIGINAL key and return link, so
+        // the caller's retry of that key replays the row instead of recording the same money twice.
+        const order = await tx.query<{ order_id: string }>(
+          `SELECT order_id FROM payment WHERE provider = 'stripe' AND provider_payment_id = $1`,
+          [providerPaymentId],
+        );
+        const metadata: Record<string, string> = {
+          reason,
+          order_id: order.rows[0]?.order_id ?? '',
+        };
+        // Stripe caps a metadata value at 500 characters; a longer key is left out (the reconcile then falls back)
+        if (idempotencyKey.length <= STRIPE_METADATA_VALUE_MAX) {
+          metadata[REFUND_METADATA_KEY] = idempotencyKey;
+        }
+        if (returnId) metadata[REFUND_METADATA_RETURN] = returnId;
         const refund = await api.createRefund(
-          { payment_intent: providerPaymentId, amount: amountMinor, metadata: { reason } },
+          {
+            payment_intent: providerPaymentId,
+            amount: amountMinor,
+            metadata,
+          },
           { idempotencyKey: `refund_${idempotencyKey}` },
         );
         if (
@@ -331,6 +358,20 @@ export function createStripePaymentProvider(opts: StripeProviderOptions = {}): P
           failureReason: refund.failure_reason ?? refund.status,
         };
       } catch (err) {
+        // An answer ABOUT THE KEY is not a refusal of the refund (#918 review). Stripe says 409
+        // `idempotency_key_in_use` while the FIRST request under this key is still running — exactly the retry
+        // after our own timeout — and 400 `idempotency_error` for this key with other parameters. In both the
+        // first request's outcome stands and we do not know it: recording `failed` here would tell an operator
+        // the money did not move while Stripe completes the refund. Nothing is written; the caller retries the
+        // same request, and the reconcile records whatever Stripe did.
+        if (err instanceof StripeError && isIdempotencyAnswer(err)) {
+          throw conflict(
+            err.code === IDEMPOTENCY_KEY_IN_USE
+              ? 'the payment provider is still processing a refund under this key; nothing was recorded — retry the same request'
+              : 'this key was already sent to the payment provider with other parameters; nothing was recorded — retry the original request',
+            { stripe_type: err.type, stripe_code: err.code },
+          );
+        }
         if (err instanceof StripeError && err.definitive) {
           return { status: 'failed', providerRefundId: null, failureReason: declineReason(err) };
         }
@@ -338,4 +379,11 @@ export function createStripePaymentProvider(opts: StripeProviderOptions = {}): P
       }
     },
   };
+}
+
+const IDEMPOTENCY_KEY_IN_USE = 'idempotency_key_in_use';
+
+/** Stripe answering about the idempotency key itself (in use, or reused with other parameters): an UNKNOWN outcome. */
+export function isIdempotencyAnswer(err: StripeError): boolean {
+  return err.type === 'idempotency_error' || err.code === IDEMPOTENCY_KEY_IN_USE;
 }

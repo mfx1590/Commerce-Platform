@@ -2190,3 +2190,16 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   whose ledger was open.
 - No sort: `listStockItems` takes no `sort` parameter, so the list offers none rather than inventing
   an order the operation cannot honour.
+
+### Added — HQ › Audit knows the two refund-attention actions (#918, PR #932; window 1 on an integration branch)
+
+- `AUDITED_ACTIONS` gains `order.refund_attention` and `order.refund_attention_cleared` (both on `order`), so the
+  drift guard passes and the filter offers them; they read "refund needs attention" and "refund attention cleared".
+- Display allow-list (`lib/audit/redaction.ts`), reviewed against `orders/service.ts`: the flag is one nested object
+  `refund_attention { refund_id, reason, at, manual? }`, shown through a shape renderer that prints the PSP's failure
+  code — or a fixed sentence for the core's key-collision code — and whether only a person can clear it. It fails
+  closed: a reason that is not a bare code is redacted, and the ids are never printed. The cleared row shows its two
+  refund ids (`failed_refund_id`, `settled_by_refund_id`), store-scoped uuids like an exchange's.
+- A field with a declared shape now renders ONLY through that shape (`formatFieldValue`): plain text written under
+  such a name is redacted instead of printed as a scalar. `null` still reads "none".
+- The export allow-list is unchanged. Tests: `test/audit-redaction.test.ts` +5.
