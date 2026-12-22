@@ -263,7 +263,6 @@ describe('readPayoutTotals — the whole matched set, or no figure', () => {
         reconciled: 0,
         discrepant: 0,
         other: 0,
-        other: 0,
         amount_minor: 41200,
       },
     ]);

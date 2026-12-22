@@ -22,8 +22,10 @@
  * unique count equals a `total` that never moved. Otherwise the answer is `changed`, and the panel
  * asks for a reload instead of showing a number it cannot stand behind.
  *
- * Cost: at most ten reads, only on the payouts tab, only when the set is under the cap. The first
- * read answers `total`, so an over-cap set costs exactly one.
+ * Cost: at most **eleven** reads — ten pages for a capped set of 1,000, plus the one the page bound
+ * below allows before it gives up on a service that keeps answering with rows already held. Only on
+ * the payouts tab, and only when the set is under the cap: the first read answers `total`, so an
+ * over-cap set costs exactly one.
  */
 import 'server-only';
 

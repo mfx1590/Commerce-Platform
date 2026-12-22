@@ -102,8 +102,10 @@ export function PayoutFilters({ view }: { view: FinanceView }) {
  * - one line per currency and **never a figure across them**. EUR 2,766.05 and JPY 41,200 are two
  *   facts; their sum is not a third.
  *
- * The amount is `Payout.amount_minor`, which accounting.yaml calls **"what reached the bank"** —
- * net of the provider's fees, not gross. Said on screen, because "total payouts" could mean either.
+ * The amount is `Payout.amount_minor`, and the line leads with **"what reached the bank"** because
+ * that is accounting.yaml's own description of the field. The service fills it net of the
+ * provider's fees and of refunds it withheld — true, and said as the detail rather than in place of
+ * the contract's words. It is on screen at all because "total payouts" could mean gross or net.
  */
 function PayoutSummary({ totals }: { totals: PayoutTotals }) {
   if (totals.kind === 'failed') {

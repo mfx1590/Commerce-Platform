@@ -332,9 +332,13 @@ export interface PayoutCurrencySummary {
  * Payouts grouped by currency (#870 item 2, the manager's condition on the summary line).
  *
  * **Never across currencies**: the return is one entry per currency and there is no total of
- * totals — EUR 2,766.05 and JPY 41,200 are two facts, and their sum is not a third. The field
- * summed is `amount_minor`, which the contract calls "what reached the bank", i.e. net of the
- * provider's fees, not gross.
+ * totals — EUR 2,766.05 and JPY 41,200 are two facts, and their sum is not a third.
+ *
+ * The field summed is `amount_minor`, and **"what reached the bank" is the contract's own
+ * description of it** (accounting.yaml) — that is the wording to use, here and on screen. What the
+ * service puts in it is net of the provider's fees and of refunds it withheld, which is a fact
+ * about the service rather than a promise of the contract, so it is said as the detail and never in
+ * place of the contract's words.
  *
  * Pure, and summing a SET the caller chose: the caller reads the whole filtered set (up to the
  * export cap) rather than the page on screen, so a figure here always covers what its label says.
