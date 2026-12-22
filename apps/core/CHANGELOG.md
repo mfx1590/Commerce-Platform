@@ -538,6 +538,83 @@
 - The cancel's refund link: a cancel that refunded a captured payment (#905) puts the refund ids on its `order.cancel`
   row (`after.refund_ids`); `cancel-refund.test.ts` asserts it.
 
+### 2026-11-19 · cancel-refund reconciliation (#918)
+
+- **Refused cancel refund, recorded (#918).** The provider key of a cancel's refund is per ATTEMPT:
+  `cancel_refund_<sha256(<payment key>:cancel-refund:<n>)>`, n = the payment's recorded failed cancellation attempts + 1
+  (hashed: Stripe's 255-character limit). A definitive refusal rolls the cancel back (402, the order stays
+  uncancelled) and `cancelOrder` then records the attempt in its own transaction (`recordFailedRefundAttempt`: a
+  `failed` refund row under that key + `refund.failed`, idempotent on the key). The next cancel is attempt n + 1 — a
+  NEW request, not Stripe's saved refusal replayed for ~24 h. An unknown outcome (outage, timeout) records nothing:
+  the next cancel is the same attempt and key, so the PSP returns the refund it may already have made. Two concurrent
+  cancels never race for n: both lock the order row first, the second finds it cancelled (tested). The refund now
+  happens BEFORE the reservations are released (the provider call holds fewer locks). `cancelOrderInTx` callers own
+  their transaction: a refusal there rolls back with nothing recorded.
+- **Orphan PSP refunds (#918).** Our Stripe refunds carry `metadata { reason, order_id }`. `charge.refunded` lists the
+  intent's refunds (`StripeApi.listRefunds`) after its commit and `reconcilePaymentRefunds` records every SUCCEEDED
+  refund with no row of ours: refund row + `refund.issued` + the order's `payment_status`, amount and currency FROM
+  STRIPE, the reason from the metadata (else `goodwill` — a Dashboard refund). A row of ours is found by
+  `provider_refund_id` whatever its status: a `pending` row is never duplicated. Idempotent. Missed webhooks:
+  `pnpm --filter @platform/core refunds:reconcile -- --store <code> [--since <ISO>]` (a WRITE: on a shared database the
+  owner runs it).
+- **A refund that fails at the PSP on a cancelled order (#918).** The `refund.updated` / `refund.failed` webhook sets
+  `order.metadata.refund_attention { refund_id, reason, at }` (orders `setRefundAttentionInTx`: one `order.updated`,
+  one audit row `order.refund_attention`); `payment_status` stays `captured`. A later refund of that order that
+  SUCCEEDS (Admin `createRefund`, the webhook, the reconcile) clears it (`clearRefundAttentionInTx`, audit
+  `order.refund_attention_cleared`). Listing such orders needs CONTRACT CHANGE #930 (a `listOrders` filter).
+- **Stripe client timeout (#918).** `StripeClient` aborts a request after `timeoutMs` (default `STRIPE_TIMEOUT_MS`,
+  else 10 s) with a plain `TimeoutError` — never a `StripeError` — so every caller treats it as an UNKNOWN outcome
+  (nothing written, the key reused), never as a definitive failure.
+- Tests: `test/refund-reconcile.test.ts` (6: a Dashboard refund reconciled once with Stripe's amount, our lost refund
+  reconciled with its metadata reason, a pending row never duplicated, `charge.refunded` through the signed webhook,
+  the attention flag set and cleared with its audit rows, the timeout), `test/cancel-refund.test.ts` (the refusal
+  recorded and attempt 2 a new key; two concurrent cancels → one refund), `webhooks.test.ts` (charge.refunded no
+  longer informational). Mutation-checked: dedupe, clearing, attempt numbering.
+
+### 2026-12-04 · one provider refund, one row; `refund_attention` is internal (#918, review of PR #932)
+
+- **A reconciled orphan and the retry of its key are one refund.** Before: a refund under key K reached Stripe, our
+  transaction did not commit, `charge.refunded` reconciled it under `reconciled_<id>`, and the retry of K inserted a
+  second row with the same `provider_refund_id` and a second `refund.issued` (a full-amount retry answered 409 and
+  the return was never linked). Now the Stripe refund carries `metadata.idempotency_key` and `metadata.return_id`
+  (`RefundInput.returnId` in `src/lib/payment-seam.ts`), the reconcile records the orphan under its ORIGINAL key and
+  return link (only a key of the payment's own store that no other row holds, only a return of the same order), and
+  the retry is a replay. For an orphan recorded without its key, `createRefundIn` adopts the recorded row when the
+  PSP answers with its `provider_refund_id` (no second event). Details: payments README.
+- **Migration `0209_refund_provider_refund_unique.sql` (packages/db, on this integration branch):** a partial UNIQUE
+  index on `refund (provider_refund_id)` where it is present. It fails, changing nothing, on a database that already
+  holds two rows for one provider refund.
+- **The `manual` provider returns one refund id per idempotency key** (`manref_<hash>`). It returned one per PAYMENT,
+  so two partial refunds of one manual payment shared an id — which the new index refuses.
+- **`refund_attention` joins `INTERNAL_ORDER_METADATA_KEYS`:** the staff flag is stripped from the Store API order
+  read and list, like `fraud`. It also joins the checkout's reserved keys: a cart's metadata cannot pre-write it
+  onto the order it places.
+- **A metadata key another row holds is a collision, not an adoption:** the holder (a recorded failed attempt) is
+  never flipped; the orphan keeps `reconciled_<id>` and the order is flagged `refund_attention` with reason
+  `reconciled_refund_key_held_by:<holder refund id>` (audited).
+- `packages/db` 0.3.25 (the 0209 entry in its CHANGELOG). No tags.
+- Tests: `test/refund-reconcile.test.ts` +7 (partial and full sequences with the PSP call count, the key-less orphan
+  adopted, a key over the PSP's 500-character metadata limit, untrusted metadata, the key collision, the index) and
+  the Store read assertion in the attention test; `test/placement-promotions.test.ts` (the reserved key);
+  `test/payment-seam.test.ts` (new, no database: manual refund ids, the internal metadata keys).
+
+### 2026-12-06 · refund reconciliation, review round 2 (#918, PR #932)
+
+- **A Stripe answer about the idempotency key is an unknown outcome, never a refusal.** `idempotency_key_in_use`
+  (the first request is still running) and `idempotency_error` (the key with other parameters) on a refund now
+  answer 409 `conflict` with nothing written. Before: a `failed` refund row, `refund.failed` and a 402 while Stripe
+  completed the refund — an operator re-issuing under a new key would have refunded twice. A cancel in that state
+  stays uncancelled, records no failed attempt and retries the same key.
+- **The reconcile takes a key or a return from Stripe metadata only when the metadata names the payment's order.**
+- **`refund_attention.manual`** (orders `setRefundAttentionInTx` / `clearRefundAttentionInTx`): the key-collision
+  flag is manual — no refund clears it and no ordinary flag replaces it; the flag of a failed refund is still
+  cleared by the next succeeded refund.
+- **One lock order for refunds: order → payment.** The reconcile asks Stripe before its transaction and then locks
+  the order row before the payment row; no row lock is held across the PSP call.
+- Tests: `test/refund-reconcile.test.ts` +5 (both idempotency answers, the cancel under `idempotency_key_in_use`,
+  metadata naming another order, the lock order with a second session holding the order row) and the collision test
+  extended (sibling orphan, later refund, ordinary flag). Mutation-checked (6).
+
 ## Phase 2 (window 1, contracts-v0.3)
 
 ### 2026-10-03 · the customer on carts and orders — review fixes (#325)
