@@ -1,5 +1,25 @@
 # Changelog — @platform/storefront-brand-b
 
+## Unreleased — 2026-12-22 · an accessibility gate (#995)
+
+- **`e2e/a11y.spec.ts`** — axe over WCAG 2.1 AA (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) on the
+  home page in every locale this brand routes, the product list, the first product page and the
+  empty cart. Failures name the rule, each node's selector and axe's own failure summary. The
+  sibling of brand A's (#140), which exists because Lighthouse scored 1.00 on two URLs while a real
+  AA failure shipped in components neither of them rendered — and a brand ships its own theme,
+  fonts and tokens, so brand A passing says nothing about this one.
+- **Locale-generic**: paths come from `LOCALES` and `localePath()` rather than brand A's hard-coded
+  `/en-GB`, so the same file works in every brand whatever its market.
+- **The product page is discovered from the listing**, not named: a handle that exists in one
+  catalogue need not exist in another, and a 404 would turn the scan into a green test of an error
+  page. Every page asserts its own status is under 400 for the same reason.
+- **Nothing is suppressed, and that is measured rather than assumed.** Brand A suppresses `dlitem`
+  and `definition-list` for a defect inherited from the starter's home page (REQUEST #286). That
+  markup is fixed: brand A's home page and brand B's both pass with the list emptied, in every
+  locale they route, and this suite passed in CI with nothing suppressed. The empty list is pinned
+  by a test so it cannot grow quietly, and `color-contrast` is never suppressible.
+- `@axe-core/playwright` added as a devDependency, as brand A has it.
+
 ## Unreleased — 2026-11-13 · re-synced for #846 and #806
 
 - **Re-synced from `apps/storefront-starter`** at main `78c69dd9` (starter 0.16.4 → 0.16.5):
