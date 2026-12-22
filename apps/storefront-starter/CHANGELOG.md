@@ -1,5 +1,22 @@
 # Changelog — @platform/storefront-starter
 
+## 0.16.7 — 2026-12-22 (window 3, contrast matrix; @platform/ui 0.4.2)
+
+- **The hero video's pause/play button gets its background.** It was `bg-background/80`, which
+  Tailwind emits nothing for (the kit's colours are bare `var()`s), so the label sat straight on the
+  video. Now solid `bg-background`. The four brands' copies are REQUEST #1035.
+- Inherited from @platform/ui 0.4.2: darker form-field edges (`input` #878e99, 3:1 on every surface)
+  and a working Dialog backdrop.
+- `test/kit-classes-compile.test.ts` compiles this app's real Tailwind config over the Dialog and
+  hero-loop sources, loads the CSS into jsdom and checks the computed styles: the backdrop has a
+  background and opacity 0.5, the panel and everything above it are not faded, and the old
+  `/opacity` classes produce no rule.
+- Before/after screenshots (a harness page using the kit's real components and this app's Tailwind
+  build; the hero frame is a bright stand-in for video): `docs/contrast-1035/`.
+- **On brand re-sync:** brands C and D get the darker field edges; every brand gets the Dialog
+  backdrop (it comes from the kit, not from a brand file). Brands A and B keep their own `input`
+  (B's fails, also on #1035). The hero button changes in a brand only through #1035.
+
 ## 0.16.6 — 2026-11-13 (window 3, test tooling)
 
 - Dev only: `jsdom` 26.1.0 → 31.0.1 (exact pin kept). It backs the two `@vitest-environment jsdom` suites (`hero-media`, `card-payment-remount`); no test change was needed, and all 795 tests pass. jsdom ≥ 30 declares `node: ^22.22.2 || ^24.15.0 || >=26`. That is stricter than the root `engines` (`>=22.12 <23`), but CI's `22` and the laptop (22.23.5) are both above it. No runtime dependency moved.

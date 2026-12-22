@@ -88,6 +88,10 @@ a client component instead — the storefront's `ProductImage` shows how.
   minor-unit exponent (2 for EUR, 0 for JPY), and strikes through a higher `compareAt`. It takes an
   explicit `locale` prop and stays server-renderable.
 - `Dialog` is the only `'use client'` module in the package.
+- Never put an `/opacity` modifier on a kit colour (`bg-foreground/50`): the colours are bare
+  `var()`s and Tailwind emits nothing for it. Use a token, or `opacity-*` on a layer of its own.
+  `test/palette-contrast.test.ts` scans the kit, the starter and the brands for it, and measures the
+  palette: AA on every text surface, `input` at 3:1 (WCAG 1.4.11).
 
 ## Test
 
