@@ -88,14 +88,48 @@ export function checkFilters(
   for (const key of Object.keys(rules)) {
     if (!Object.hasOwn(filters, key)) continue;
     // `?status=a&status=b` arrives as an array. Keeping one of the two would pick for the reader, and dropping
-    // both would widen the list: it is named, like any other value that can't be used.
+    // both would widen the list: it is named, like any other value that isn't one string. Every array is named,
+    // a one-item or an empty one included (#1040 re-review): a page never sends one, so it was crafted.
     const raw = filters[key];
-    const value = Array.isArray(raw) && raw.length === 1 ? raw[0] : raw;
-    if (value === undefined || value === null || value === '') continue;
-    if (typeof value === 'string' && isValidFilter(rules[key]!, value)) valid[key] = value;
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw !== 'string') {
+      invalid.push(key);
+      continue;
+    }
+    // A person types these: "5 " in Available below is 5.
+    const value = raw.trim();
+    if (value === '') continue;
+    if (isValidFilter(rules[key]!, value)) valid[key] = value;
     else invalid.push(key);
   }
   return { filters: valid, invalid };
+}
+
+/**
+ * The query a server path may send, built from the CHECKED values only (#1040 re-review): the declared keys,
+ * each value as `checkFilters` passed it. A declared key that has no rule is passed on as trimmed text when it is
+ * one string, and named when it is anything else, so nothing that narrows is ever dropped.
+ */
+export function checkedQuery(
+  filters: Readonly<Record<string, unknown>>,
+  filterKeys: readonly string[],
+  rules: FilterRules,
+): { filters: Record<string, string>; invalid: string[] } {
+  const checked = checkFilters(filters, rules);
+  const out: Record<string, string> = {};
+  const invalid = [...checked.invalid];
+  for (const key of filterKeys) {
+    if (Object.hasOwn(rules, key)) {
+      if (Object.hasOwn(checked.filters, key)) out[key] = checked.filters[key]!;
+      continue;
+    }
+    if (!Object.hasOwn(filters, key)) continue;
+    const raw = filters[key];
+    if (raw === undefined || raw === null) continue;
+    if (typeof raw !== 'string') invalid.push(key);
+    else if (raw.trim() !== '') out[key] = raw.trim();
+  }
+  return { filters: out, invalid };
 }
 
 /** A page's search params, every value kept: a repeated key stays repeated, so the check can name it. */

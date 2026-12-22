@@ -269,10 +269,9 @@ export function readFinanceView(params: Params): FinanceView {
     if (value !== undefined) (journal as Record<string, unknown>)[key] = value;
   }
   const status = keep('status', oneOf(PAYOUT_STATUSES, one(params, 'status')));
-  const provider = keep(
-    'provider',
-    PROVIDER.test(one(params, 'provider') ?? '') ? one(params, 'provider') : undefined,
-  );
+  // A person types the provider: "Stripe" is stripe, the form the accounting service records (#1040 re-review).
+  const typedProvider = one(params, 'provider')?.toLowerCase();
+  const provider = keep('provider', PROVIDER.test(typedProvider ?? '') ? typedProvider : undefined);
   // Payouts declare no `currency`: it is never sent to listPayouts.
   const payouts: PayoutsQuery = {
     ...period,

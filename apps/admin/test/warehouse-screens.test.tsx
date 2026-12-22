@@ -425,9 +425,10 @@ describe('cycle counts', () => {
     });
   });
 
-  it('an unknown status filter is dropped', async () => {
+  it('an unknown status filter is named and nothing is read (#1040 re-review: dropping it listed every count)', async () => {
     await renderPage({ tab: 'counts', status: 'bogus' });
-    expect(api.listCycleCounts).toHaveBeenCalledWith({ page: 1, limit: 25 });
+    expect(api.listCycleCounts).not.toHaveBeenCalled();
+    expect(screen.getByText(/the status filter can't be used/)).toBeInTheDocument();
   });
 });
 
@@ -842,17 +843,15 @@ describe('a stock item’s ledger and reservations', () => {
     expect(rows[2]).toHaveTextContent(/backorder — reserved beyond stock/);
   });
 
-  it('the status filter reaches the read; an unknown one falls back to open', async () => {
+  it('the status filter reaches the read; an unknown one is named and nothing is read (#1040 re-review)', async () => {
     await renderPage({ item: ITEM, view: 'reservations', status: 'released' });
     expect(api.listStockItemReservations).toHaveBeenLastCalledWith(
       ITEM,
       expect.objectContaining({ status: 'released' }),
     );
+    api.listStockItemReservations.mockClear();
     await renderPage({ item: ITEM, view: 'reservations', status: 'bogus' });
-    expect(api.listStockItemReservations).toHaveBeenLastCalledWith(
-      ITEM,
-      expect.objectContaining({ status: 'open' }),
-    );
+    expect(api.listStockItemReservations).not.toHaveBeenCalled();
   });
 
   it('a 404 is said in words', async () => {

@@ -6,7 +6,7 @@ import { visibleHqSections, visibleStoreSections } from '../nav/navigation';
 import { HQ_SECTIONS, STORE_SECTIONS } from '../nav/sections';
 import { loadPrincipal } from '../principal';
 import { EXPORT_CAP, toCsv, type CsvCell } from './csv';
-import { checkFilters, invalidFiltersMessage, type FilterRules } from './filter-rules';
+import { checkedQuery, invalidFiltersMessage, type FilterRules } from './filter-rules';
 
 export { EXPORT_CAP };
 
@@ -122,14 +122,13 @@ export async function exportStoreList<T>({
   if (refused !== null) return refused;
 
   // A file that silently left a filter out would hold MORE than the list on screen.
-  const { invalid } = checkFilters(filters, filterRules);
-  if (invalid.length > 0) {
-    return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(invalid) });
+  // The CHECKED values go downstream, never the raw input: a one-item array passed the check and was then
+  // dropped, which exported every row (#1040 re-review).
+  const checked = checkedQuery(filters, filterKeys, filterRules);
+  if (checked.invalid.length > 0) {
+    return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(checked.invalid) });
   }
-  const allowed = new Set(filterKeys);
-  const query: Record<string, string | number> = Object.fromEntries(
-    Object.entries(filters).filter(([key, value]) => allowed.has(key) && typeof value === 'string'),
-  );
+  const query: Record<string, string | number> = { ...checked.filters };
   if (sort.sort !== null && sortKeys.includes(sort.sort)) {
     query['sort'] = sort.sort;
     query['order'] = sort.order === 'asc' ? 'asc' : 'desc';
@@ -191,14 +190,13 @@ export async function exportHqList<T>({
   if (refused !== null) return refused;
 
   // A file that silently left a filter out would hold MORE than the list on screen.
-  const { invalid } = checkFilters(filters, filterRules);
-  if (invalid.length > 0) {
-    return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(invalid) });
+  // The CHECKED values go downstream, never the raw input: a one-item array passed the check and was then
+  // dropped, which exported every row (#1040 re-review).
+  const checked = checkedQuery(filters, filterKeys, filterRules);
+  if (checked.invalid.length > 0) {
+    return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(checked.invalid) });
   }
-  const allowed = new Set(filterKeys);
-  const query: Record<string, string | number> = Object.fromEntries(
-    Object.entries(filters).filter(([key, value]) => allowed.has(key) && typeof value === 'string'),
-  );
+  const query: Record<string, string | number> = { ...checked.filters };
 
   const rows: T[] = [];
   let total = 0;

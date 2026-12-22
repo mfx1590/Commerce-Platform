@@ -100,7 +100,14 @@ export default async function FinancePage({
                 </p>
               )}
               {view.invalid.length > 0 && (
-                <InvalidFiltersPanel error={invalidFiltersFailure(view.invalid).error} />
+                <InvalidFiltersPanel
+                  error={invalidFiltersFailure(view.invalid).error}
+                  // Clear filters keeps the books and the tab the person was on (#1040 re-review).
+                  clearHref={financeHref(
+                    { entity: entity?.legal_entity_id ?? null, tab: view.tab },
+                    {},
+                  )}
+                />
               )}
               {view.invalid.length === 0 && scoped !== null && entity !== undefined && (
                 <section aria-label={`${entity.name} books`} className="space-y-4">

@@ -248,13 +248,20 @@ export function RequestErrorPanel({ status, error }: { status: number; error: Ad
  * The admin read nothing because a filter in the address can't be used (`lib/table/filter-rules.ts`). Leaving
  * the filter out would have shown more than was asked for, so the panel names it and offers a clean list.
  */
-export function InvalidFiltersPanel({ error }: { error: AdminError }) {
+export function InvalidFiltersPanel({
+  error,
+  clearHref = '?',
+}: {
+  error: AdminError;
+  /** Where Clear filters goes: the bare list by default; a page with a section or a scope keeps it (Finance's entity and tab). */
+  clearHref?: string;
+}) {
   return (
     <StatePanel
       title="These filters can't be used"
       description={error.message}
       action={
-        <Link href="?">
+        <Link href={clearHref}>
           <Button variant="secondary">Clear filters</Button>
         </Link>
       }

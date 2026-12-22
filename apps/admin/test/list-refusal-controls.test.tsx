@@ -39,6 +39,8 @@ const api = vi.hoisted(() => ({
   listPickLists: vi.fn(),
   listStores: vi.fn(),
   listCycleCounts: vi.fn(),
+  listStockItemMovements: vi.fn(),
+  listStockItemReservations: vi.fn(),
 }));
 vi.mock('@/lib/api/admin', () => api);
 const marketing = vi.hoisted(() => ({ listCampaigns: vi.fn(), listFeeds: vi.fn() }));
@@ -69,6 +71,29 @@ const WarehousePage = (await import('@/app/(hq)/warehouse/page')).default;
 const FinancePage = (await import('@/app/(hq)/finance/page')).default;
 const { searchOrdersAction } = await import('@/app/actions/search-lists');
 const { isValidFilter } = await import('@/lib/table/filter-rules');
+const { exportOrdersCsvAction } = await import('@/app/actions/export-lists');
+const { bulkCancelOrdersAction } = await import('@/app/actions/bulk-orders');
+const { PRODUCT_FILTER_RULES } =
+  await import('@/app/(store)/[storeId]/catalog/products-table.config');
+const { CUSTOMER_FILTER_RULES } =
+  await import('@/app/(store)/[storeId]/customers/customers-table.config');
+const { ORDER_FILTER_RULES } = await import('@/app/(store)/[storeId]/orders/orders-table.config');
+const { CAMPAIGN_FILTER_RULES } =
+  await import('@/app/(store)/[storeId]/marketing/campaigns/campaigns-table.config');
+const { FEED_FILTER_RULES } =
+  await import('@/app/(store)/[storeId]/marketing/feeds/feeds-table.config');
+const { INVENTORY_FILTER_RULES } =
+  await import('@/app/(store)/[storeId]/inventory/inventory.config');
+const { PICK_LIST_FILTER_RULES } =
+  await import('@/app/(store)/[storeId]/orders/pick-lists/pick-lists.config');
+const {
+  CYCLE_COUNT_FILTER_RULES,
+  STOCK_ITEM_FILTER_RULES,
+  STOCK_MOVEMENT_FILTER_RULES,
+  STOCK_RESERVATION_FILTER_RULES,
+} = await import('@/app/(hq)/warehouse/stock-items.config');
+const { JOURNAL_FILTER_RULES, PAYOUT_FILTER_RULES } = await import('@/lib/finance');
+type Rules = Readonly<Record<string, { kind: string }>>;
 
 type Search = Record<string, string | string[]>;
 type StorePage = (props: {
@@ -274,5 +299,232 @@ describe('dates are calendar days', () => {
     await storePage(OrdersPage, { placed_from: '2026-02-30T00:00:00Z' });
     expect(api.listOrders).not.toHaveBeenCalled();
     expect(screen.getByRole('link', { name: 'Clear filters' })).toHaveAttribute('href', '?');
+  });
+});
+
+/** A value each kind refuses; `null` where any string passes (text), which only the repeat can refuse. */
+const BAD: Record<string, string | null> = {
+  text: null,
+  uuid: 'not-an-id',
+  enum: 'zzz',
+  'date-time': '2026-02-30T00:00:00Z',
+  date: '2026-02-30',
+  integer: 'few',
+  boolean: 'yes',
+};
+const ITEM = '60000000-0000-4000-8000-000000000001';
+
+/**
+ * Every rule of every checked list, walked rather than listed by hand (#1040 re-review nit): for each key a
+ * value its kind refuses and the same key given twice. Each must read NOTHING the list would show and leave
+ * only the refusal. A page that skipped its check, or a key that is read without one, fails here.
+ */
+const WALKED: {
+  name: string;
+  render: (search: Search) => Promise<unknown>;
+  base: Search;
+  rules: Rules;
+  reads: () => unknown[];
+}[] = [
+  {
+    name: 'catalog',
+    render: (q) => storePage(CatalogPage, q),
+    base: {},
+    rules: PRODUCT_FILTER_RULES,
+    reads: () => [api.listProducts],
+  },
+  {
+    name: 'customers',
+    render: (q) => storePage(CustomersPage, q),
+    base: {},
+    rules: CUSTOMER_FILTER_RULES,
+    reads: () => [api.listCustomers],
+  },
+  {
+    name: 'orders',
+    render: (q) => storePage(OrdersPage, q),
+    base: {},
+    rules: ORDER_FILTER_RULES,
+    reads: () => [api.listOrders],
+  },
+  {
+    name: 'campaigns',
+    render: (q) => storePage(CampaignsPage, q),
+    base: {},
+    rules: CAMPAIGN_FILTER_RULES,
+    reads: () => [marketing.listCampaigns],
+  },
+  {
+    name: 'feeds',
+    render: (q) => storePage(FeedsPage, q),
+    base: {},
+    rules: FEED_FILTER_RULES,
+    reads: () => [marketing.listFeeds],
+  },
+  {
+    name: 'inventory',
+    render: (q) => storePage(InventoryPage, q),
+    base: {},
+    rules: INVENTORY_FILTER_RULES,
+    reads: () => [api.listInventoryLevels],
+  },
+  {
+    name: 'pick lists',
+    render: (q) => storePage(PickListsPage, q),
+    base: {},
+    rules: PICK_LIST_FILTER_RULES,
+    reads: () => [api.listPickLists],
+  },
+  {
+    name: 'warehouse items',
+    render: (q) => hqPage(WarehousePage, q),
+    base: {},
+    rules: STOCK_ITEM_FILTER_RULES,
+    reads: () => [api.listStockItems],
+  },
+  {
+    name: 'warehouse movements',
+    render: (q) => hqPage(WarehousePage, q),
+    base: { item: ITEM, view: 'movements' },
+    rules: STOCK_MOVEMENT_FILTER_RULES,
+    reads: () => [api.listStockItems, api.listStockItemMovements],
+  },
+  {
+    name: 'warehouse reservations',
+    render: (q) => hqPage(WarehousePage, q),
+    base: { item: ITEM, view: 'reservations' },
+    rules: STOCK_RESERVATION_FILTER_RULES,
+    reads: () => [api.listStockItems, api.listStockItemReservations],
+  },
+  {
+    name: 'cycle counts',
+    render: (q) => hqPage(WarehousePage, q),
+    base: { tab: 'counts' },
+    rules: CYCLE_COUNT_FILTER_RULES,
+    reads: () => [api.listCycleCounts, api.listStockItems],
+  },
+  {
+    name: 'journal',
+    render: (q) => hqPage(FinancePage, q),
+    base: { entity: ENTITY, tab: 'journal' },
+    rules: JOURNAL_FILTER_RULES,
+    reads: () => [accounting.listJournalLines],
+  },
+  {
+    name: 'payouts',
+    render: (q) => hqPage(FinancePage, q),
+    base: { entity: ENTITY, tab: 'payouts' },
+    rules: PAYOUT_FILTER_RULES,
+    reads: () => [accounting.listPayouts],
+  },
+];
+/** Read from the address: the search term `q` never is on customers and orders (#946), so it is not walked. */
+const NOT_IN_ADDRESS: Record<string, readonly string[]> = { customers: ['q'], orders: ['q'] };
+const CASES = WALKED.flatMap((list) =>
+  Object.entries(list.rules)
+    .filter(([key]) => !(NOT_IN_ADDRESS[list.name] ?? []).includes(key))
+    .flatMap(([key, rule]) => {
+      const bad = BAD[rule.kind];
+      return [
+        ...(bad === null || bad === undefined
+          ? []
+          : [{ list, key, value: bad as string | string[] }]),
+        { list, key, value: ['a', 'b'] as string | string[] },
+      ];
+    }),
+);
+
+describe('every rule of every checked list refuses before any read', () => {
+  it('walks every list', () => {
+    expect(CASES.length).toBeGreaterThan(40);
+  });
+
+  it.each(CASES.map((c) => [c.list.name, c.key, c.value, c] as const))(
+    '%s: %s = %j',
+    async (_name, key, value, { list }) => {
+      await list.render({ ...list.base, [key]: value });
+      for (const read of list.reads()) expect(read).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole('heading', { name: "These filters can't be used" }),
+      ).toBeInTheDocument();
+      expect(listControls()).toEqual({ export: 0, search: 0, bulk: 0, pageSize: 0, pages: 0 });
+    },
+  );
+});
+
+describe('the #1040 re-review holes', () => {
+  it('an export given a one-item list as a filter is refused, never run without it', async () => {
+    const result = await exportOrdersCsvAction(STORE, { status: ['confirmed'] } as never, {
+      sort: null,
+      order: 'desc',
+    });
+    expect(result).toMatchObject({ status: 'error', formError: expect.stringContaining('status') });
+    expect(api.listOrders).not.toHaveBeenCalled();
+  });
+
+  it('bulk "all matching" given a one-item list is refused before any read', async () => {
+    const result = await bulkCancelOrdersAction(
+      STORE,
+      { mode: 'all-matching', excluded: [], total: 3, filters: { status: ['confirmed'] } } as never,
+      'duplicate',
+    );
+    expect(result).toMatchObject({ status: 'error', formError: expect.stringContaining('status') });
+    expect(api.listOrders).not.toHaveBeenCalled();
+  });
+
+  it('the POST search refuses an empty list rather than reading it as no filter', async () => {
+    const result = await searchOrdersAction(STORE, 'jane', { filters: { status: [] } } as never);
+    expect(result).toMatchObject({ status: 'error', formError: expect.stringContaining('status') });
+    expect(api.listOrders).not.toHaveBeenCalled();
+  });
+
+  it('the export sends the CHECKED values: trimmed, nothing raw', async () => {
+    await exportOrdersCsvAction(STORE, { status: ' confirmed ' }, { sort: null, order: 'desc' });
+    expect(api.listOrders).toHaveBeenCalledWith(
+      STORE,
+      expect.objectContaining({ status: 'confirmed' }),
+    );
+  });
+
+  it('the warehouse with a refused store and an open item panel shows the refusal only, no panel and no links', async () => {
+    await hqPage(WarehousePage, { store_id: 'nope', item: ITEM, view: 'movements' });
+    expect(api.listStockItems).not.toHaveBeenCalled();
+    expect(api.listStockItemMovements).not.toHaveBeenCalled();
+    expect(screen.queryByRole('navigation', { name: /details of/i })).toBeNull();
+    expect(screen.queryByRole('form', { name: 'Filter stock items' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Clear filters' })).toHaveAttribute(
+      'href',
+      '/warehouse',
+    );
+  });
+
+  it('cycle counts: Clear filters stays on the counts tab', async () => {
+    await hqPage(WarehousePage, { tab: 'counts', status: 'lost' });
+    expect(screen.getByRole('link', { name: 'Clear filters' })).toHaveAttribute(
+      'href',
+      '/warehouse?tab=counts',
+    );
+  });
+
+  it('"5 " in Available below is 5', async () => {
+    await storePage(InventoryPage, { below_available: '5 ' });
+    expect(api.listInventoryLevels).toHaveBeenCalledWith(
+      expect.objectContaining({ below_available: '5' }),
+    );
+  });
+
+  it('Finance: "Stripe" is the stripe provider, and Clear filters keeps the books and the tab', async () => {
+    await hqPage(FinancePage, { entity: ENTITY, tab: 'payouts', provider: 'Stripe' });
+    expect(accounting.listPayouts).toHaveBeenCalledWith(
+      ENTITY,
+      expect.objectContaining({ provider: 'stripe' }),
+    );
+    vi.clearAllMocks();
+    document.body.innerHTML = '';
+    await hqPage(FinancePage, { entity: ENTITY, tab: 'payouts', status: 'lost' });
+    expect(screen.getByRole('link', { name: 'Clear filters' })).toHaveAttribute(
+      'href',
+      `/finance?entity=${ENTITY}&tab=payouts`,
+    );
   });
 });

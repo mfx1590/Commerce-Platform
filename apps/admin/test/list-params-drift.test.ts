@@ -63,6 +63,11 @@ import {
 } from '@/app/(store)/[storeId]/inventory/inventory.config';
 import { PICK_LIST_FILTER_RULES } from '@/app/(store)/[storeId]/orders/pick-lists/pick-lists.config';
 import {
+  CYCLE_COUNT_FILTER_RULES,
+  STOCK_MOVEMENT_FILTER_RULES,
+  STOCK_RESERVATION_FILTER_RULES,
+} from '@/app/(hq)/warehouse/stock-items.config';
+import {
   JOURNAL_FILTER_KEYS,
   JOURNAL_FILTER_RULES,
   PAYOUT_FILTER_KEYS,
@@ -205,6 +210,24 @@ const LISTS: {
     rules: PICK_LIST_FILTER_RULES,
   },
   {
+    operationId: 'listStockItemMovements',
+    sortable: [],
+    keys: Object.keys(STOCK_MOVEMENT_FILTER_RULES),
+    rules: STOCK_MOVEMENT_FILTER_RULES,
+  },
+  {
+    operationId: 'listStockItemReservations',
+    sortable: [],
+    keys: Object.keys(STOCK_RESERVATION_FILTER_RULES),
+    rules: STOCK_RESERVATION_FILTER_RULES,
+  },
+  {
+    operationId: 'listCycleCounts',
+    sortable: [],
+    keys: Object.keys(CYCLE_COUNT_FILTER_RULES),
+    rules: CYCLE_COUNT_FILTER_RULES,
+  },
+  {
     operationId: 'listJournalLines',
     api: 'accounting',
     sortable: [],
@@ -285,13 +308,21 @@ describe('every list goes through the checks', () => {
     expect(pages.length).toBeGreaterThanOrEqual(10);
     for (const file of pages)
       expect([file, read(file).includes('readUnlessInvalid(')]).toEqual([file, true]);
-    // The pages that check their own filters do the same.
-    for (const file of [
-      'app/(hq)/warehouse/page.tsx',
-      'app/(store)/[storeId]/inventory/page.tsx',
-      'app/(store)/[storeId]/orders/pick-lists/page.tsx',
-    ]) {
-      expect([file, read(file).includes('readUnlessInvalid(')]).toEqual([file, true]);
+    // The pages that check their own filters (Finance included, #1040 re-review nit) check them and show the
+    // refusal. A string search proves little on its own: `list-refusal-controls.test.tsx` renders every one of
+    // these lists with a bad and a repeated value for EACH rule and asserts that nothing is read.
+    for (const [file, check] of [
+      ['app/(hq)/warehouse/page.tsx', 'checkFilters('],
+      ['app/(store)/[storeId]/inventory/page.tsx', 'checkFilters('],
+      ['app/(store)/[storeId]/orders/pick-lists/page.tsx', 'checkFilters('],
+      ['app/(hq)/finance/page.tsx', 'view.invalid'],
+    ] as const) {
+      const source = read(file);
+      expect([
+        file,
+        source.includes(check),
+        source.includes('InvalidFiltersPanel') || source.includes('readUnlessInvalid('),
+      ]).toEqual([file, true, true]);
     }
   });
 

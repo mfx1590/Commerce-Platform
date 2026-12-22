@@ -2216,6 +2216,17 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - New rule kinds `date` (a calendar day) and `integer`; a date-time on a day that doesn't exist (`2026-02-30T…`) is
   refused. The drift table covers inventory, pick lists and the two Accounting lists, and fails on a list page that
   doesn't read through `readUnlessInvalid`. Tests: `list-refusal-controls` (new) checks the rendered pages.
+- **#1040 re-review:** the server paths (bulk "all matching" and both CSV exports) send the CHECKED values
+  (`checkedQuery`), never the raw input. A one-item list used to pass the check and then be dropped, which exported
+  every order. Every list value is named, an empty one included, and so is one in the POST search body.
+- **HQ › Warehouse** refuses before any read, on the stock items, the item panel (its `warehouse_id` and
+  reservation `status`) and the cycle counts (`warehouse_id`, `stock_item_id`, `status`). No panel and no links
+  that drop the refused filter; Clear filters stays on the tab. An unknown status is now named, not dropped or
+  turned into "open".
+- What a person types is trimmed before the check ("5 " in Available below is 5). Finance's provider is matched
+  without case ("Stripe" is stripe), and its Clear filters keeps the books and the tab.
+- Tests: `list-refusal-controls` walks every rule of every checked list (a bad value and a repeat for each) and
+  asserts nothing is read; the drift table has rows for the cycle counts and the item panel's two lists.
 
 ### Added — #870 item 2: HQ › Finance's journal and payouts, improved in place
 

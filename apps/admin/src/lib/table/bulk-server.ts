@@ -5,7 +5,7 @@ import { actionError, type ActionResult } from '../forms/action-result';
 import { mapServerError } from '../forms/server-errors';
 import { refusalFor, refuseUnlessPermitted, type GuardedOperation } from '../permissions/guard';
 import { loadPrincipal } from '../principal';
-import { checkFilters, invalidFiltersMessage, type FilterRules } from './filter-rules';
+import { checkedQuery, invalidFiltersMessage, type FilterRules } from './filter-rules';
 import {
   resolveSelection,
   runBulk,
@@ -64,21 +64,25 @@ export async function runStoreBulkAction<T>({
     return actionError(mapServerError({ status: principal.status, error: principal.error }));
   }
 
+  let checked: Record<string, string> | null = null;
   if (selection.mode === 'all-matching' && filterRules !== undefined) {
-    const { invalid } = checkFilters(selection.filters, filterRules);
-    if (invalid.length > 0) {
-      return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(invalid) });
+    const result = checkedQuery(selection.filters, filterKeys, filterRules);
+    if (result.invalid.length > 0) {
+      return actionError({ fieldErrors: {}, formError: invalidFiltersMessage(result.invalid) });
     }
+    // The CHECKED values go downstream, never the raw input (#1040 re-review).
+    checked = result.filters;
   }
   const allowed = new Set(filterKeys);
   const filters =
-    selection.mode === 'all-matching'
-      ? Object.fromEntries(
+    selection.mode !== 'all-matching'
+      ? {}
+      : (checked ??
+        Object.fromEntries(
           Object.entries(selection.filters).filter(
             ([key, value]) => allowed.has(key) && typeof value === 'string',
           ),
-        )
-      : {};
+        ));
   const resolved = await resolveSelection<T>(
     selection.mode === 'all-matching' ? { ...selection, filters } : selection,
     idOf,

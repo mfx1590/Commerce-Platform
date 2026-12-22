@@ -557,6 +557,12 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
     the `redirect_uri` matched the registered one — the only simulated hop is the browser itself.
 
 ## In progress
+- **12-22 #1040 re-review (BLOCK, close) addressed:** `checkedQuery` (checked values downstream in bulk + exports;
+  every array named); Warehouse early-returns `RefusedSection` for items / item panel / cycle counts before any read
+  (`STOCK_MOVEMENT_` / `STOCK_RESERVATION_` / `CYCLE_COUNT_FILTER_RULES`); trim in `checkFilters`; Finance provider
+  lower-cased, Clear keeps entity+tab (`InvalidFiltersPanel clearHref`). Walked test over every rule of every list.
+  Gotcha: NEVER `git checkout -- <file>` to undo a mutation test: it reverts uncommitted work too. Back up to the
+  scratchpad and copy back.
 - **12-22 #1040 BLOCK addressed** (`admin/phase6-list-validation`, main merged in after #1011): a refused page renders
   ONLY the refusal + Clear filters (page-level ternary around the CardBody content, plus `DataTable` returns the
   panel for a query with `invalidFilters`; Warehouse hides PageSize + export). Repeated params: pages build params

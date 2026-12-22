@@ -90,10 +90,10 @@ function toQuery(
   const unreadable: string[] = [];
   if (typeof filters === 'object' && filters !== null) {
     for (const [key, value] of Object.entries(filters as Record<string, unknown>)) {
+      // One string per filter, as the table sends it. A list (`status: []` included, which would otherwise read
+      // as no filter at all), a number or an object is named (#1040 re-review).
       if (typeof value === 'string') params.append(key, value);
-      else if (Array.isArray(value) && value.every((each) => typeof each === 'string')) {
-        for (const each of value) params.append(key, each);
-      } else if (value !== undefined && value !== null) unreadable.push(key);
+      else if (value !== undefined && value !== null) unreadable.push(key);
     }
   }
   const query = parseTableQuery(params, filterKeys, defaults, sortable, rules);

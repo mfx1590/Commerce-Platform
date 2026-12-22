@@ -311,6 +311,8 @@ boolean, taken from the parameter's type in `admin-api.yaml` or `accounting.yaml
 - **While a filter is refused, the page offers Clear filters and nothing else:** no export, search, bulk, page
   size or paging, since each would act on the list without that filter. `DataTable` refuses to render its
   controls for such a query too (#1040 review).
+- **Server paths send the checked values only** (`checkedQuery` in `filter-rules.ts`): a value is trimmed, a list
+  of any length is named, and nothing raw reaches the Admin API from bulk or an export.
 - **Each path checks for itself, with the same rules:** the page (`readUnlessInvalid`), the POST searches
   (`search-lists.ts`), bulk "all matching" (`runStoreBulkAction`'s `filterRules`) and the CSV exports
   (`exportStoreList` / `exportHqList`, where the rules are required).
