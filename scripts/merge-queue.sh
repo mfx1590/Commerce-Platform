@@ -46,19 +46,30 @@ for spec in "$@"; do
     fi
     git push -q origin "HEAD:refs/heads/$BR" && echo "pushed $BR"
   ) || { echo "skipping #$PR"; git worktree remove --force "$TMP" 2>/dev/null; continue; }
+  # The commit just pushed, read here and not from the remote: a window pushing meanwhile must not be merged unreviewed.
+  SHA="$(git -C "$TMP" rev-parse HEAD)"
   git worktree remove --force "$TMP" 2>/dev/null
-  # wait for CI, then merge
-  for i in $(seq 1 40); do
-    # ignore the advisory "app images" check (issue #59) when deciding
-    st="$(gh pr view "$PR" --json mergeStateStatus,statusCheckRollup --jq '"\(.mergeStateStatus) \((.statusCheckRollup // []) | map(select((.name // .context // "") | test("app images") | not)) | map(.conclusion // .status) | unique | join(","))"')"
-    case "$st" in
-      *FAILURE*) echo "CI failed on #$PR: $st"; break;;
-      "CLEAN SUCCESS"*|"UNSTABLE SUCCESS"*|"CLEAN "*) break;;
-    esac
+  # Wait for EVERY check on the pushed head except the advisory ones, then merge that head and no other.
+  # A running check has conclusion "" (not null), so jq's // never fell through to its status: the loop gave up
+  # after 10 minutes, saw no PENDING and merged with the e2e job still running (14 of 17 PRs, 12-04..12-06), or
+  # got "MERGE FAILED" when a required check was the one still running.
+  st="NOT CHECKED"
+  for i in $(seq 1 180); do
+    # advisory: "app images" (issue #59) and "preview deploy", a placeholder that waits for it
+    st="$(gh pr view "$PR" --json headRefOid,mergeStateStatus,statusCheckRollup --jq '
+      ((.statusCheckRollup // []) | map(select((.name // .context // "") | test("app images|preview deploy") | not))
+        | map([.conclusion, .state] | map(select(. != null and . != "")) | first // "PENDING") | unique) as $c
+      | if .headRefOid != "'"$SHA"'" then "PENDING (old head)"
+        elif ($c | map(select(IN("SUCCESS", "SKIPPED", "NEUTRAL", "PENDING", "EXPECTED") | not)) | length) > 0 then "FAILED \($c | join(","))"
+        elif ($c | length) == 0 or ($c | any(. == "PENDING" or . == "EXPECTED")) then "PENDING"
+        elif .mergeStateStatus == "CLEAN" or .mergeStateStatus == "UNSTABLE" then "READY \(.mergeStateStatus)"
+        elif .mergeStateStatus == "DIRTY" then "FAILED conflicts with main"
+        else "PENDING (\(.mergeStateStatus))" end')"
+    case "$st" in READY*|FAILED*) break;; esac
     sleep 15
   done
   echo "state: $st"
-  case "$st" in *FAILURE*|*PENDING*|*IN_PROGRESS*|*QUEUED*) echo "NOT merging #$PR (CI not green)"; continue;; esac
-  if gh pr merge "$PR" --merge --delete-branch=false >/dev/null 2>&1; then echo "merged #$PR"; else echo "MERGE FAILED #$PR"; fi
+  case "$st" in READY*) ;; *) echo "NOT merging #$PR ($st)"; continue;; esac
+  if gh pr merge "$PR" --merge --delete-branch=false --match-head-commit "$SHA" >/dev/null 2>&1; then echo "merged #$PR"; else echo "MERGE FAILED #$PR"; fi
 done
 cd "$ROOT" && git pull -q --ff-only origin main && git log --oneline -8 | cat
