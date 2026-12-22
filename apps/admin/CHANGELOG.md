@@ -2227,6 +2227,7 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   without case ("Stripe" is stripe), and its Clear filters keeps the books and the tab.
 - Tests: `list-refusal-controls` walks every rule of every checked list (a bad value and a repeat for each) and
   asserts nothing is read; the drift table has rows for the cycle counts and the item panel's two lists.
+
 ### Added — #995: an accessibility gate for the admin (axe, WCAG 2.1 AA)
 
 `e2e/a11y.spec.ts`, modelled on `apps/storefronts/brand-a/e2e/a11y.spec.ts` (#140) — the admin had
