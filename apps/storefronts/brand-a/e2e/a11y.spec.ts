@@ -21,18 +21,19 @@ import { hydrated } from './support/journey';
  */
 
 /**
- * The one inherited defect brand A does not own, and the only suppression anywhere in this file.
+ * Suppressed rule ids, per page. **Empty, and that is measured.**
  *
- * The starter's home page nests each `dt`/`dd` pair inside a `Card`, giving `dl > div > div > dt`.
- * That trips two rules for one root cause: `dlitem` on the orphaned children, `definition-list` on
- * the list that now has disallowed descendants. Ten nodes per locale, on a page Lighthouse never
- * audits. Filed as REQUEST #286 — delete this constant and re-sync when it lands.
+ * This file used to suppress `dlitem` and `definition-list` on the home page, for the starter's
+ * `dl > div > div > dt` markup (REQUEST #286). **That markup is fixed**: the list was emptied and
+ * the suite run, and the home page passes in both locales with nothing suppressed — and brand B's
+ * does too (#995). So the suppression went, and with it the test that demanded exactly those two
+ * ids, which is what would have kept them alive long after they stopped being needed.
  *
- * It is applied **per page** (see `allow` above), not globally, so the suppression cannot quietly
- * cover the same rule breaking somewhere it is genuinely brand A's problem. `color-contrast` — the
- * rule this suite exists for — is never suppressed anywhere.
+ * If one is ever needed again: per page and never global, naming the issue that removes it with a
+ * date and the window that owns the defect, and `color-contrast` — the rule this suite exists for
+ * — never suppressed anywhere.
  */
-const INHERITED_DL_DEFECT: readonly string[] = ['dlitem', 'definition-list'];
+const SUPPRESSED: readonly string[] = [];
 
 /**
  * Reachable without signing in. Account and checkout need a session; those come with 2.5 (#143).
@@ -47,16 +48,13 @@ const INHERITED_DL_DEFECT: readonly string[] = ['dlitem', 'definition-list'];
 interface ScannedPage {
   name: string;
   path: string;
-  /** Rule ids suppressed on this page only — see INHERITED_DL_DEFECT. */
+  /** Rule ids suppressed on this page only — see `SUPPRESSED`, which is empty. */
   allow: readonly string[];
 }
 
 const PUBLIC_PAGES: ScannedPage[] = [
-  // `allow` scopes the inherited-defect suppression to the pages that actually contain the defect.
-  // The store-facts grid renders on the home page in **every locale**, so this is keyed by page
-  // rather than by a single path — /en-GB and /de-DE are the same page, twice.
-  { name: 'home', path: '/en-GB', allow: INHERITED_DL_DEFECT },
-  { name: 'German home', path: '/de-DE', allow: INHERITED_DL_DEFECT },
+  { name: 'home', path: '/en-GB', allow: SUPPRESSED },
+  { name: 'German home', path: '/de-DE', allow: SUPPRESSED },
   { name: 'product list', path: '/en-GB/products', allow: [] },
   { name: 'product detail', path: '/en-GB/products/classic-tee', allow: [] },
   { name: 'cart (empty)', path: '/en-GB/cart', allow: [] },
@@ -109,26 +107,20 @@ for (const page_ of [...PUBLIC_PAGES, ...CONTENT_PAGES]) {
 
 /**
  * The suppression list itself, pinned. Without this, a future red build could be made green by
- * quietly adding a rule id — which is how allowlists rot. Widening it now takes editing this test
- * and saying why.
+ * quietly adding a rule id — which is how allowlists rot. Widening it takes editing this test and
+ * saying why, in a diff somebody reviews.
  */
-test('suppresses exactly two rules, for one inherited defect, tied to its issue', () => {
-  expect([...INHERITED_DL_DEFECT]).toEqual(['dlitem', 'definition-list']);
+test('suppresses nothing, and cannot grow quietly', () => {
+  expect([...SUPPRESSED]).toEqual([]);
+  expect(PUBLIC_PAGES.flatMap((p) => [...p.allow])).toEqual([]);
+  expect(CONTENT_PAGES.flatMap((p) => [...p.allow])).toEqual([]);
 
-  const suppressed = PUBLIC_PAGES.flatMap((p) => [...p.allow]);
-  expect(new Set(suppressed)).toEqual(new Set(INHERITED_DL_DEFECT));
-
-  // Only the home page in its two locales carries the suppression; nothing else does.
-  expect(PUBLIC_PAGES.filter((p) => p.allow.length > 0).map((p) => p.path)).toEqual([
-    '/en-GB',
-    '/de-DE',
-  ]);
-
-  // The rule the suite was added for is never suppressed.
-  expect(suppressed).not.toContain('color-contrast');
-
-  // The issue that removes it is named in this file.
-  expect(readFileSync(new URL(import.meta.url), 'utf8')).toContain('#286');
+  // Whatever the list ever holds, the rule this suite exists for is not in it, and the rules for
+  // adding one are written in this file where a reviewer will see them beside the entry.
+  const source = readFileSync(new URL(import.meta.url), 'utf8');
+  expect([...SUPPRESSED]).not.toContain('color-contrast');
+  expect(source).toContain('naming the issue that removes it');
+  expect(source).toContain('never suppressed anywhere');
 });
 
 /**

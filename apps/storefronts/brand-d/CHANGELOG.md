@@ -1,5 +1,16 @@
 # Changelog — @platform/storefront-brand-d
 
+## Unreleased — 2026-12-22 · the hero button gets a background (#1035)
+
+- **The hero video's pause/play button had no background at all.** `hero-loop.tsx` asked for
+  `bg-background/80`, and the kit's colours are bare `var(--ui-color-*)` values, for which Tailwind
+  3.4 generates no CSS when an `/opacity` modifier is applied — so the `text-foreground` label sat
+  straight on the moving footage and was unreadable over bright frames. Now a solid `bg-background`
+  (window 3's REQUEST #1035, with the same fix landing in the starter and `packages/ui` under
+  #1039).
+- This leaves the file one line ahead of the starter until that lands; the next re-sync brings the
+  starter's own copy of the same fix.
+
 ## Unreleased — 2026-11-13 · re-synced for #846 and #806
 
 - **Re-synced from `apps/storefront-starter`** at main `78c69dd9` (starter 0.16.4 → 0.16.5):

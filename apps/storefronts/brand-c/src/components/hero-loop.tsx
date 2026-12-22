@@ -78,7 +78,7 @@ export const HeroLoop = memo(function HeroLoop({ src }: { src: string }) {
         type="button"
         onClick={toggle}
         aria-pressed={!playing}
-        className="absolute bottom-3 right-3 rounded-md bg-background/80 px-3 py-1 text-sm font-medium text-foreground shadow"
+        className="absolute bottom-3 right-3 rounded-md bg-background px-3 py-1 text-sm font-medium text-foreground shadow"
       >
         {playing ? t('pauseVideo') : t('playVideo')}
       </button>
