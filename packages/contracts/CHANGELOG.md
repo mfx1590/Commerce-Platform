@@ -628,3 +628,32 @@ bad-body movers call uses `refund_reason`, which is not a mover dimension); `get
 backlog kind), so Prism answers them 200. The `queryMetrics` and `askMetrics` response examples gain the nine 0.4.31 `MetricRow` keys (their rows broke the
 schema they document, so Prism answered 500 under `--errors`; apps/admin `test:contract` caught it). `MetricAnswer` gains the optional `cohorts` (`ref` `^k[0-9]+$`, query, result) and `backlog` (`ref` `^b[0-9]+$`, result): the customer_cohorts and operations_backlog calls an answer cites, as `inventory` does for inventory_health (#951 review 6). The `MetricRow.suppressed` and `currency_totals.suppressed` descriptions state the #951 rule: a hidden row hides every value, complements are added until the hidden rows cover 5 customers, otherwise the totals are hidden too. The admin `hours` display unit and the row fixtures with the nine new
 `MetricRow` keys are in apps/admin.
+
+## 0.4.39 — 2026-12-06 (Admin API 0.4.32; #975, #967, #969, #972, #922, manager decisions of 12-04 / 12-06, window 1 on integration/core-preconditions)
+
+- **Update precondition (#975).** New schemas `ExpectedUpdatedAt` (date-time; `updated_at` has millisecond precision —
+  send the value exactly as returned), `UpdatePrecondition` (`{ expected_updated_at? }`) and
+  `StoreUpdate` / `CampaignUpdate` / `SegmentUpdate` / `ProductFeedUpdate` = `allOf[<X>Input, UpdatePrecondition]`.
+  `updateStore`, `updateCampaign`, `updateSegment`, `updateFeed` and `updateSegmentTemplate` take the `<X>Update`
+  body; `ShippingOptionPatch` gains the property directly. The `<X>Input` schemas are unchanged ON PURPOSE:
+  `Campaign` and `Segment` are `allOf[<X>Input, …]`, so a property on the Input would appear in every response, and
+  the creates share the Input. Optional: every existing caller stays valid.
+- **409 `stale`.** New error code `stale` (`ERROR_CODES`, `Error.code`). New responses `StaleOrConflict` (the four
+  marketing PATCHes — which documented no 409 until now — and `updateShippingOption`, replacing its `Conflict`) and
+  `ActivationBlockedOrStale` (`updateStore`; `activateStore` keeps `ActivationBlocked`). One 409 entry per
+  operation, told apart by `code`. The record counts as changed when anyone or any background job (a segment
+  refresh, a feed publish) wrote it since.
+- **`ShippingOption.updated_at`** (required, #977): the value a client sends back; a patch body carrying only
+  `expected_updated_at` is a 400, like an empty one.
+- **`StoreSettings` (#967).** `Store.settings`, `StoreInput.settings` and the onboarding input reference one schema
+  (still `additionalProperties: true`) whose description lists the 24 paths the core reads, each with the exact
+  expectation string the 422's `details.settings` uses. `support_refund_limit_minor` is a map of store currency →
+  minor units, failing closed (#969: a currency missing from the map = support may not refund in it; `{}` refuses
+  every support refund; keys must be store currencies). `shipping.services` is listed as removed and refused when
+  written (#972). The `InvalidSettings` and `StoreBrandA` examples use the map.
+- **`cancelOrder` (#922).** The body is closed: `reason_code` (new `OrderCancelReasonCode`: customer_request,
+  payment_failed, fraud, out_of_stock, duplicate, other) plus an optional `note` (maxLength 500), instead of the
+  unbounded `reason`. `Order` gains the required, nullable `cancel_reason_code`; `cancel_reason` is the note.
+  BREAKING for a client that sends `{ reason }` (the admin's cancel dialog follows on the same branch).
+- Spec tests: one new describe (6 cases); the version pins moved to 0.4.32 / 0.4.39. Prism contract tests unchanged
+  and green. No tag (the manager tags at landing).

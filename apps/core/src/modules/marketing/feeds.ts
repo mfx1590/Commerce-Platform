@@ -13,6 +13,7 @@ import type { Queryable, ScopedClient } from '@platform/db';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
 import { SYSTEM_ACTOR, writeAudit, type Actor } from '../../lib/audit';
 import { conflict, mapPgError, notFound, validationError } from '../../lib/errors';
+import { expectedUpdatedAt, staleError, type UpdatePrecondition } from '../../lib/precondition';
 import { buildFeedItems } from './feed-items';
 import { renderFeed } from './feed-render';
 import { publishableItems, validateItems } from './feed-validation';
@@ -241,19 +242,22 @@ export async function updateFeed(
   client: ScopedClient,
   storeId: string,
   id: string,
-  input: ProductFeedInput,
+  input: ProductFeedInput & UpdatePrecondition,
   actor: Actor = SYSTEM_ACTOR,
 ): Promise<ProductFeed> {
   const organizationId = client.context.organizationId;
   const store = await storeFacts(client, storeId);
   const v = normaliseFeedInput(input, store);
+  const expected = expectedUpdatedAt(input);
   return client.transaction(async (tx) => {
     const before = toFeed(await loadRow(tx, storeId, id));
+    // #975: with `expected_updated_at` the write applies only to the row as the client read it (lib/precondition).
+    // A publish of the feed also moves `updated_at`: that counts as a change.
     const updated = await tx
       .query<ProductFeedRow>(
         `UPDATE product_feed SET name = $3, channel = $4, locale = $5, currency = $6, filters = $7, mapping = $8,
                                  status = $9
-          WHERE store_id = $1 AND id = $2
+          WHERE store_id = $1 AND id = $2 AND ($10::timestamptz IS NULL OR updated_at = $10::timestamptz)
          RETURNING ${COLUMNS}`,
         [
           storeId,
@@ -265,10 +269,15 @@ export async function updateFeed(
           JSON.stringify(v.filters),
           JSON.stringify(v.mapping),
           v.status,
+          expected,
         ],
       )
       .catch((e) => mapPgError(e, `feed "${v.name}"`));
-    const after = toFeed(updated.rows[0]!);
+    if (!updated.rows[0]) {
+      const current = await loadRow(tx, storeId, id); // 404 when it is gone
+      throw staleError('feed', expected ?? '', current.updated_at);
+    }
+    const after = toFeed(updated.rows[0]);
     await writeAudit(tx, {
       organizationId,
       storeId,

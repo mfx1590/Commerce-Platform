@@ -45,6 +45,9 @@ export const EXPORT_VALUE_FIELDS: Readonly<Record<string, readonly string[]>> = 
     'refund_ids',
     'return_id',
     'exchanged_order_id',
+    // #922: a cancel's reason CODE (an enum) and whether a note was given (a boolean). Never the note.
+    'reason_code',
+    'note_present',
   ],
   payment: ['status', 'amount_minor', 'authorized_minor', 'fee_minor', 'partial', 'captured_at'],
   promotion: ['type', 'status', 'starts_at', 'ends_at', 'usage_limit', 'stackable'],

@@ -104,7 +104,10 @@ export function Dialog({
     <div className="fixed inset-0 z-50 flex items-center justify-center" onKeyDown={onKeyDown}>
       <div
         data-testid="dialog-overlay"
-        className="absolute inset-0 bg-foreground/50"
+        // Not an /opacity modifier on bg-foreground: the kit's colours are bare var()s, and Tailwind
+        // emits nothing for that, so there was no scrim at all. `opacity-50` sits on this layer
+        // only; the panel is a sibling, so it is never faded.
+        className="absolute inset-0 bg-foreground opacity-50"
         onClick={dismissible ? close : undefined}
       />
       <div

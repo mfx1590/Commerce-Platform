@@ -2204,6 +2204,59 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - Tests: `list-params-drift` (new) pins every list's sortable columns, filters and filter types to `admin-api.yaml`
   and fails on a list that skips the checks; `list-validation` (new) refuses the same bad filter on each path. `js-yaml`
   (5.5.0, already in the lockfile through `@platform/contracts`) is a dev dependency of the admin for the drift test.
+### Added — #870 item 2: HQ › Finance's journal and payouts, improved in place
+
+Page size, CSV and the one filter the screen was missing, on the existing panels — the same
+decision as Warehouse. Finance is read-only for ever (`accounting.yaml` has **zero** write
+operations), so there is no bulk anywhere and nothing here writes.
+
+- **Rows per page: 25 / 50 / 100** on the journal, the payouts and the parked events, as links
+  (one click, always back to page 1, every filter carried along). The descriptor did not parse
+  `limit` at all before. A size the API would reject — it declares 1..100 — is **reported in the
+  page's `ignored` line** rather than forwarded as a 400.
+- **`source_event_id` on the journal filters.** `listJournalLines` has always taken it and the
+  screen never offered it; it is the filter that answers "which event produced this line?".
+- **Export CSV** for journal lines and for payouts. Every row carries its own `currency` and
+  **there is no totals row**: that is how a ledger export respects "never summed". Minor units are
+  written as integers exactly as the service reports them — no formatting, no locale, no division.
+- Both exports **check the finance HQ section before anything is read** (`refuseUnlessHqSection`),
+  because a server action is a public POST endpoint; the accounting client re-checks `finance` on
+  `organization:hq` and the service checks again. Only the keys each operation declares are sent
+  back, and the legal entity must be a uuid. Zero accounting calls when refused
+  (`test/finance-export.test.ts`).
+- **A per-currency total on the payouts panel**, with three rules it does not break:
+  - it covers the **whole matched set**, not the page on screen (`readPayoutTotals` pages through
+    it), and the line says so — "All 37 payouts matching these filters";
+  - **above the export cap there is no figure at all**, and it says why ("More than 1,000 payouts
+    match (5,000): narrow the period to see totals"). One read, not fifty: the first answer carries
+    the total;
+  - **one line per currency and never a figure across them**, and the line names the field it sums
+    — `amount_minor`, which the contract calls "what reached the bank" (net of provider fees).
+    A failed totals read says so instead of totalling what arrived.
+  - the figure is **checked, not trusted**: rows are kept keyed by `id` and every page's `total` is
+    compared with the first, so a re-import that repeats or removes a row between reads yields "the
+    payouts changed while they were being totalled — reload" instead of a number that counts one row
+    twice (#1017 review). The service orders payouts by `arrival_date, provider_payout_id`, so this
+    is reachable, not theoretical. The same risk in the shared CSV helper is filed as **#1030**;
+  - a status the contract's enum does not name is counted as **other**, so the per-status counts
+    always add up to the row's count.
+- The page size is now kept by the **filter forms** too (a hidden `limit`), so applying a filter no
+  longer drops the list back to the default, and the **parked-events** list has the control and a
+  pager that keeps it — `?limit=50` then Next used to hand back page 2 at the service's default 20.
+- The list and the totals are read in parallel, so for a moment after a re-import the rows on screen
+  and the figure above them can come from different reads. The figure says what it covers; the rows
+  are one page. Nothing is summed from the rows themselves.
+
+### Template form: the "Saved" test no longer flakes under load
+
+- `test/marketing/template-form.test.tsx`, "after its own save it says Saved", failed now and then in
+  full admin runs. Cause: the save runs in an async transition, `user.click` returns before React
+  has finished it, and a plain `rerender` arriving then was held back, so the old form was still
+  on screen. Not a product bug: the page itself already had "saved". The tests now hold the save
+  and settle it inside `act`.
+- Two new tests: the refreshed page arriving inside the save, as `router.refresh()` brings it,
+  still says "Saved"; an edit made while the save runs is not called saved, and the remount says
+  it was dropped.
 
 ### Added — HQ › Audit knows the two refund-attention actions (#918, PR #932; window 1 on an integration branch)
 
@@ -2217,3 +2270,55 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
 - A field with a declared shape now renders ONLY through that shape (`formatFieldValue`): plain text written under
   such a name is redacted instead of printed as a scalar. `null` still reads "none".
 - The export allow-list is unchanged. Tests: `test/audit-redaction.test.ts` +5.
+
+### Changed — the audit screen's note on the old free-text cancel reason (#922 review; window 1)
+
+- The comment in `lib/audit/redaction.ts` said `reason` stayed a field name "until #922 decides". It now says what
+  was decided: rows written before #922 keep the old free text (the audit log is append-only), so `reason` stays
+  withheld on the screen and in the export for good; since #922 the core writes `reason_code` and `note_present`
+  instead. No behaviour change.
+
+### Changed — #922: cancelling an order takes a reason code and an optional note
+
+- **Order page:** "Reason" is a select of the contract's six codes, nothing chosen at first. "Note (optional)" takes
+  at most 500 characters with a live counter, and says where it goes: "Kept on the order, never in the audit log,
+  removed by customer erasure."
+- **Bulk Cancel…** asks once for a code, sends it with every order and names it in the confirmation. No note in bulk.
+- **Timeline:** "Order cancelled" is driven by `cancel_reason_code`, so a cancellation without a note still shows (it
+  showed only when there was free text). An order cancelled before codes shows its old text under "Other".
+- **Audit export:** `reason_code` and `note_present` join the order allow-list, as on the screen.
+- Tests: `cancel-reasons` (new) pins the codes and the 500 limit to the yaml; the order screen, bulk, timeline,
+  `term-search` and the Prism contract test send and read the new body.
+
+### Changed — #969 / #972: the support refund limit is per currency; `shipping.services` is gone
+
+- **Settings › Refunds:** one amount per store currency, sent as `{ EUR: 5000, JPY: 5000 }` (it sent one integer,
+  which the core now refuses). An empty box means support may not refund in that currency; "Remove the limit"
+  removes the whole setting (no ceiling at all). Both are confirmed against a diff that says which one it is. A
+  currency the store does not sell in is refused, by name.
+- **Refund form:** the limit is read for the refunded payment's currency. A support user is told before submitting
+  that they may not refund in a currency without an amount, or that an amount is above their limit, and the button
+  is held; a store admin is told and not held. The map used to read as "no limit".
+- **Settings › Shipping:** the read-only "Services offered … has no effect today" line is removed with the setting
+  (#972), and its drift pin now pins the core's `removed`.
+- Tests: the refund form per currency (absent, listed, unlisted, `{}`, unreadable, store admin, the chosen payment's
+  currency), the settings card's two kinds of clear, and the action's currency check.
+- **Cancel note refused by the core** (#922 review): a refusal that names `note` (400 or 409, `details.field`), such as a
+  note on an order whose customer was erased, is shown on the note field and clears when the note is edited.
+
+### Fixed — #1011 review (Fable): clearing a setting, finance, guest orders
+
+- **"Not set" on a settings card did nothing and said "Saved"** (live since #968). React drops an `undefined` property on
+  the way to a server action. Clear is now `null`, the action treats it as clear, and it refuses a path its card does
+  not edit instead of answering "Saved". `ActionValue` keeps `undefined` out of the type; `action-encoding` (new) tests
+  through React's own encoder and decoder.
+- **Organization finance is not held by the support refund limit**, as in the core; the sentences say "a store admin or
+  finance".
+- **A guest order's note** is not promised to customer erasure (#1012); the note is counted in characters (code points).
+- **The confirmation names each currency support loses**; the save sends `expected_updated_at` (409 `stale` is said).
+- **The core's note refusal** (`details.note`, an erased customer) is shown on the note, in the core's words.
+- The refund success message uses the payment's currency.
+- **#1011 re-review:** a detail keyed by a field is shown as that field's message only where the action opts in (the
+  cancel `note`). By default the core's sentence stays the message, because the detail often holds the offending
+  value: "unknown warehouse" next to `{ warehouse_id: <uuid> }` showed "Could not do that." An empty settings save
+  is refused rather than answered "Saved".

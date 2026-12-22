@@ -239,7 +239,7 @@ describe('orphan PSP refunds are reconciled from Stripe (#918)', () => {
         await request(app)
           .post(`/admin/stores/${A}/orders/${o.orderId}/cancel`)
           .set('Authorization', 'Bearer dev:seed-store-admin')
-          .send({ reason: 'customer request' })
+          .send({ reason_code: 'customer_request' })
       ).status,
     ).toBe(200);
     const [row] = await refundsOf(o.orderId);
@@ -282,7 +282,7 @@ describe('a refund that fails at the PSP on a cancelled order (#918)', () => {
     await request(app)
       .post(`/admin/stores/${A}/orders/${o.orderId}/cancel`)
       .set('Authorization', 'Bearer dev:seed-store-admin')
-      .send({ reason: 'customer request' });
+      .send({ reason_code: 'customer_request' });
     const [pending] = await refundsOf(o.orderId);
     const failed = fake.failRefund(pending!.provider_refund_id!);
     const out = await deliver({
@@ -744,7 +744,7 @@ describe('a reconciled orphan and the retry of its key are ONE refund (#932 revi
       request(app)
         .post(`/admin/stores/${A}/orders/${o.orderId}/cancel`)
         .set('Authorization', 'Bearer dev:seed-store-admin')
-        .send({ reason: 'customer request' });
+        .send({ reason_code: 'customer_request' });
     fake.keyInUseNextRefund = true;
     expect((await cancel()).status).toBe(409);
     expect((await orderOf(o.orderId)).status).not.toBe('cancelled');

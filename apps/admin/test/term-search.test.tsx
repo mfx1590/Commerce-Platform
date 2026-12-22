@@ -368,7 +368,7 @@ describe('the orders table: the term reaches export and bulk only by POST', () =
     await user.click(screen.getByRole('checkbox', { name: /Select all 1 rows on this page/ }));
     await user.click(screen.getByRole('button', { name: 'Select all 30 matching' }));
     await user.click(screen.getByRole('button', { name: 'Cancel…' }));
-    await user.type(screen.getByPlaceholderText('e.g. out of stock'), 'duplicate');
+    await user.selectOptions(screen.getByLabelText(/^Reason/), 'duplicate');
     await user.type(screen.getByRole('textbox', { name: 'Type 30 to confirm' }), '30');
     await user.click(screen.getByRole('button', { name: /^Yes, cancel/ }));
     await waitFor(() => expect(bulkOrders.bulkCancelOrdersAction).toHaveBeenCalled());

@@ -13,10 +13,16 @@ import {
   notFound,
   validationError,
 } from '../../lib/errors';
+import {
+  expectedUpdatedAt,
+  isFresh,
+  staleError,
+  type UpdatePrecondition,
+} from '../../lib/precondition';
 import { storeKeyCache } from '../../lib/store-key-cache';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
 import { purchasableProductCount, storeReadiness, type StoreReadinessReport } from './readiness';
-import { validateStoreSettings } from './settings-schema';
+import { currencyLimitProblems, validateStoreSettings } from './settings-schema';
 import type {
   ApiKey,
   ApiKeyCreated,
@@ -139,7 +145,15 @@ export function validateStoreInput(input: StoreInput, mode: 'create' | 'update')
     problems.status = `one of ${STORE_STATUSES.join(', ')}`;
   for (const c of input.currencies ?? []) if (!CURRENCY.test(c)) problems.currencies = 'ISO-4217';
   if (Object.keys(problems).length) throw validationError('invalid store input', problems);
-  validateStoreSettings(input.settings); // 422, after the 400s: a well-formed body whose values cannot be used
+  // 422, after the 400s: a well-formed body whose values cannot be used. A create carries the store's whole
+  // currency set, so the support refund limit's keys are checked against it here (#969); an update's resulting set
+  // needs the stored row and is checked under the row lock in `updateStoreInTx`.
+  validateStoreSettings(
+    input.settings,
+    mode === 'create' && input.default_currency
+      ? { currencies: [input.default_currency, ...(input.currencies ?? [])] }
+      : {},
+  );
 }
 
 export async function loadStore(tx: Queryable, id: string): Promise<StoreRow> {
@@ -358,11 +372,21 @@ export async function createStore(
   });
 }
 
+/**
+ * #975: moves `store.updated_at` for an edit that writes only the store's child tables (its currency or locale
+ * set). The set belongs to the store as a client reads it (`Store.currencies` / `locales`), so changing it must make
+ * an `expected_updated_at` taken before it stale — otherwise a form opened earlier would write its old set back.
+ * Every writer of those sets calls this: `updateStore`, `addCurrency`, `addLocale`.
+ */
+async function touchStore(tx: Queryable, id: string): Promise<void> {
+  await tx.query(`UPDATE store SET updated_at = now() WHERE id = $1`, [id]);
+}
+
 /** Partial update. Emits `store.updated` with the list of changed fields (no event when nothing changed). */
 export async function updateStore(
   client: ScopedClient,
   id: string,
-  patch: StoreInput,
+  patch: StoreInput & UpdatePrecondition,
   actor: Actor = SYSTEM_ACTOR,
   opts: { registrar?: StoreRegistrar } = {},
 ): Promise<Store> {
@@ -376,15 +400,45 @@ export async function updateStore(
 async function updateStoreInTx(
   client: ScopedClient,
   id: string,
-  patch: StoreInput,
+  patch: StoreInput & UpdatePrecondition,
   actor: Actor,
   opts: { registrar?: StoreRegistrar },
 ): Promise<Store> {
   validateStoreInput(patch, 'update');
   const organizationId = organizationOf(client);
 
+  const expected = expectedUpdatedAt(patch);
+
   return client.transaction(async (tx) => {
     const before = await lockStore(tx, id);
+    // #975: `expected_updated_at` — the patch applies only to the store as the client read it. This writer may run
+    // no UPDATE of the store row at all (a patch of currencies / locales only), so the precondition is compared
+    // here, under the row lock `lockStore` holds until the commit: nothing can move `updated_at` in between, which
+    // is what comparing inside the UPDATE would give. Before the activation check: a stale form is told so first.
+    if (expected !== null && !(await isFresh(tx, 'store', id, expected))) {
+      throw staleError('store', expected, before.updated_at);
+    }
+    // #969: the support refund limit may only name currencies the store HAS AFTER this patch — whether the patch
+    // changes the settings, the currency set, or both. Removing a currency that still has a limit entry is refused
+    // here (422 on `support_refund_limit_minor.<CUR>`) rather than leaving an entry nobody would see apply.
+    if (patch.settings !== undefined || patch.currencies !== undefined) {
+      const resulting =
+        patch.currencies !== undefined
+          ? [patch.default_currency ?? before.default_currency, ...patch.currencies]
+          : [
+              patch.default_currency ?? before.default_currency,
+              ...(toStore(before).currencies ?? []),
+            ];
+      const problems = currencyLimitProblems(patch.settings ?? before.settings ?? {}, resulting);
+      if (Object.keys(problems).length) {
+        throw new AppError(
+          'validation_error',
+          'invalid store settings',
+          { settings: problems },
+          422,
+        );
+      }
+    }
     // A move to `active` is activation (#413): same prerequisites as `activateStore`, same 409. Checked on the
     // rows as they are BEFORE this patch; an archived store cannot be revived through a status patch either.
     if (patch.status === 'active' && before.status !== 'active') {
@@ -398,10 +452,16 @@ async function updateStoreInTx(
       params.push(col === 'theme' || col === 'settings' ? JSON.stringify(value) : value);
       sets.push(`${col} = $${params.length}`);
     }
+    // #975: the row is written only when a value actually differs — compared in SQL, column by column (jsonb
+    // semantically). A patch that changes nothing must not move `updated_at`: it would make every other open form
+    // of this store stale for no reason.
+    let wroteStoreRow = false;
     if (sets.length) {
-      await tx
-        .query(`UPDATE store SET ${sets.join(', ')} WHERE id = $1`, params)
+      const differs = sets.map((set) => set.replace(' = ', ' IS DISTINCT FROM ')).join(' OR ');
+      const written = await tx
+        .query(`UPDATE store SET ${sets.join(', ')} WHERE id = $1 AND (${differs})`, params)
         .catch((e) => mapPgError(e, `store "${patch.code ?? before.code}"`));
+      wroteStoreRow = (written.rowCount ?? 0) > 0;
     }
     // The default kept in each set is the one given in this request, or the current one.
     await syncStoreSets(
@@ -413,10 +473,10 @@ async function updateStoreInTx(
       patch.currencies,
       patch.default_currency ?? before.default_currency,
     );
-    const after = await loadStore(tx, id);
+    let after = await loadStore(tx, id);
 
     const beforeStore = toStore(before);
-    const afterStore = toStore(after);
+    let afterStore = toStore(after);
     // The two sets are compared as sets: a new default only reorders them (default first).
     const comparable = (k: keyof Store, s: Store): string =>
       JSON.stringify(k === 'currencies' || k === 'locales' ? [...(s[k] ?? [])].sort() : s[k]);
@@ -424,6 +484,13 @@ async function updateStoreInTx(
       (k) => k !== 'updated_at' && comparable(k, beforeStore) !== comparable(k, afterStore),
     );
     if (changed.length === 0) return afterStore;
+    // #975: a change of the currency or locale SET alone writes only the child tables. The store was edited all the
+    // same, so its `updated_at` must move — otherwise another editor's precondition would still pass.
+    if (!wroteStoreRow) {
+      await touchStore(tx, id);
+      after = await loadStore(tx, id);
+      afterStore = toStore(after);
+    }
 
     await writeAudit(tx, {
       organizationId,
@@ -729,6 +796,7 @@ export async function addLocale(
       );
       // A locale that was already enabled changes nothing: no audit row, no event (#318 review nit, folded into #413).
       if (!(store.locales ?? []).includes(locale)) {
+        await touchStore(tx, storeId); // #975: the store was edited — an older `expected_updated_at` is stale
         await writeAudit(tx, {
           organizationId: store.organization_id,
           storeId,
@@ -776,6 +844,7 @@ export async function addCurrency(
       );
       // A currency that was already enabled changes nothing: no audit row, no event (#318 review nit, folded into #413).
       if (!(store.currencies ?? []).includes(currency)) {
+        await touchStore(tx, storeId); // #975: the store was edited — an older `expected_updated_at` is stale
         await writeAudit(tx, {
           organizationId: store.organization_id,
           storeId,

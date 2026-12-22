@@ -18,6 +18,16 @@ How to run the project solo on Max 5x: docs/plan/solo-max5x-schedule.md · Owner
 
 ## Current status
 - **2026-11-16 ~09:45 local (08:45Z): MANAGER SESSION FOURTEEN STARTED (Opus 5.5, session id local_… titled "Manager session fourteen"). State at start; the handover bullet below still holds the PR order and window ids.**
+  - **12-22 ~18:20 local — STATE. READ THIS FIRST; supersedes the 12-22 ~15:00 bullet below.** Docker UP (owner). fga not reseeded (windows' .env ids stale, harmless so far). No demo running.
+    - **MERGED 12-22:** #1029 (vite 7.3.8), #1032 (merge-queue fix), #1009, #932 (owner ran 0209 on the dev DB, verified), #1031, #1017. Queue 18 is on #1039.
+    - **merge-queue.sh was WRONG until #1032:** it gave up after 10 min and merged with checks still running (14 of 17 PRs of 12-04..12-06 merged before their e2e finished; all passed afterwards). It now waits for every check except images/preview on the pushed head. "MERGE FAILED" was never a GitHub quirk. A CONFLICTING PR shows "no checks": that is the signal.
+    - **#1011 core-preconditions (head e20330f1, draft):** core side FULLY Fable-approved (commits 1-4 on 40526d9e, commit 5 fixes 58d53a0c). LEFT: window 4's three admin items (my verdict comment on the PR): clearing a setting sends `undefined`, which the server-action encoding drops, so "Remove the limit" says Saved and does nothing (**live on main since #968: issue #1044**); finance blocked from refunding; privacy sentence false for guest orders. Then the same reviewer re-reads, main merged in, full CI, merge. THEN the OWNER runs `pnpm db:migrate` (0210-0212). The PR body has two read-only SQL statements for the owner.
+    - **Window 10:** folds #1034, #1038, #1041, #1045 (all approved) into ONE PR `integration/a11y-gates` after #1039 merges; close the four and #286 then.
+    - **#1042 (window 3, e2e readiness = correctness, not speed): approved;** merge after #1039, needs three green live-e2e runs on its final head first.
+    - **#1040 (window 4, list validation): Opus BLOCK,** 3 items: controls on a refused page (Export!) bypass the check; repeated params; Inventory and pick-lists missing. After the #1011 items.
+    - **Window 1:** read-only plan for #985 (storefront ignores merchandising rules).
+    - **For the OWNER, open:** #1012 guest orders' cancel notes cannot be erased (four options; partly legal).
+    - **Dependabot:** #1024 (dev; fails brand A's subset-font provenance pin), #1025 (prod; needs a rebase after the vite fix).
   - **12-22 ~15:00 local — RESUMED after a 16-day pause (manager on Opus 5.6). READ THIS FIRST; supersedes the 12-06 bullet below.** Main had not moved since #1015 (merged 12-06). Docker DOWN; the owner is asked to start it (window 1's DB suites).
     - **BLOCKER:** required audit check red repo-wide: vite@7.3.7 GHSA-p4f5-76q4-ffq7 (critical, patched 7.3.8). Window 4 on `integration/audit-2026-12-22`; independent review, then first in the queue.
     - **APPROVED, waiting for it:** #1009 (HQ Roles + `keepParams`, head f1fbbf0a, CI green). #932 (refund reconciliation, Fable round 3 APPROVE on 2cb566b0): needs only two audit actions added to the admin's `AUDITED_ACTIONS` (window 1), then queue. After it merges the OWNER runs migration 0209 on the shared dev DB.

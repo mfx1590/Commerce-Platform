@@ -561,6 +561,11 @@ Complete Store view against the real Admin API: catalog with variants/media, ord
   `lib/table/filter-rules.ts`, the drift table in `test/list-params-drift.test.ts`. Merchandising rules exempt (no
   API filters, #991). Next: the cancel dialog (#922) on window 1's `integration/core-preconditions` after its
   commit 5, waiting for the manager's word. #1029 (vite) merged.
+- **12-22 #1011 (window 1's `integration/core-preconditions`):** my two commits there: the cancel reason code (#922,
+  38bfd1be, pushed) and the per-currency refund limit + `shipping.services` gone (#969/#972). Worked on a LOCAL branch
+  `admin/cancel-reason-local` cut from it, pushed with `git push origin HEAD:integration/core-preconditions`, never
+  forced. Gotcha: `check-ownership.sh` there must run with `OWNERSHIP_BRANCH=integration/core-preconditions`; and
+  `test:contract` beside the unit suite times Prism out, so run it alone.
 - **12-06 resumed.** Merged: #970, #996, #997, #998, #1004, #1005, #1006. Now: `admin/phase6-review-nits` (the
   nits of those verdicts). Next, once window 10's #1009 (sort allow-list in `parseTableQuery`) merges: adopt it on
   every other list, sortable columns from the yaml, pinned by a drift test. Plan it read-only until then. The stack is

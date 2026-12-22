@@ -285,11 +285,14 @@ default rather than throwing, so a store still checks out):
 "shipping": {
   "provider": "easypost",            // registry name; default "manual"
   "carrier_account_ids": ["ca_123"], // provider-side accounts to shop
-  "services": ["UPSGround"],         // restrict shopping; empty = all
   "default_parcel": { "length_cm": 30, "width_cm": 20, "height_cm": 10, "weight_g": 1000 },
   "label_format": "pdf"              // pdf | png | zpl
 }
 ```
+
+`shipping.services` is gone (#972). It was accepted and read by nothing: the services a carrier is asked for are
+the `service` values of the store's shipping options (`rate-shopping.ts`). A write of it is now a 422 from the
+registry, and migration 0211 removed stored values.
 
 ## Addresses and logs
 

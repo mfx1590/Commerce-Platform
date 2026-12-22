@@ -173,3 +173,14 @@
   - Mutation-checked: with the scrub rule removed, or with the hook asked about scrubbed entries, the tests fail.
 
 - #662 (docs, manager): README "Consumer groups and stopping" says a `stop()` during a dead-letter send can dead-letter one `outbox_id` twice or after it succeeded (at-least-once); DLQ watchers dedupe on `outbox_id`. The Topics heading lists every v2.
+
+## 0.8.1 — 2026-12-22 (#922, window 1 on integration/core-preconditions)
+
+- **`order.cancelled` v1: `reason` now carries the cancel reason CODE** (`customer_request`, `payment_failed`,
+  `fraud`, `out_of_stock`, `duplicate`, `other`) instead of the free text staff typed. No schema change and no v2:
+  the property was and is `string | null`, the lock entry is untouched. The optional cancel note is in no event.
+  Events published before this can still hold free text in `reason`. README: "What a field means can change
+  without the schema changing".
+- Checked when this changed: no consumer branches on or displays the field (accounting, engagement CDP and CRM do
+  not read it; analytics-ingest stores the payload whole and its staging view extracts only `order_id` and
+  `cancelled_at`; notifications does not consume the topic).

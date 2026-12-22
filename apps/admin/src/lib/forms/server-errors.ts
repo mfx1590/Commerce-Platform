@@ -39,6 +39,15 @@ export function isKnownField(path: string, knownFields: readonly string[]): bool
   return root !== undefined && root !== '' && knownFields.includes(root);
 }
 
+/** Details keyed by one of `fields`, with a message as the value. */
+function namedDetails(error: AdminError, fields: readonly string[]): [string, string][] {
+  const details = error.details as Record<string, unknown> | undefined;
+  if (details === undefined) return [];
+  return Object.entries(details).flatMap(([key, value]) =>
+    typeof value === 'string' && fields.includes(key) ? [[key, value] as [string, string]] : [],
+  );
+}
+
 /**
  * Some backends key their validation details by JSON pointer instead of naming one `field`:
  * `{ '/value': 'basis points 1..10000', '/rules/buy_quantity': 'required' }` (the core's promotion
@@ -57,11 +66,26 @@ function pointerDetails(error: AdminError): [string, string][] {
 export function mapServerError(
   failure: { status: number; error: AdminError },
   knownFields: readonly string[] = [],
+  /**
+   * Fields whose detail VALUE is a sentence for the reader, opted into per action (#1011 re-review). By default a
+   * detail keyed by a field is NOT shown: the core often puts the offending value there (`{ warehouse_id: <uuid> }`
+   * beside "unknown warehouse"), and that is no message. Today: the cancel `note` (#922).
+   */
+  messageFields: readonly string[] = [],
 ): FormErrors {
   const { status, error } = failure;
   const field = detailString(error, 'field');
 
   if ((status === 400 || status === 409) && field === null) {
+    // `{ note: 'this customer was erased; no note can be kept' }`: the field's own name as the key (the core's
+    // cancel refusal, #922). Only the fields the action named as carrying a message.
+    const named = namedDetails(
+      error,
+      messageFields.filter((name) => knownFields.includes(name)),
+    );
+    if (named.length > 0) {
+      return { fieldErrors: Object.fromEntries(named), formError: null };
+    }
     const pointed = pointerDetails(error);
     if (pointed.length > 0) {
       const fieldErrors: Record<string, string> = {};

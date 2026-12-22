@@ -967,7 +967,7 @@ export interface paths {
         head?: never;
         /**
          * Change or deactivate a shipping option
-         * @description Every field is optional; `code` and `currency` are immutable (a different currency is a new option). `is_active: false` deactivates it (rows are never deleted: carts and orders reference them). On an ACTIVE store a change that would leave a market country without an active option in the store's `default_currency` is refused with 409 `conflict` and `details.missing_shipping_countries` — the same rule activation enforces. Writes an audit row (before / after) and `store.updated` (`changed_fields: [shipping_options]`).
+         * @description Every field is optional; `code` and `currency` are immutable (a different currency is a new option). `is_active: false` deactivates it (rows are never deleted: carts and orders reference them). On an ACTIVE store a change that would leave a market country without an active option in the store's `default_currency` is refused with 409 `conflict` and `details.missing_shipping_countries` — the same rule activation enforces. Writes an audit row (before / after) and `store.updated` (`changed_fields: [shipping_options]`). `expected_updated_at` makes the change conditional (409 `stale` when the option changed since); a body that carries nothing else is a 400, like an empty one.
          */
         patch: operations["updateShippingOption"];
         trace?: never;
@@ -2209,7 +2209,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Error: {
-            /** @description validation_error, unauthorized, forbidden, not_found, conflict, last_live_key, out_of_stock, payment_failed, provider_unsupported, unavailable, expired, internal, method_not_allowed, payload_too_large, ai_disabled, ai_budget_exceeded, ai_rate_limited, ai_refused, ai_unavailable, ai_invalid_draft, ai_tool_limit */
+            /** @description validation_error, unauthorized, forbidden, not_found, conflict, last_live_key, out_of_stock, payment_failed, provider_unsupported, unavailable, expired, internal, method_not_allowed, payload_too_large, stale, ai_disabled, ai_budget_exceeded, ai_rate_limited, ai_refused, ai_unavailable, ai_invalid_draft, ai_tool_limit */
             code: string;
             message: string;
             details?: {
@@ -2284,11 +2284,63 @@ export interface components {
             theme?: {
                 [key: string]: unknown;
             };
-            /** @description Free-form, but every key the core reads (listed in apps/core/src/modules/registry/README.md) is checked by shape: a wrong type answers 422 validation_error with details.settings naming the key. Unknown keys are preserved. */
-            settings?: {
-                [key: string]: unknown;
-            };
+            settings?: components["schemas"]["StoreSettings"];
         };
+        /**
+         * @description Free-form, but the paths below are read by the core and checked on every write (`createStore`,
+         *     `onboardStore`, `updateStore`): a wrong shape answers 422 `validation_error`, and `details.settings` maps
+         *     each offending path to what was expected. Any other key is stored untouched. `updateStore` replaces
+         *     `settings` as a whole.
+         *
+         *         payment.invoice_allowed            boolean
+         *         payment.methods                    derived by the server (never stored)
+         *         support_refund_limit_minor         object of store currency → integer >= 0
+         *         fulfillment.provider               non-empty string
+         *         fulfillment.routing.default        string or null
+         *         fulfillment.routing.countries      object of ISO-3166-1 alpha-2 country → warehouse code
+         *         tax.provider                       one of table, stripe
+         *         tax.prices_include_tax             boolean
+         *         tax.shipping_taxable               boolean
+         *         shipping.provider                  non-empty string
+         *         shipping.carrier_account_ids       array of strings
+         *         shipping.services                  removed (never stored)
+         *         shipping.default_parcel.length_cm  integer >= 1
+         *         shipping.default_parcel.width_cm   integer >= 1
+         *         shipping.default_parcel.height_cm  integer >= 1
+         *         shipping.default_parcel.weight_g   integer >= 1
+         *         shipping.label_format              non-empty string
+         *         fraud.providers                    array of rules | radar
+         *         fraud.velocity.max_orders          integer >= 1
+         *         fraud.velocity.window_minutes      integer >= 1
+         *         fraud.country_mismatch             one of review, allow
+         *         fraud.radar_highest                one of block, review
+         *         content.brand_voice                string of 1–500 characters
+         *         content.audience                   string of 1–200 characters
+         *
+         *     `payment.methods` is derived by the server and refused when written. `shipping.services` was removed
+         *     (the shipping options' own `service` decides what a carrier is asked for) and is refused when written.
+         *
+         *     `support_refund_limit_minor` is the ceiling on what `support` may refund, per currency, in THAT currency's
+         *     minor units, e.g. `{ EUR: 5000, JPY: 5000 }`. Setting absent: no ceiling. Setting present and the payment's
+         *     currency in the map: that ceiling. Setting present and the currency NOT in the map: a `support` refund in
+         *     that currency is refused (403) — a missing entry never means unlimited, so `{}` refuses every support
+         *     refund. Its keys must be currencies of the store (422 otherwise). Store admins and finance are never limited.
+         */
+        StoreSettings: {
+            [key: string]: unknown;
+        };
+        /**
+         * Format: date-time
+         * @description Optional precondition of an update. When given, the update applies only if the record's `updated_at` is exactly this instant; otherwise 409 `stale` and nothing is written. `updated_at` has millisecond precision: send the value exactly as the API returned it. The record counts as changed when anyone or any background job (a segment refresh, a feed publish) has written it since.
+         */
+        ExpectedUpdatedAt: string;
+        UpdatePrecondition: {
+            expected_updated_at?: components["schemas"]["ExpectedUpdatedAt"];
+        };
+        StoreUpdate: components["schemas"]["StoreInput"] & components["schemas"]["UpdatePrecondition"];
+        CampaignUpdate: components["schemas"]["CampaignInput"] & components["schemas"]["UpdatePrecondition"];
+        SegmentUpdate: components["schemas"]["SegmentInput"] & components["schemas"]["UpdatePrecondition"];
+        ProductFeedUpdate: components["schemas"]["ProductFeedInput"] & components["schemas"]["UpdatePrecondition"];
         Store: {
             /** Format: uuid */
             id: string;
@@ -2312,9 +2364,7 @@ export interface components {
             theme: {
                 [key: string]: unknown;
             };
-            settings: {
-                [key: string]: unknown;
-            };
+            settings: components["schemas"]["StoreSettings"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -2426,10 +2476,7 @@ export interface components {
             theme?: {
                 [key: string]: unknown;
             };
-            /** @description Same shape check as StoreInput.settings (422 on a wrong type); unknown keys preserved. */
-            settings?: {
-                [key: string]: unknown;
-            };
+            settings?: components["schemas"]["StoreSettings"];
         };
         ApiKeyCreated: components["schemas"]["ApiKey"] & {
             /** @description Shown once */
@@ -2936,7 +2983,10 @@ export interface components {
             refunds: components["schemas"]["Refund"][];
             shipments: components["schemas"]["Shipment"][];
             returns: components["schemas"]["Return"][];
+            /** @description The optional note given with the cancellation (free text, at most 500 characters); null when none was given or after customer erasure. */
             cancel_reason: string | null;
+            /** @description Why the order was cancelled; null while it is not cancelled. */
+            cancel_reason_code: components["schemas"]["OrderCancelReasonCode"] | null;
             metadata: {
                 [key: string]: unknown;
             };
@@ -3098,6 +3148,11 @@ export interface components {
             /** Format: date-time */
             computed_at: string;
         };
+        /**
+         * @description Why an order was cancelled. Recorded on the order, in the audit log and in `order.cancelled` (as its `reason`).
+         * @enum {string}
+         */
+        OrderCancelReasonCode: "customer_request" | "payment_failed" | "fraud" | "out_of_stock" | "duplicate" | "other";
         ShippingOptionInput: {
             code: string;
             name: string;
@@ -3129,6 +3184,8 @@ export interface components {
                 [key: string]: unknown;
             };
             is_active: boolean;
+            /** Format: date-time */
+            updated_at: string;
         };
         ShippingOptionPatch: {
             name?: string;
@@ -3142,6 +3199,7 @@ export interface components {
                 [key: string]: unknown;
             };
             is_active?: boolean;
+            expected_updated_at?: components["schemas"]["ExpectedUpdatedAt"];
         };
         Customer: {
             /** Format: uuid */
@@ -4534,6 +4592,34 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Either the store cannot become active (`code: conflict`; `details.missing` lists the absent prerequisites, or `details.status` is `archived`), or the store changed since `expected_updated_at` (`code: stale`; nothing was written). Told apart by `code`. */
+        ActivationBlockedOrStale: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Either the record changed since `expected_updated_at` (`code: stale`) — changed by anyone or by any background job (a segment refresh, a feed publish) — and nothing was written; or another conflict of this operation (`code: conflict`). Told apart by `code`. */
+        StaleOrConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                /**
+                 * @example {
+                 *       "code": "stale",
+                 *       "message": "the record changed since expected_updated_at",
+                 *       "details": {
+                 *         "expected_updated_at": "2026-12-01T09:30:00.000Z",
+                 *         "updated_at": "2026-12-01T09:31:12.345Z"
+                 *       }
+                 *     }
+                 */
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description A `store.settings` value has the wrong shape — `details.settings` maps each offending key to what was expected */
         InvalidSettings: {
             headers: {
@@ -4547,7 +4633,7 @@ export interface components {
                  *       "details": {
                  *         "settings": {
                  *           "payment.invoice_allowed": "boolean",
-                 *           "support_refund_limit_minor": "integer >= 0"
+                 *           "support_refund_limit_minor": "object of store currency → integer >= 0"
                  *         }
                  *       }
                  *     }
@@ -4759,7 +4845,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["StoreInput"];
+                "application/json": components["schemas"]["StoreUpdate"];
             };
         };
         responses: {
@@ -4776,7 +4862,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["ActivationBlocked"];
+            409: components["responses"]["ActivationBlockedOrStale"];
             422: components["responses"]["InvalidSettings"];
         };
     };
@@ -6580,7 +6666,9 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    reason: string;
+                    reason_code: components["schemas"]["OrderCancelReasonCode"];
+                    /** @description Optional free text. Stored on the order (`cancel_reason`) and nowhere else: the audit log records only that a note was given, no event carries it, and customer erasure removes it. */
+                    note?: string;
                 };
             };
         };
@@ -7484,7 +7572,8 @@ export interface operations {
                      *           ],
                      *           "sales_channel_id": null,
                      *           "rules": {},
-                     *           "is_active": true
+                     *           "is_active": true,
+                     *           "updated_at": "2026-11-11T09:30:00.000Z"
                      *         }
                      *       ]
                      *     }
@@ -7537,7 +7626,8 @@ export interface operations {
                      *       ],
                      *       "sales_channel_id": null,
                      *       "rules": {},
-                     *       "is_active": true
+                     *       "is_active": true,
+                     *       "updated_at": "2026-11-11T09:30:00.000Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ShippingOption"];
@@ -7579,7 +7669,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["Conflict"];
+            409: components["responses"]["StaleOrConflict"];
         };
     };
     listMerchandisingRules: {
@@ -8924,7 +9014,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CampaignInput"];
+                "application/json": components["schemas"]["CampaignUpdate"];
             };
         };
         responses: {
@@ -8941,6 +9031,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["StaleOrConflict"];
         };
     };
     launchCampaign: {
@@ -9201,7 +9292,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SegmentInput"];
+                "application/json": components["schemas"]["SegmentUpdate"];
             };
         };
         responses: {
@@ -9218,6 +9309,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["StaleOrConflict"];
         };
     };
     previewSegment: {
@@ -9445,7 +9537,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProductFeedInput"];
+                "application/json": components["schemas"]["ProductFeedUpdate"];
             };
         };
         responses: {
@@ -9462,6 +9554,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["StaleOrConflict"];
         };
     };
     publishFeed: {
@@ -10279,7 +10372,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SegmentInput"];
+                "application/json": components["schemas"]["SegmentUpdate"];
             };
         };
         responses: {
@@ -10296,6 +10389,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["StaleOrConflict"];
         };
     };
     getStoreSalesReport: {

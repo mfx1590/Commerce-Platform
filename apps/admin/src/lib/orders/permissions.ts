@@ -36,6 +36,11 @@ export interface OrderPermissions {
   /** `createRefund`, `createReturn` — support on the store. */
   canRefund: boolean;
   canRequestReturn: boolean;
+  /**
+   * Not held by the store's support refund limit: store admin on the store, or finance on the organization
+   * (`refund-router.ts`; owner holds both). Everyone else who may refund is.
+   */
+  refundUnlimited: boolean;
   /** `createShipment`, `updateShipment`, `pickShipment`, `packShipment`, `listPickLists`, `receiveReturn` — operations on organization:hq. */
   canFulfil: boolean;
   canReceiveReturn: boolean;
@@ -51,6 +56,9 @@ export function orderPermissions(principal: Principal, storeId: string): OrderPe
     canCapture: may('capturePayment'),
     canRefund: may('createRefund'),
     canRequestReturn: may('createReturn'),
+    refundUnlimited:
+      holds(principal, { relation: 'store_admin', object: 'store' }, storeId) ||
+      holds(principal, { relation: 'finance', object: 'organization' }, storeId),
     canFulfil: may('createShipment'),
     canReceiveReturn: may('receiveReturn'),
     canBuyLabel: may('buyShipmentLabel'),

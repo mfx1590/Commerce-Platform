@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState, useTransition } from 'react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import { SelectField, TextField } from '@/components/form/fields';
 import { MoneyField } from '@/components/form/money-field';
 import { ActionRefusal } from '@/components/states/action-refusal';
@@ -10,10 +11,24 @@ import { cancelOrderAction, createRefundAction, createReturnAction } from '@/app
 import type { ActionRefusalInfo, ActionResult } from '@/lib/forms/action-result';
 import { formatMoney } from '@/lib/forms/money';
 import { REFUND_REASONS } from '@/lib/forms/schemas';
+import {
+  CANCEL_NOTE_MAX,
+  CANCEL_NOTE_PRIVACY,
+  CANCEL_NOTE_PRIVACY_GUEST,
+  CANCEL_REASON_CODES,
+  CANCEL_REASON_LABELS,
+  isCancelReasonCode,
+  noteLength,
+} from '@/lib/orders/cancel-reasons';
 import type { OrderPermissions } from '@/lib/orders/permissions';
 import type { OrderForActions } from '@/lib/orders/projection';
 import { cancellable, hasReturnableLines, returnable } from '@/lib/orders/quantities';
-import { idempotencyKeyHolder, refundableMinor } from '@/lib/orders/refunds';
+import {
+  idempotencyKeyHolder,
+  refundableMinor,
+  supportRefundLimit,
+  type RefundLimit,
+} from '@/lib/orders/refunds';
 
 type Open = 'cancel' | 'refund' | 'return' | null;
 
@@ -31,7 +46,8 @@ export function OrderActions({
   order,
   locale,
   permissions,
-  supportRefundLimitMinor,
+  storeSettings,
+  guestOrder = false,
   mintKey,
 }: {
   storeId: string;
@@ -39,7 +55,10 @@ export function OrderActions({
   order: OrderForActions;
   locale: string;
   permissions: OrderPermissions;
-  supportRefundLimitMinor: number | null;
+  /** The store's settings, for the support refund limit (#969); null when the store could not be read. */
+  storeSettings: Record<string, unknown> | null;
+  /** No customer account: erasure never reaches its note (#1012), so the privacy line says so. */
+  guestOrder?: boolean;
   /** Test seam: how idempotency keys are minted. Defaults to a random one per attempt. */
   mintKey?: () => string;
 }) {
@@ -54,7 +73,11 @@ export function OrderActions({
     formatMoney(amountMinor, currency, locale);
 
   // cancel
-  const [reason, setReason] = useState('');
+  const [reasonCode, setReasonCode] = useState('');
+  const [note, setNote] = useState('');
+  // A refusal the core pins on the note (#922 review: it refuses a note on an order whose customer was erased).
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const noteTooLong = noteLength(note) > CANCEL_NOTE_MAX;
   // refund
   const ceiling = refundableMinor(order);
   const [amountMinor, setAmountMinor] = useState<number | null>(ceiling > 0 ? ceiling : null);
@@ -78,11 +101,26 @@ export function OrderActions({
         return;
       }
       setRefusal(result.refusal);
-      setError(result.refusal === undefined ? (result.formError ?? 'Could not do that.') : null);
+      const onNote = result.fieldErrors?.['note'];
+      setNoteError(onNote ?? null);
+      setError(
+        result.refusal === undefined
+          ? (result.formError ?? (onNote === undefined ? 'Could not do that.' : null))
+          : null,
+      );
     });
   };
 
   const capturedPayments = order.payments.filter((payment) => payment.status === 'captured');
+  // #969: the limit is per currency, and the currency is the PAYMENT's being refunded.
+  const refundCurrency =
+    (paymentId === ''
+      ? capturedPayments[0]?.amount.currency
+      : capturedPayments.find((payment) => payment.id === paymentId)?.amount.currency) ??
+    order.currency;
+  const refundLimit = supportRefundLimit(storeSettings ?? null, refundCurrency);
+  // The ceiling binds `support`; a store admin or organization finance is not limited (the core's refund router).
+  const limitedHere = permissions.canRefund && !permissions.refundUnlimited;
   const canCancel = permissions.canEditOrder && cancellable(order);
   const canRefund = permissions.canRefund && ceiling > 0;
   const canReturn = permissions.canRequestReturn && hasReturnableLines(order);
@@ -142,24 +180,69 @@ export function OrderActions({
           aria-label="Cancel order"
           onSubmit={(event) => {
             event.preventDefault();
-            run(() => cancelOrderAction(storeId, order.id, { reason }), 'Order cancelled.');
+            if (!isCancelReasonCode(reasonCode)) return;
+            const trimmed = note.trim();
+            run(
+              () =>
+                cancelOrderAction(storeId, order.id, {
+                  reason_code: reasonCode,
+                  ...(trimmed === '' ? {} : { note: trimmed }),
+                }),
+              'Order cancelled.',
+            );
           }}
         >
           <p className="text-sm">
             Cancel order #{order.display_id}? Stock is released and the payment voided or refunded.
           </p>
-          <TextField
+          <SelectField
             label="Reason"
             required
-            value={reason}
-            onChange={(event) => setReason(event.currentTarget.value)}
+            value={reasonCode}
+            onChange={(event) => setReasonCode(event.currentTarget.value)}
+            options={[
+              { value: '', label: 'Choose…' },
+              ...CANCEL_REASON_CODES.map((code) => ({
+                value: code,
+                label: CANCEL_REASON_LABELS[code],
+              })),
+            ]}
           />
+          <div className="flex flex-col gap-1 text-sm">
+            <label htmlFor={`cancel-note-${order.id}`}>Note (optional)</label>
+            <textarea
+              id={`cancel-note-${order.id}`}
+              value={note}
+              rows={3}
+              aria-describedby={`cancel-note-${order.id}-help`}
+              aria-invalid={noteTooLong || noteError !== null}
+              onChange={(event) => {
+                setNote(event.currentTarget.value);
+                setNoteError(null);
+              }}
+              className="border-line bg-surface rounded-md border px-3 py-2"
+            />
+            {noteError !== null && (
+              <p role="alert" className="text-danger text-xs">
+                {noteError}
+              </p>
+            )}
+            <p id={`cancel-note-${order.id}-help`} className="text-muted flex gap-2 text-xs">
+              <span>{guestOrder ? CANCEL_NOTE_PRIVACY_GUEST : CANCEL_NOTE_PRIVACY}</span>
+              <span
+                className={cn('ml-auto tabular-nums', noteTooLong && 'text-danger')}
+                aria-live="polite"
+              >
+                {noteLength(note)} / {CANCEL_NOTE_MAX}
+              </span>
+            </p>
+          </div>
           <div className="flex gap-2">
             <Button
               type="submit"
               variant="danger"
               size="sm"
-              disabled={isPending || reason.trim() === ''}
+              disabled={isPending || !isCancelReasonCode(reasonCode) || noteTooLong}
             >
               Yes, cancel the order
             </Button>
@@ -189,19 +272,19 @@ export function OrderActions({
                   else keys.current.failed();
                   return result;
                 }),
-              `Refund of ${money(amountMinor, order.currency)} requested.`,
+              `Refund of ${money(amountMinor, refundCurrency)} requested.`,
             );
           }}
         >
-          <p className="text-sm">
-            Up to {money(ceiling, order.currency)} can still be refunded
-            {supportRefundLimitMinor !== null && (
-              <>
-                ; <code className="text-xs">support</code> may refund up to{' '}
-                {money(supportRefundLimitMinor, order.currency)} per refund
-              </>
+          <p className="text-sm">Up to {money(ceiling, order.currency)} can still be refunded .</p>
+          <p
+            className={cn(
+              'text-sm',
+              limitedHere && refundLimit.kind === 'not_allowed' && 'text-danger',
             )}
-            .
+            role={limitedHere && refundLimit.kind === 'not_allowed' ? 'alert' : undefined}
+          >
+            {refundLimitSentence(refundLimit, money)}
           </p>
           <MoneyField
             label="Amount"
@@ -211,7 +294,14 @@ export function OrderActions({
             required
             {...(amountMinor !== null && amountMinor > ceiling
               ? { error: `At most ${money(ceiling, order.currency)}` }
-              : {})}
+              : limitedHere &&
+                  refundLimit.kind === 'limit' &&
+                  amountMinor !== null &&
+                  amountMinor > refundLimit.minor
+                ? {
+                    error: `Above what support may refund: at most ${money(refundLimit.minor, refundLimit.currency)}`,
+                  }
+                : {})}
           />
           <SelectField
             label="Reason"
@@ -240,7 +330,12 @@ export function OrderActions({
               type="submit"
               size="sm"
               disabled={
-                isPending || amountMinor === null || amountMinor < 1 || amountMinor > ceiling
+                isPending ||
+                amountMinor === null ||
+                amountMinor < 1 ||
+                amountMinor > ceiling ||
+                (limitedHere && refundLimit.kind === 'not_allowed') ||
+                (limitedHere && refundLimit.kind === 'limit' && amountMinor > refundLimit.minor)
               }
             >
               {amountMinor === null
@@ -325,4 +420,21 @@ export function OrderActions({
       )}
     </div>
   );
+}
+
+/** The support ceiling for this refund's currency, in words: "no ceiling" and "may not refund" are opposites. */
+function refundLimitSentence(
+  limit: RefundLimit,
+  money: (minor: number, currency: string) => string,
+): string {
+  switch (limit.kind) {
+    case 'none':
+      return 'The store sets no refund limit: support may refund any amount.';
+    case 'not_allowed':
+      return `The store's refund limit lists no amount for ${limit.currency}: support may not refund in ${limit.currency}. A store admin or finance can.`;
+    case 'limit':
+      return `Support may refund up to ${money(limit.minor, limit.currency)} per refund in ${limit.currency}. Store admins and finance are not limited.`;
+    case 'unreadable':
+      return "The store's refund limit could not be read, so it isn't shown. The server still applies it.";
+  }
 }

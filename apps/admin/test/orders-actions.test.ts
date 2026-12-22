@@ -53,7 +53,7 @@ const CASES = [
     'cancelOrder',
     'storeStaff',
     'storeAdmin',
-    () => actions.cancelOrderAction(STORE, ORDER, { reason: 'customer asked' }),
+    () => actions.cancelOrderAction(STORE, ORDER, { reason_code: 'customer_request' }),
   ],
   [
     'lowerLineItemAction',
@@ -276,5 +276,105 @@ describe('capture and label: the contract answers in words', () => {
     expect(await actions.buyShipmentLabelAction(STORE, ORDER, IDS.shipment)).toMatchObject({
       formError: expect.stringMatching(/cannot be bought for this shipment now/),
     });
+  });
+});
+
+describe('cancel: a refusal that names the note lands on the note (#922 review)', () => {
+  beforeEach(() => {
+    principalOf.current = 'owner';
+  });
+
+  it('the core’s 400 with details.note (an erased customer) is the note’s error, in the core’s words', async () => {
+    api.cancelOrder.mockResolvedValue({
+      ok: false,
+      status: 400,
+      error: {
+        code: 'validation_error',
+        message: 'invalid cancel',
+        details: { note: 'this customer was erased; no note can be kept' },
+      },
+    });
+    const result = await actions.cancelOrderAction(STORE, ORDER, {
+      reason_code: 'customer_request',
+      note: 'asked by phone',
+    });
+    expect(result).toMatchObject({
+      status: 'error',
+      fieldErrors: { note: 'this customer was erased; no note can be kept' },
+      formError: null,
+    });
+  });
+
+  it.each([400, 409])('%i with details.field "note" lands there too', async (status) => {
+    api.cancelOrder.mockResolvedValue({
+      ok: false,
+      status,
+      error: { code: 'conflict', message: 'no note here', details: { field: 'note' } },
+    });
+    const result = await actions.cancelOrderAction(STORE, ORDER, {
+      reason_code: 'other',
+      note: 'x',
+    });
+    expect(result).toMatchObject({ fieldErrors: { note: 'no note here' }, formError: null });
+  });
+
+  it('a detail that names no field of the form stays a general message', async () => {
+    api.cancelOrder.mockResolvedValue({
+      ok: false,
+      status: 400,
+      error: { code: 'validation_error', message: 'bad', details: { amount: 'too big' } },
+    });
+    const result = await actions.cancelOrderAction(STORE, ORDER, { reason_code: 'other' });
+    expect(result).toMatchObject({ status: 'error', fieldErrors: {} });
+    expect((result as { formError: string }).formError).toBeTruthy();
+  });
+});
+
+describe('a detail that carries a VALUE is not shown as a message (#1011 re-review)', () => {
+  beforeEach(() => {
+    principalOf.current = 'owner';
+  });
+
+  // The core's own refusals, each with the offending value under the field's key: the sentence is the message.
+  it.each([
+    [
+      'shipment: unknown warehouse',
+      () =>
+        actions.createShipmentAction(STORE, ORDER, {
+          warehouse_id: IDS.warehouseEu,
+          carrier: 'manual',
+          items: [{ order_line_item_id: IDS.lineTee, quantity: 1 }],
+        }),
+      'createShipment' as const,
+      { message: 'unknown warehouse', details: { warehouse_id: IDS.warehouseEu } },
+    ],
+    [
+      'pack: parcel count',
+      () => actions.packShipmentAction(STORE, ORDER, IDS.shipment, { parcel_count: 1 }),
+      'packShipment' as const,
+      { message: 'parcel_count must be a positive integer', details: { parcel_count: '0' } },
+    ],
+    [
+      'return: no items',
+      () =>
+        actions.createReturnAction(STORE, ORDER, {
+          items: [{ order_line_item_id: IDS.lineTee, quantity: 1 }],
+        }),
+      'createReturn' as const,
+      { message: 'items must not be empty', details: { items: 'at least one' } },
+    ],
+  ])('%s: the core’s sentence, never the raw value on a field', async (_name, run, call, error) => {
+    (api as Record<string, ReturnType<typeof vi.fn>>)[call]!.mockResolvedValue({
+      ok: false,
+      status: 400,
+      error: { code: 'validation_error', ...error },
+    });
+    const result = await run();
+    expect(result).toMatchObject({
+      status: 'error',
+      formError: expect.stringContaining(error.message),
+    });
+    expect((result as { fieldErrors: Record<string, string> }).fieldErrors).toEqual({});
+    expect(JSON.stringify(result)).not.toContain(Object.values(error.details)[0]);
   });
 });
