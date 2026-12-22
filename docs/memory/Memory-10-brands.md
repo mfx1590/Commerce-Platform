@@ -482,6 +482,101 @@ drop it; it is the only part of this that adds a number to the screen.
 Well past the ~20-call rule: (a) + (c) are small, (b) is the bulk, (d) is optional. Order: merge
 main once #1015 lands → (a) → (c) → (b) → (d) if approved → gates → one PR. Finance is **read-only
 for ever**, so there is no permission-escalation surface here beyond the export gate.
+## In progress — axe for brands B, C, D (2026-12-22) — B verified, C and D NOT
+
+Branch `integration/brands-axe` from main. Brand A's spec, made **locale-generic** (`LOCALES` /
+`localePath()`; A hard-codes `/en-GB` and `/de-DE`, and B is en-GB, C en-US, D ja-JP) with the
+product page **discovered from the listing** instead of a hard-coded handle, and every page
+asserting its own status < 400.
+
+### Brand B: 5 tests, all green locally. Brands C and D: could not run at all.
+
+Their e2e harness never warms up: `scripts/e2e-server.mjs` wants the app to answer the locale home
+**and** a static chunk in under 1000 ms, **twice in a row**, inside 120 s; on this machine it sits
+at `warm-up N: page failed` past 100 attempts and exits 1 before any spec runs.
+
+**Not my spec**: brand C's untouched `e2e/seo-head.spec.ts` fails identically — "the app on
+http://127.0.0.1:3103 did not answer /en-US and a static chunk under 1000 ms 2 times in a row within
+120 s". Pre-existing and environmental: 15 containers plus window 1's DB suites are on this machine,
+and brand B only cleared the bar because it got 46 ms once warm (its attempt 2 was 1475 ms, over the
+threshold). `e2e-server.mjs` is a **starter** file (window 3's), so loosening that threshold to make
+my own run pass would be both outside my paths and the wrong fix.
+
+### The finding worth more than the specs
+
+**Brand A's suppression is dead weight.** Its spec suppresses `dlitem` + `definition-list` for the
+starter's `dl > div > div > dt` markup (REQUEST #286) and its pinning test asserts exactly those two,
+which keeps them alive. I emptied the list and ran it: **brand A's home passes in both locales, and
+brand B's passes too.** The defect is gone from the starter. So the new specs suppress **nothing**,
+and brand A's two can be deleted — reported to the manager rather than done here, because it changes
+brand A's pinning test and #286 is window 3's issue to close.
+
+### Process note
+
+The commit went out **without** this section: the memory insert in the same command failed on an
+anchor that only exists on the admin branches, and the `&&` chain still ran the commit and push. A
+failed edit must stop the commit — check the write landed before staging.
+
+## Done — #1046: the four a11y PRs as ONE branch (2026-12-22)
+
+`integration/a11y-gates` from main `9fd96575` (after #1039 landed), with #1034, #1038, #1041 and
+#1045 merged into it and the four originals closed as superseded. The manager's call, and the right
+one: all four edited Memory-10 and the admin CHANGELOG, so every merge broke the other three and I
+was re-resolving the same conflict four times over.
+
+All three merges came in **clean** — no conflicts at all — because #1034 and #1038 already carried
+main, and Memory-10 auto-merged.
+
+Two review fixes landed with it:
+
+- brand B's theme test read **hard-coded hexes** for its surfaces. They now come from the tokens,
+  resolved the way the app resolves them: the brand's override **or** `defaultTokens`. That matters
+  more than it sounds — brand B does not override `card` at all, so a test reading only
+  `brandTokens.color` would have skipped every inherited surface, and `card` is where a field inside
+  a card actually sits.
+- `packages/ui/test/palette-contrast.test.ts`'s four dated `hero-loop` exceptions are **deleted**,
+  and its suite passes with the list empty — which is the proof the brand copies no longer carry an
+  `/opacity` modifier.
+
+### The process lesson, from the manager and worth keeping
+
+**Update Memory-10 on the branch that merges first, or in one memory commit at the end of a batch.**
+Four parallel PRs each appending to the same memory file guarantees four conflicts. The same goes
+for a shared CHANGELOG.
+
+## Done — #1035, window 3's contrast REQUEST, plus brand A's dead suppressions (2026-12-22)
+
+Branch `brands/contrast-1035` from main.
+
+- **All four brands**: `hero-loop.tsx` `bg-background/80` → `bg-background`. The kit's colours are
+  bare `var(--ui-color-*)` values and Tailwind 3.4 emits no CSS for an `/opacity` modifier on one,
+  so the button had **no background at all** and its label sat on the moving video. Window 3 proved
+  it by compiling a sample.
+- **Brand B's `input`**: mist `#dfe3df` (1.21:1 on chalk, 1.11:1 on muted) → **`#838887`**, mist
+  carried ~halfway to slate so it stays in Stonecrop's family: 3.35:1 and 3.08:1, matching brand A's
+  own margins. `border` keeps mist — a decorative rule is exempt from 1.4.11, a field edge is not.
+- **`apps/storefronts/brand-b/test/brand-theme.test.ts` is new** — brand A has had one for ages and
+  **brand B had none, which is how a 1.21:1 border shipped**. Ratios recomputed from the shipping
+  tokens.
+- **Brand A's two suppressions deleted** and its pinning test switched to an empty list; its axe
+  spec is **7 passed** with nothing suppressed. The manager closes #286 when this merges.
+
+### A judgement call worth recording
+
+`hero-loop.tsx` is **byte-identical to the starter** — a synced file, not brand-owned, and my first
+instinct was to refuse the brand-side patch and wait for the starter fix + a re-sync. I checked
+instead of arguing: all four brand suites pass with the edit (the sync drift check is a manual
+script, not a test), and window 3 — who owns the sync contract — asked for it in the REQUEST
+itself. So the brands carry the fix one line ahead of the starter until #1039 lands. Said in each
+CHANGELOG, so the next re-sync is not a surprise.
+
+### Still owed on this
+
+`packages/ui/test/palette-contrast.test.ts` lists the four hero-loop lines as dated exceptions and
+window 3 asked me to delete them in this PR. **That file does not exist on main yet** (#1039 has not
+merged), so it is not in this push; it goes in as a follow-up commit to the same PR once #1039 is
+in, and the PR says so.
+
 ## In progress — #1009 re-review round 2 (2026-12-06 evening)
 
 Head pushed: see the commit this section ships with. `origin/main` merged clean earlier
@@ -606,6 +701,206 @@ clean. `useSearchParams` in `DataTable` needs **no Suspense boundary**: every ad
 `f (Dynamic)` because the screens carry `force-dynamic`, and the bailout only applies to prerendered
 pages. Do not push to it again until the verdict.
 
+
+## Done — axe follow-up: ScrollRegion for the other thirteen wrappers (2026-12-22)
+
+Stacked on `integration/admin-e2e-axe` (#1034 approved, waiting on its first CI run) because the
+component touches the same files.
+
+`src/components/ui/scroll-region.tsx` is now the only place `overflow-x-auto` is written; eleven
+wrappers converted; `test/scroll-regions.test.ts` fails on a raw one anywhere in `src/**`.
+
+### The question the manager asked, answered with evidence rather than agreement
+
+They asked to keep the extra tab stop out of regions whose content is already keyboard-reachable.
+**No call site can promise that**, and I said so instead of guessing:
+
+- the order lines table **does** hold buttons and inputs — and axe flagged it anyway, because the
+  scanned order was not editable so none of them rendered. Conditional focusables are the norm here:
+  row links need rows, sortable headers need sortable columns, row actions need a permitted
+  principal;
+- a focusable child does not make the **scroll** operable (WCAG 2.1.1). axe exempts that case to
+  avoid false positives, not because it serves anybody.
+
+So: every region gets the stop, one per table, which is what GOV.UK and most systems do. Offered to
+add the carve-out if they still want it after that.
+
+### Ownership, respected rather than assumed
+
+`(hq)/bi/_v2`'s three tables have the same gap and are **window 12's** — filed as **#1036** rather
+than edited, with the exemption listed in the source test by exact path and the issue named in it,
+so a NEW raw wrapper under `_v2` fails today. **#1037** is the REQUEST for window 3: the palette
+matrix (text tones on their own tint) for `packages/ui` and the starter, with the admin's test as a
+worked example.
+
+### Gotcha that cost me a conversion
+
+`git checkout -- <file>` to undo a mutation check **reverted the uncommitted conversion too** — the
+file went back to its committed state, which still had the raw wrapper, and the full suite then
+failed the test I had just written. Use a backup copy for mutation checks on files with uncommitted
+work; `git checkout` is only safe when the work is already committed.
+
+## Done — axe PR 1, and it found two real AA failures (2026-12-22)
+
+Docker came up (the owner started it; the manager said so), so the six-state walk **ran here** —
+and failed on its first run, which is the whole argument for the gate.
+
+**Found, both on the order detail, both serious, both ours:**
+
+1. `--color-danger` **failed AA**. `globals.css` said "critical on surface 4.8:1" — true of plain
+   text on `surface` and of nothing else. A `Badge` paints `bg-danger/10` behind its own text, so
+   the real background is that wash over the surface: 10% critical over surface is **#282029**,
+   where #e0566b comes to **4.29:1**. axe reported exactly that pair. Measuring the whole matrix by
+   hand then found a case the gate never reached: **4.37:1 as plain text on `surface-2`**, under the
+   threshold with nothing blended. Now **#e56f81** — worst case 4.65:1 (its own wash over
+   surface-2), 5.3:1 plain there, 5.78:1 on surface.
+2. `scrollable-region-focusable` on the order lines' `overflow-x-auto` wrapper: a sideways-scrolling
+   region nobody could reach without a pointer. `tabIndex={0}` + `role="region"` + a name.
+
+States 1, 2, 5 and 6 (list at rest, list with rows ticked, refusal panel, form with errors) were
+**clean** — so this was two defects, not a pile, and the fix-now policy applied rather than the
+suppression list. The list is still empty.
+
+**Also added `test/palette-contrast.test.ts`**: every text tone × every surface, plain and under a
+10% wash of itself, tokens parsed out of `globals.css` so the test cannot drift from the stylesheet.
+19 cases, milliseconds, no browser. Reverting the token reddens two of them. Brand A makes the same
+pair (unit palette test + e2e scan) for the same reason.
+
+### Lessons worth keeping
+
+- **A measured-contrast comment is not a measurement.** One number against one of six backgrounds
+  stood in for a matrix for months. Where a design system writes ratios down, check the matrix.
+- **A tone's own tint is part of its background.** `bg-X/10 text-X` is the standard badge recipe
+  here, so every tone needs checking against a wash of itself — that is the case nobody measures.
+- The spec collects violations across **all** states and asserts once at the end: a scan that threw
+  where it stood reported one bad state and hid the other five.
+
+### Local cost, measured
+
+Whole file (both tests) **1m32s**; the no-browser test alone **~1m18s**, which is `next build` plus
+Prism. So the six-state walk itself is **≈14 s** — one Keycloak sign-in and six `analyze()` calls.
+Approximate (two runs, different caches), and stated as such; the CI job delta goes in the PR body
+once the branch run lands.
+
+## In progress — axe PR 1, the admin's six states (2026-12-22)
+
+Branch `integration/admin-e2e-axe`, main merged. Plan approved exactly as written; built as
+planned. `apps/admin/e2e/a11y.spec.ts` + `@axe-core/playwright` in apps/admin's devDeps.
+
+### What I could and could not verify locally
+
+- `pnpm lint`, `pnpm --filter @platform/admin typecheck`, `format:check`: green.
+- `npx playwright test --list` loads the file and lists both tests, so the imports, the config
+  wiring and the syntax are real.
+- **The pinned-suppression test passes under the real runner** (1.3 min: the config builds the app
+  and boots Prism; that test needs no browser steps). No client-manifest error locally, for what
+  that is worth against #1017's CI failure.
+- **The six-state walk could NOT be run here: Docker is not running**, so Keycloak is down, and the
+  admin journeys sign in against the real realm. Starting the shared stack unasked is the
+  intervention my own rule says to get an OK for first, and a 16-day pause is not the moment to
+  assume. So CI is the first run of the scan itself — **pushed to the branch with no PR open**,
+  which costs a CI run and blocks nobody. The PR goes up once that run is green, with the measured
+  job delta in its body.
+
+### Selectors, all taken from journeys that already pass on Prism
+
+Catalog table "Products" (`store-admin.spec.ts:68`); `Select row …` checkbox + the bar's own
+`Clear` button; order `#1000` detail (`:189`); the refund confirm, opened and deliberately left
+unanswered (`:242` — that test is skipped only in core mode, so it is Prism-reachable); `/roles`
+refusal (`hq-roles.spec.ts:15`); the promotion form's "Enter a percentage" (`:322`). On Prism
+`/admin/me` is always the store-admin example, so every state is one a store admin can reach.
+
+## In progress — axe in the e2e journeys (#995 item), PLANNED 2026-12-06, no code yet
+
+Branch `integration/admin-e2e-axe` from main. **Plan commit only**; the manager OKs before code.
+
+### First, a correction to my own #995 audit line
+
+I wrote that axe-core is "used in two unit tests and **zero** e2e specs". The unit half is right;
+the e2e half is wrong. **`apps/storefronts/brand-a/e2e/a11y.spec.ts` already exists** (#140) and it
+is the best version of this in the repo: nine public pages × WCAG 2.1 A/AA tags, per-page
+`disableRules`, a failure message that names the selector and the colour pair, a dedicated
+`color-contrast` regression test, and — the part worth copying most — **a test that pins the
+suppression list itself**, so a red build cannot be made green by quietly adding a rule id.
+`.github/workflows/ci.yml` says the same thing in a comment at the perf job. So this task is
+**extend a working pattern**, not introduce one.
+
+### What is and is not covered today
+
+| surface | axe in e2e | owner |
+| --- | --- | --- |
+| brand A storefront, 9 public pages | **yes** | me (window 10) |
+| brand A signed-in pages (account, checkout) | no — the file itself defers them to #143 | me |
+| brands B, C, D | **no** (no `a11y.spec.ts` at all) | me |
+| storefront-starter | no (ci.yml says so) | window 3 → REQUEST |
+| apps/admin, 11 specs / ~1,470 lines | **no, nothing** | admin work, integration branch |
+
+`@axe-core/playwright` is a devDependency of **brand-a only**; apps/admin has plain `axe-core` for
+unit tests.
+
+### The proposal
+
+**Rule set**: `['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']` — brand A's exact tags, which is
+WCAG 2.1 AA including 2.0 AA. Not `best-practice` (noisy, not a standard).
+
+**Reporting**: brand A's shape verbatim — build one string of `id (impact): help` plus each node's
+target selector and `failureSummary`, and assert it is `''`. The reason is the one brand A's comment
+gives: "2 violations" sends the reader to the trace, a selector and a colour pair send them to the
+token.
+
+**Admin states to scan (6).** Chosen as six distinct DOM shapes, not six pages of one shape, and
+each attached to an **existing** journey step so it costs a page load and not a sign-in:
+
+1. a list screen with the shared table at rest (`/{store}/catalog`);
+2. the same with the **bulk bar open** (rows ticked) — a region that only exists after interaction,
+   with a live count and typed confirmation;
+3. a **confirm dialog** open — "publishing asks first", or the refund confirm that states its
+   ceiling. Focus, labelling and the accessible name of a destructive button;
+4. a **refusal panel** — the 403 a store admin gets on an HQ section. Every state panel is supposed
+   to carry a heading and a next action, so this is a check that the pattern holds;
+5. a **form showing validation errors** — the promotion form, which validates per type before
+   anything is sent, or the price-list CSV preview that rejects a row;
+6. a **detail screen with panels** — an order detail, or the stock-item ledger opened under the
+   warehouse list.
+
+**Storefronts: yes, and they are the cheapest win.** Brands B, C, D get brand A's file adapted to
+their own locales and routes (no sign-in, no new fixtures). Brand A's deferred signed-in states
+(account, checkout) come after, since they need the customer-realm session its journey already
+builds. The starter is window 3's file: **REQUEST**, so it re-syncs into every brand.
+
+**Existing violations.** I do not know the count yet, and the first PR's first job is to find out —
+so the policy has to say what happens either way:
+
+- **Fix now** anything in code the PR's own window owns. Brand A's precedent is exactly this: the
+  only suppression in that file is a defect **inherited from the starter**, filed as REQUEST #286
+  with "delete this constant and re-sync when it lands" written next to it.
+- **A shrink-only list** for everything else, with brand A's four properties kept: per **page/state**
+  and never global; every entry naming its issue; the list **pinned by a test** that fails if it
+  grows; and `color-contrast` never suppressible anywhere. I would add a fifth — each entry carries
+  a date and an owning window — and a sixth: the pinning test asserts the file still names each
+  issue, so an entry cannot outlive its ticket silently.
+- If a state turns out to have many real violations, that is a finding to report, not something to
+  bury in a list: it would get its own issue and the state would be scanned in a later PR rather
+  than added with ten suppressions.
+
+**CI cost.** Nothing new is scheduled: `infra/ci/run-e2e.sh` already globs every
+`apps/*/playwright.config.*` **and** `apps/storefronts/*/...` (brands included by default since
+#295), so these run inside the existing e2e job. An `analyze()` is ~1–2s; the real cost is page
+loads, and a **sign-in through the real Keycloak** is the expensive one — hence attaching the admin
+scans to existing journey steps. Brands add ~9 page loads each with no sign-in. I will measure the
+actual delta in the first PR and report it rather than estimate it here.
+
+**First PR scope (recommended): apps/admin only.** `@axe-core/playwright` as a devDependency, one
+`e2e/a11y.spec.ts` modelled on brand A's (including the pinned-suppression test), the six states,
+real fixes for what the admin owns, and the measured CI delta in the PR body. Then PR 2: brands B,
+C, D. Then the starter REQUEST, and brand A's signed-in pages.
+
+### Note for the manager
+
+`test/marketing/template-form.test.tsx` (window 3/17's, from #1010): the flake, with the failing
+assertion, is in the message I sent — "a new updated_at under the open form > after its own save it
+says 'Saved', not that anything was dropped". Failed once in a full run, passed alone and on a full
+rerun.
 
 ## STOPPED on the owner's order (2026-12-04, 12:54Z) — PR 2 is NOT started
 

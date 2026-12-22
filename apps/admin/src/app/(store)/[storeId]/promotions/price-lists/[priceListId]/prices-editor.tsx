@@ -1,6 +1,7 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { useMemo, useState, useTransition } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -123,7 +124,7 @@ export function PricesEditor({
           No products match. Search for the products whose prices belong in this list.
         </p>
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollRegion label={`Prices in ${list.name}`}>
           <table className="w-full text-sm" aria-label={`Prices in ${list.name}`}>
             <thead className="border-line border-b">
               <tr>
@@ -215,7 +216,7 @@ export function PricesEditor({
               })}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       )}
 
       {canEdit && rows.length > 0 && (

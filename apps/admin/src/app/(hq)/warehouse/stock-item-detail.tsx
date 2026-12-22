@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { RequestErrorPanel } from '@/components/states/state-panel';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -154,7 +155,7 @@ export async function StockItemDetail({
           ) : result.data.items.length === 0 ? (
             <p className="text-muted text-sm">No movements.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <ScrollRegion label={`Movements of ${label}`}>
               <table className="w-full text-sm" aria-label={`Movements of ${label}`}>
                 <thead className="text-muted text-left text-xs">
                   <tr>
@@ -209,7 +210,7 @@ export async function StockItemDetail({
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollRegion>
           )}
           {result.ok && pager(result.data.total)}
         </CardBody>
@@ -238,7 +239,7 @@ export async function StockItemDetail({
             No {status === 'all' ? '' : `${status} `}reservations.
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <ScrollRegion label={`Reservations of ${label}`}>
             <table className="w-full text-sm" aria-label={`Reservations of ${label}`}>
               <thead className="text-muted text-left text-xs">
                 <tr>
@@ -283,7 +284,7 @@ export async function StockItemDetail({
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollRegion>
         )}
         {result.ok && pager(result.data.total)}
       </CardBody>

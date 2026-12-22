@@ -1,5 +1,22 @@
 # Changelog — @platform/storefront-brand-a
 
+## Unreleased — 2026-12-22 · the hero button gets a background (#1035)
+
+- **The hero video's pause/play button had no background at all.** `hero-loop.tsx` asked for
+  `bg-background/80`, and the kit's colours are bare `var(--ui-color-*)` values, for which Tailwind
+  3.4 generates no CSS when an `/opacity` modifier is applied — so the `text-foreground` label sat
+  straight on the moving footage and was unreadable over bright frames. Now a solid `bg-background`
+  (window 3's REQUEST #1035, with the same fix landing in the starter and `packages/ui` under
+  #1039).
+- This leaves the file one line ahead of the starter until that lands; the next re-sync brings the
+  starter's own copy of the same fix.
+- **Two dead suppressions deleted from `e2e/a11y.spec.ts`.** It suppressed `dlitem` and
+  `definition-list` for the starter's `dl > div > div > dt` home-page markup (REQUEST #286). That
+  markup is fixed: with the list emptied the home page passes in both locales, and brand B's passes
+  too. The test that demanded exactly those two ids went with them — a pinning test is what keeps a
+  suppression alive long after it stops being needed, which is the failure mode it is supposed to
+  prevent.
+
 ## Unreleased — 2026-12-22 · e2e readiness from starter 0.16.8 (window 3, integration branch)
 
 - The e2e server is ready when the app serves its page and one of its chunks **correctly** twice in a

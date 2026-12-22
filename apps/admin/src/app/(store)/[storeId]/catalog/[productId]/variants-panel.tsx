@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { useState, useTransition } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -99,7 +100,7 @@ export function VariantsPanel({
       {product.variants.length === 0 ? (
         <p className="text-muted text-sm">No variants yet.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollRegion label="Variants">
           <table className="w-full text-sm" aria-label="Variants">
             <thead className="border-line border-b">
               <tr>
@@ -189,7 +190,7 @@ export function VariantsPanel({
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       )}
       {product.variants.length > 0 && (
         <p className="text-muted text-xs">

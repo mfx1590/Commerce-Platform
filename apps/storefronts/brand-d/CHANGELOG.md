@@ -1,5 +1,36 @@
 # Changelog — @platform/storefront-brand-d
 
+## Unreleased — 2026-12-22 · an accessibility gate (#995)
+
+- **`e2e/a11y.spec.ts`** — axe over WCAG 2.1 AA (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`) on the
+  home page in every locale this brand routes, the product list, the first product page and the
+  empty cart. Failures name the rule, each node's selector and axe's own failure summary. The
+  sibling of brand A's (#140), which exists because Lighthouse scored 1.00 on two URLs while a real
+  AA failure shipped in components neither of them rendered — and a brand ships its own theme,
+  fonts and tokens, so brand A passing says nothing about this one.
+- **Locale-generic**: paths come from `LOCALES` and `localePath()` rather than brand A's hard-coded
+  `/en-GB`, so the same file works in every brand whatever its market.
+- **The product page is discovered from the listing**, not named: a handle that exists in one
+  catalogue need not exist in another, and a 404 would turn the scan into a green test of an error
+  page. Every page asserts its own status is under 400 for the same reason.
+- **Nothing is suppressed, and that is measured rather than assumed.** Brand A suppresses `dlitem`
+  and `definition-list` for a defect inherited from the starter's home page (REQUEST #286). That
+  markup is fixed: brand A's home page and brand B's both pass with the list emptied, in every
+  locale they route, and this suite passed in CI with nothing suppressed. The empty list is pinned
+  by a test so it cannot grow quietly, and `color-contrast` is never suppressible.
+- `@axe-core/playwright` added as a devDependency, as brand A has it.
+
+## Unreleased — 2026-12-22 · the hero button gets a background (#1035)
+
+- **The hero video's pause/play button had no background at all.** `hero-loop.tsx` asked for
+  `bg-background/80`, and the kit's colours are bare `var(--ui-color-*)` values, for which Tailwind
+  3.4 generates no CSS when an `/opacity` modifier is applied — so the `text-foreground` label sat
+  straight on the moving footage and was unreadable over bright frames. Now a solid `bg-background`
+  (window 3's REQUEST #1035, with the same fix landing in the starter and `packages/ui` under
+  #1039).
+- This leaves the file one line ahead of the starter until that lands; the next re-sync brings the
+  starter's own copy of the same fix.
+
 ## Unreleased — 2026-12-22 · e2e readiness from starter 0.16.8 (window 3, integration branch)
 
 - The e2e server is ready when the app serves its page and one of its chunks **correctly** twice in a

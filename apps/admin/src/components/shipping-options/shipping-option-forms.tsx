@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { useState, useTransition, type FormEvent } from 'react';
 import { SelectField, TextField } from '@/components/form/fields';
 import { ActionRefusal } from '@/components/states/action-refusal';
@@ -488,7 +489,7 @@ export function ShippingOptionsTable({
     );
   }
   return (
-    <div className="overflow-x-auto">
+    <ScrollRegion label="Shipping options">
       <table className="w-full text-sm" aria-label="Shipping options">
         <thead className="text-muted text-left text-xs">
           <tr>
@@ -514,7 +515,7 @@ export function ShippingOptionsTable({
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollRegion>
   );
 }
 

@@ -110,12 +110,12 @@ const OPACITY_MODIFIER = new RegExp(
  * Known offenders in files this window does not own, each until its REQUEST lands. Allowed, not
  * required: the fixing PR deletes its lines here (#1035 asks for exactly that).
  */
-const ALLOWED_OPACITY_MODIFIERS: Record<string, string> = {
-  'apps/storefronts/brand-a/src/components/hero-loop.tsx': '2026-12-22, REQUEST #1035',
-  'apps/storefronts/brand-b/src/components/hero-loop.tsx': '2026-12-22, REQUEST #1035',
-  'apps/storefronts/brand-c/src/components/hero-loop.tsx': '2026-12-22, REQUEST #1035',
-  'apps/storefronts/brand-d/src/components/hero-loop.tsx': '2026-12-22, REQUEST #1035',
-};
+/**
+ * Empty, and that is the point: the four `hero-loop.tsx` entries REQUEST #1035 dated were deleted
+ * when the brands took the fix (window 10), in the same change that brings their copies to a solid
+ * `bg-background`. An exception with a date is a promise to come back; this is the coming back.
+ */
+const ALLOWED_OPACITY_MODIFIERS: Record<string, string> = {};
 
 describe('no kit colour carries an /opacity modifier (Tailwind emits nothing for one)', () => {
   const repo = resolve(process.cwd(), '../..');
