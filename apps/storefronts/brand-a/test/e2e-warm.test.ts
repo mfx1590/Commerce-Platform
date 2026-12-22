@@ -35,7 +35,9 @@ function server(answers: Record<string, () => Answer>) {
   const fetchImpl = (async (url: string) => {
     const path = new URL(url).pathname;
     calls.push(path);
-    const answer = (answers[path] ?? (() => ({ status: 404, body: 'Not Found', type: HTML })))();
+    const answer: Answer = (
+      answers[path] ?? (() => ({ status: 404, body: 'Not Found', type: HTML }))
+    )();
     clock += answer.ms ?? 10;
     const headers: Record<string, string | undefined> = {
       location: answer.location,
