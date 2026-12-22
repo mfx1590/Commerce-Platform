@@ -458,9 +458,22 @@ shipments and returns, and the actions. Which actions are _offered_ comes from
 `src/lib/orders/quantities.ts` (what the order's state still allows); every one asks first, and
 the API re-checks the relation — a refusal renders as `ActionRefusal`, never a silent no-op.
 
+**Why an order was cancelled (#922).** `cancelOrder` takes a reason CODE (`lib/orders/cancel-reasons.ts`: the
+contract's six, with the words staff read, pinned by `test/cancel-reasons.test.ts`) and an optional note of at most
+500 characters.
+
+- The order page asks for both: a select with nothing chosen, and a note with a live counter and the line "Kept on the
+  order, never in the audit log, removed by customer erasure."
+- Bulk Cancel… asks once for a code and sends it with every order. It has no note: one note copied onto many orders is
+  personal text multiplied.
+- The timeline's "Order cancelled" entry is driven by the code, so a cancellation without a note still shows; the
+  note follows the reason. An order cancelled before codes existed shows its old text under "Other".
+- The audit screen and its export show the code and whether a note was given (`reason_code`, `note_present`), never
+  the note. Old audit rows keep their free-text `reason` withheld.
+
 | Action                                              | Relation                          | Guard in the UI                                                                          |
 | --------------------------------------------------- | --------------------------------- | ---------------------------------------------------------------------------------------- |
-| Cancel order                                        | `store_admin` on the store        | nothing shipped, order open, reason required                                             |
+| Cancel order                                        | `store_admin` on the store        | nothing shipped, order open, a reason code chosen (#922), an optional note ≤ 500         |
 | Lower a line / cancel a line                        | `store_admin`                     | before fulfilment; the last line is never offered (the contract's 409)                   |
 | Refund                                              | `support`                         | ≤ captured − refunded-or-pending; the store's support ceiling stated                     |
 | Request return                                      | `support`                         | per line ≤ shipped − returned                                                            |
@@ -1302,7 +1315,8 @@ was read off the four writers (`checkout/service.ts`, `orders/service.ts`, `orde
 `returns/service.ts`), not off the issue that asked for it.
 
 **`order.cancel_reason` is never shown.** It is free text somebody typed — the one field on an
-order where a customer's name or a complaint lands — so it stays a field NAME until #922 decides.
+order where a customer's name or a complaint lands. Since #922 new audit rows carry only the code and
+whether a note was given; older rows keep the free text, which stays a field NAME.
 
 **Two array fields are summarised, not printed.** `SHAPES` in `redaction.ts` holds a renderer per
 reviewed `(entity_type, field)` whose value is not a scalar: `lines` reads "2 lines, 3 units",

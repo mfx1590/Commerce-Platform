@@ -8,6 +8,7 @@
  */
 
 import type { AdminComponents } from '../api/admin-client';
+import { cancelReasonLabel } from './cancel-reasons';
 
 type Order = AdminComponents['Order'];
 
@@ -87,13 +88,17 @@ export function orderTimeline(
     });
   }
 
-  if (order.cancel_reason !== null) {
+  // #922: driven by the reason CODE, so a cancellation without a note still shows. A note is the order's own
+  // free text and shown after the reason. An order cancelled before codes existed has its old text and no code.
+  if (order.cancel_reason_code !== null || order.cancel_reason !== null) {
+    const reason =
+      order.cancel_reason_code === null ? 'Other' : cancelReasonLabel(order.cancel_reason_code);
     entries.push({
       id: `cancelled-${order.id}`,
       kind: 'order',
       at: null,
       title: 'Order cancelled',
-      detail: order.cancel_reason,
+      detail: order.cancel_reason === null ? reason : `${reason} · ${order.cancel_reason}`,
       status: 'cancelled',
     });
   }

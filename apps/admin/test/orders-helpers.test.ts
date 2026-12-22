@@ -170,11 +170,28 @@ describe('timeline: one story in time order', () => {
     expect(entries[entries.length - 1]?.at).toBeNull();
   });
 
-  it('adds a cancelled entry with the reason when the order was cancelled', () => {
-    const cancelled = order({ status: 'cancelled', cancel_reason: 'customer changed mind' });
-    const last = orderTimeline(cancelled, () => '').at(-1);
-    expect(last?.title).toBe('Order cancelled');
-    expect(last?.detail).toBe('customer changed mind');
+  it('adds a cancelled entry from the reason code, with the note when there is one (#922)', () => {
+    const entryOf = (over: Parameters<typeof order>[0]) =>
+      orderTimeline(order({ status: 'cancelled', ...over }), () => '').at(-1);
+    // A cancellation without a note still shows: the entry is driven by the code.
+    expect(entryOf({ cancel_reason_code: 'out_of_stock', cancel_reason: null })).toMatchObject({
+      title: 'Order cancelled',
+      detail: 'Out of stock',
+    });
+    expect(
+      entryOf({ cancel_reason_code: 'customer_request', cancel_reason: 'changed their mind' })
+        ?.detail,
+    ).toBe('Customer asked · changed their mind');
+    // Cancelled before codes existed: the old text, under "Other".
+    expect(
+      entryOf({ cancel_reason_code: null, cancel_reason: 'customer changed mind' })?.detail,
+    ).toBe('Other · customer changed mind');
+    // Not cancelled: no entry.
+    expect(
+      orderTimeline(order({ cancel_reason_code: null, cancel_reason: null }), () => '').some(
+        (entry) => entry.title === 'Order cancelled',
+      ),
+    ).toBe(false);
   });
 });
 

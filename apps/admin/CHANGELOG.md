@@ -2204,8 +2204,21 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   such a name is redacted instead of printed as a scalar. `null` still reads "none".
 - The export allow-list is unchanged. Tests: `test/audit-redaction.test.ts` +5.
 
-### Changed — the audit export carries a cancel's reason code (#922 review)
+### Changed — the audit screen's note on the old free-text cancel reason (#922 review; window 1)
 
-- `EXPORT_VALUE_FIELDS.order` gains `reason_code` and `note_present`: an enum and a boolean, already shown on the
-  screen. The free-text `reason` of rows written before #922 stays withheld on the screen and in the file; the
-  comment in `redaction.ts` that said it waited for #922 now says why it stays that way.
+- The comment in `lib/audit/redaction.ts` said `reason` stayed a field name "until #922 decides". It now says what
+  was decided: rows written before #922 keep the old free text (the audit log is append-only), so `reason` stays
+  withheld on the screen and in the export for good; since #922 the core writes `reason_code` and `note_present`
+  instead. No behaviour change.
+
+### Changed — #922: cancelling an order takes a reason code and an optional note
+
+- **Order page:** "Reason" is a select of the contract's six codes, nothing chosen at first. "Note (optional)" takes
+  at most 500 characters with a live counter, and says where it goes: "Kept on the order, never in the audit log,
+  removed by customer erasure."
+- **Bulk Cancel…** asks once for a code, sends it with every order and names it in the confirmation. No note in bulk.
+- **Timeline:** "Order cancelled" is driven by `cancel_reason_code`, so a cancellation without a note still shows (it
+  showed only when there was free text). An order cancelled before codes shows its old text under "Other".
+- **Audit export:** `reason_code` and `note_present` join the order allow-list, as on the screen.
+- Tests: `cancel-reasons` (new) pins the codes and the 500 limit to the yaml; the order screen, bulk, timeline,
+  `term-search` and the Prism contract test send and read the new body.

@@ -355,17 +355,21 @@ describe('bulk cancel on the orders table', () => {
     );
   });
 
-  it('a reason is required; nothing is read or cancelled without one', async () => {
-    expect(
-      await bulkCancelOrdersAction(STORE, { mode: 'rows', ids: [id(1)] }, '   '),
-    ).toMatchObject({ status: 'error', formError: 'Say why the orders are cancelled.' });
+  it('a reason code is required, and only a contract one; nothing is read or cancelled without one', async () => {
+    // #922: free text is not a reason any more, and a code from the request body is checked here too.
+    for (const sent of ['   ', 'out of stock', 'OTHER', '__proto__']) {
+      expect(
+        await bulkCancelOrdersAction(STORE, { mode: 'rows', ids: [id(1)] }, sent),
+      ).toMatchObject({ status: 'error', formError: 'Choose why the orders are cancelled.' });
+    }
+    expect(api.listOrders).not.toHaveBeenCalled();
     expect(api.cancelOrder).not.toHaveBeenCalled();
   });
 
   it('store_staff is refused before any call (cancelOrder is store_admin)', async () => {
     principalOf.current = 'storeStaff';
     expect(
-      await bulkCancelOrdersAction(STORE, { mode: 'rows', ids: [id(1)] }, 'out of stock'),
+      await bulkCancelOrdersAction(STORE, { mode: 'rows', ids: [id(1)] }, 'out_of_stock'),
     ).toMatchObject({ status: 'error', refusal: { status: 403 } });
     expect(api.listOrders).not.toHaveBeenCalled();
     expect(api.cancelOrder).not.toHaveBeenCalled();
@@ -383,7 +387,7 @@ describe('bulk cancel on the orders table', () => {
         total: 2,
         filters: { status: 'confirmed', placed_from: '2026-11-01T00:00:00.000Z' },
       },
-      ' out of stock ',
+      'out_of_stock',
     );
     expect(api.listOrders).toHaveBeenCalledWith(STORE, {
       status: 'confirmed',
@@ -392,8 +396,8 @@ describe('bulk cancel on the orders table', () => {
       limit: 100,
     });
     expect(api.cancelOrder.mock.calls.map(([, orderId, body]) => [orderId, body])).toEqual([
-      [id(1), { reason: 'out of stock' }],
-      [id(2), { reason: 'out of stock' }],
+      [id(1), { reason_code: 'out_of_stock' }],
+      [id(2), { reason_code: 'out_of_stock' }],
     ]);
     expect(result).toMatchObject({
       status: 'success',
@@ -435,7 +439,7 @@ describe('#904 review: bulk cancel says what happened to the money', () => {
     const result = await bulkCancelOrdersAction(
       STORE,
       { mode: 'rows', ids: [id(1), id(2), id(3)] },
-      'out of stock',
+      'out_of_stock',
     );
     expect(api.getOrder).toHaveBeenCalledTimes(3);
     expect(api.cancelOrder.mock.calls.map(([, orderId]) => orderId)).toEqual([id(1), id(2)]);
@@ -485,7 +489,7 @@ describe('#904 review: bulk cancel says what happened to the money', () => {
 
   it('a failed read of the order is that row’s failure, and nothing is cancelled', async () => {
     api.getOrder.mockResolvedValue(fail(404, 'order not found'));
-    const result = await bulkCancelOrdersAction(STORE, { mode: 'rows', ids: [id(1)] }, 'x');
+    const result = await bulkCancelOrdersAction(STORE, { mode: 'rows', ids: [id(1)] }, 'other');
     expect(api.cancelOrder).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       data: { results: [{ outcome: 'failed', message: 'order not found' }] },
@@ -512,7 +516,7 @@ describe('#904 review: bulk cancel says what happened to the money', () => {
     await bulkCancelOrdersAction(
       STORE,
       { mode: 'rows', ids: [id(1), id(2), id(3), id(4), id(5), id(6)] },
-      'x',
+      'other',
     );
     // The up-front refusal check, plus the one principal the rows are checked against.
     expect(spy).toHaveBeenCalledTimes(2);

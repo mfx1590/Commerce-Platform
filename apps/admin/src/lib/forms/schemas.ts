@@ -12,6 +12,11 @@
  */
 
 import { COUNTRY, HS_CODE } from '../catalog/attributes';
+import {
+  CANCEL_NOTE_MAX,
+  CANCEL_REASON_CODES,
+  type CancelReasonCode,
+} from '../orders/cancel-reasons';
 import { z } from 'zod';
 import type { AdminComponents } from '../api/admin-client';
 
@@ -261,11 +266,23 @@ export const SHIPMENT_UPDATE_STATUSES = [
   'cancelled',
 ] as const;
 
-/** `cancelOrder`: `{ reason }`, required. */
+/**
+ * `cancelOrder` (#922): a reason CODE, required, and an optional note of at most 500 characters. An empty or
+ * blank note is no note: it is left out of the body.
+ */
 export const orderCancelSchema = z.object({
-  reason: z.string().min(1, 'Say why the order is cancelled'),
+  reason_code: z.enum(CANCEL_REASON_CODES as [CancelReasonCode, ...CancelReasonCode[]], {
+    message: 'Choose why the order is cancelled',
+  }),
+  note: z
+    .string()
+    .trim()
+    .max(CANCEL_NOTE_MAX, `At most ${CANCEL_NOTE_MAX} characters`)
+    .optional()
+    .transform((note) => (note === undefined || note === '' ? undefined : note)),
 });
-export type OrderCancelValues = z.infer<typeof orderCancelSchema>;
+/** What the form sends: the note may be left out. */
+export type OrderCancelValues = z.input<typeof orderCancelSchema>;
 
 /** `updateOrderLineItem`: `{ quantity }` — must be lower than now; the form also checks that. */
 export const lineItemQuantitySchema = z.object({
