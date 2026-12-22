@@ -517,6 +517,38 @@ The commit went out **without** this section: the memory insert in the same comm
 anchor that only exists on the admin branches, and the `&&` chain still ran the commit and push. A
 failed edit must stop the commit — check the write landed before staging.
 
+## Done — #1035, window 3's contrast REQUEST, plus brand A's dead suppressions (2026-12-22)
+
+Branch `brands/contrast-1035` from main.
+
+- **All four brands**: `hero-loop.tsx` `bg-background/80` → `bg-background`. The kit's colours are
+  bare `var(--ui-color-*)` values and Tailwind 3.4 emits no CSS for an `/opacity` modifier on one,
+  so the button had **no background at all** and its label sat on the moving video. Window 3 proved
+  it by compiling a sample.
+- **Brand B's `input`**: mist `#dfe3df` (1.21:1 on chalk, 1.11:1 on muted) → **`#838887`**, mist
+  carried ~halfway to slate so it stays in Stonecrop's family: 3.35:1 and 3.08:1, matching brand A's
+  own margins. `border` keeps mist — a decorative rule is exempt from 1.4.11, a field edge is not.
+- **`apps/storefronts/brand-b/test/brand-theme.test.ts` is new** — brand A has had one for ages and
+  **brand B had none, which is how a 1.21:1 border shipped**. Ratios recomputed from the shipping
+  tokens.
+- **Brand A's two suppressions deleted** and its pinning test switched to an empty list; its axe
+  spec is **7 passed** with nothing suppressed. The manager closes #286 when this merges.
+
+### A judgement call worth recording
+
+`hero-loop.tsx` is **byte-identical to the starter** — a synced file, not brand-owned, and my first
+instinct was to refuse the brand-side patch and wait for the starter fix + a re-sync. I checked
+instead of arguing: all four brand suites pass with the edit (the sync drift check is a manual
+script, not a test), and window 3 — who owns the sync contract — asked for it in the REQUEST
+itself. So the brands carry the fix one line ahead of the starter until #1039 lands. Said in each
+CHANGELOG, so the next re-sync is not a surprise.
+
+### Still owed on this
+
+`packages/ui/test/palette-contrast.test.ts` lists the four hero-loop lines as dated exceptions and
+window 3 asked me to delete them in this PR. **That file does not exist on main yet** (#1039 has not
+merged), so it is not in this push; it goes in as a follow-up commit to the same PR once #1039 is
+in, and the PR says so.
 
 ## In progress — #1009 re-review round 2 (2026-12-06 evening)
 

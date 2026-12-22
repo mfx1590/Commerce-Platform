@@ -19,6 +19,25 @@
   locale they route, and this suite passed in CI with nothing suppressed. The empty list is pinned
   by a test so it cannot grow quietly, and `color-contrast` is never suppressible.
 - `@axe-core/playwright` added as a devDependency, as brand A has it.
+## Unreleased — 2026-12-22 · the hero button gets a background (#1035)
+
+- **The hero video's pause/play button had no background at all.** `hero-loop.tsx` asked for
+  `bg-background/80`, and the kit's colours are bare `var(--ui-color-*)` values, for which Tailwind
+  3.4 generates no CSS when an `/opacity` modifier is applied — so the `text-foreground` label sat
+  straight on the moving footage and was unreadable over bright frames. Now a solid `bg-background`
+  (window 3's REQUEST #1035, with the same fix landing in the starter and `packages/ui` under
+  #1039).
+- This leaves the file one line ahead of the starter until that lands; the next re-sync brings the
+  starter's own copy of the same fix.
+- **The field border failed WCAG 1.4.11.** `input` was mist (`#dfe3df`) — 1.21:1 on chalk, 1.11:1
+  on muted, which is decorative-rule contrast, not the 3:1 a component boundary needs. It is now
+  `#838887`: mist carried roughly halfway to slate, so it stays in Stonecrop's own grey-green
+  family, at **3.35:1 on chalk and 3.08:1 on muted** — the same margins brand A's `input` has.
+  `border` keeps mist, because it only draws decorative rules.
+- **`test/brand-theme.test.ts` is new, and is why this will not happen again.** Brand A has had one
+  since its own contrast work; brand B had none, which is exactly how a 1.21:1 border shipped. It
+  recomputes the ratios from the tokens that actually ship — field boundaries on every surface, AA
+  for every label pair, and the two numbers the token comment publishes.
 
 ## Unreleased — 2026-11-13 · re-synced for #846 and #806
 
