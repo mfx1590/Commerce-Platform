@@ -46,6 +46,9 @@ function contrast(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+/** As brand A's own theme test does: `BrandTokens.color` is optional in the type. */
+const color = brandTokens.color ?? {};
+
 /** Every surface this brand paints a field or a label on. */
 const SURFACES = [
   { name: 'chalk (background)', hex: '#f6f7f5' },
@@ -54,7 +57,6 @@ const SURFACES = [
 
 describe("Stonecrop's palette", () => {
   it('gives form fields a 3:1 boundary on every surface (WCAG 1.4.11)', () => {
-    const { color } = brandTokens;
     // `input` is the edge of a text field, which identifies a UI component; `border` draws
     // decorative rules and is exempt. They are different values for exactly that reason — mist is
     // fine for a rule and was never fine for a field.
@@ -68,7 +70,7 @@ describe("Stonecrop's palette", () => {
   });
 
   it('keeps mist for decorative rules, where 3:1 does not apply', () => {
-    expect(brandTokens.color.border).toBe(BRAND_PALETTE.named.Mist);
+    expect(color.border).toBe(BRAND_PALETTE.named.Mist);
   });
 
   it.each([
@@ -77,7 +79,6 @@ describe("Stonecrop's palette", () => {
     ['label on a moss block', 'primaryForeground', 'primary', 4.5],
     ['destructive label', 'destructiveForeground', 'destructive', 4.5],
   ] as const)('clears WCAG AA for %s', (_what, fg, bg, target) => {
-    const { color } = brandTokens;
     expect(contrast(color[fg] as string, color[bg] as string)).toBeGreaterThanOrEqual(target);
   });
 
