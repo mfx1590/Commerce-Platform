@@ -19,6 +19,7 @@
   locale they route, and this suite passed in CI with nothing suppressed. The empty list is pinned
   by a test so it cannot grow quietly, and `color-contrast` is never suppressible.
 - `@axe-core/playwright` added as a devDependency, as brand A has it.
+
 ## Unreleased — 2026-12-22 · the hero button gets a background (#1035)
 
 - **The hero video's pause/play button had no background at all.** `hero-loop.tsx` asked for
