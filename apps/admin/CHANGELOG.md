@@ -2202,6 +2202,13 @@ the tokens read out of `globals.css` so the test cannot drift from the styleshee
 token reddens it. `gold` stays out of the matrix because the brief forbids it for text — checked, by
 searching every source for `text-gold`, rather than trusted.
 
+- **It knows which of CI's two runs it is in.** These specs run twice: against Prism, and against
+  the real core. The core's seed holds no orders, so the order states place one first
+  (`placeCoreOrder`, stamped), exactly as `store-admin.spec.ts` does — relying on rows a shared
+  database happens to hold is what #285 removed. The refund confirm cannot be reached there at all
+  (the only provider a seeded core completes a cart with is `manual`, which authorises and never
+  captures), so it is skipped **by name**, and the "every state was reached" assertion expects
+  exactly the list that run could reach. A silent skip cannot pass as coverage.
 - **The suppression list is empty and pinned by a test.** Adding an id takes editing that test:
   per state and never global, naming the issue that removes it with a date and the owning window,
   `color-contrast` never suppressible, and a state with many real violations reported rather than
