@@ -6,8 +6,10 @@
  * paid that every time (a PLP's TBT 1125 ms against ~75 ms on runs 2 and 3, and a much lower CPU
  * benchmark on the same run), which widened the spread every assertion is computed over.
  *
- * "Warm" is the rule `scripts/e2e-server.mjs` already uses: the URL answers under `quickMs`,
- * `streak` times in a row. Each URL is warmed on its own, so one slow route cannot hide behind a
+ * "Warm" here is the URL answering under `quickMs`, `streak` times in a row. It is a speed rule on
+ * purpose: it prepares a measurement, where speed is the thing measured, and it gates no merge. The
+ * e2e server dropped the same rule for its readiness (12-22, `scripts/e2e-warm.mjs`): a check that
+ * gates merges must not depend on how busy the machine is. Each URL is warmed on its own, so one slow route cannot hide behind a
  * fast one.
  */
 
