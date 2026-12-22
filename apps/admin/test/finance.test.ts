@@ -42,6 +42,10 @@ const {
   currenciesWithoutTotals,
   referenceHref,
   isoDate,
+  summarisePayouts,
+  FINANCE_PAGE_SIZES,
+  JOURNAL_FILTER_KEYS,
+  PAYOUT_FILTER_KEYS,
 } = await import('@/lib/finance');
 
 const ENTITY = '00000000-0000-4000-8000-000000000011';
@@ -69,6 +73,21 @@ describe('the finance gate (before any API call)', () => {
       ]) {
         expect(await call()).toEqual(accounting.FINANCE_REFUSAL);
       }
+      expect(client.accountingRequest).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['storeAdmin', 'analyst', 'operations'] as const)(
+    'readPayoutTotals is refused for %s with ZERO requests to the service',
+    async (role) => {
+      /*
+       * #1017 review: the exports had zero-call tests and the totals read did not. It has no gate
+       * of its own — it reads through the guarded client — so this mocks the TRANSPORT and proves
+       * nothing leaves the admin, which is the claim that matters.
+       */
+      principalOf.current = role;
+      const { readPayoutTotals } = await import('@/lib/finance/payout-totals');
+      expect(await readPayoutTotals(ENTITY, {})).toMatchObject({ kind: 'failed', status: 403 });
       expect(client.accountingRequest).not.toHaveBeenCalled();
     },
   );
@@ -314,5 +333,105 @@ describe('per-currency helpers', () => {
     expect(
       financeHref({ entity: ENTITY, tab: 'journal' }, { page: 3, currency: undefined, erp: '' }),
     ).toBe(`/finance?entity=${ENTITY}&tab=journal&page=3`);
+  });
+});
+
+describe('the page size and the one filter the journal was missing (#870 item 2)', () => {
+  it.each(FINANCE_PAGE_SIZES)('carries an offered page size (%s) to every paged list', (size) => {
+    const view = readFinanceView({ limit: String(size) });
+    expect(view.limit).toBe(size);
+    expect(view.journal.limit).toBe(size);
+    expect(view.payouts.limit).toBe(size);
+    expect(view.parked.limit).toBe(size);
+    expect(view.ignored).toEqual([]);
+  });
+
+  it.each(['5000', '20', 'abc', '-25', '25.5'])(
+    'reports a page size it does not offer (%s) instead of forwarding it',
+    (limit) => {
+      // The API declares limit 1..100 and would answer 400; `ignored` is the page's own channel for
+      // "you typed this and it was not used".
+      const view = readFinanceView({ limit });
+      expect(view.limit).toBeUndefined();
+      expect(view.journal.limit).toBeUndefined();
+      expect(view.payouts.limit).toBeUndefined();
+      expect(view.ignored).toContain('limit');
+    },
+  );
+
+  it('reads source_event_id, the one declared journal filter the screen did not offer', () => {
+    const EVENT = '00000000-0000-4000-8000-00000000e001';
+    expect(readFinanceView({ source_event_id: EVENT }).journal.source_event_id).toBe(EVENT);
+    const bad = readFinanceView({ source_event_id: 'not-a-uuid' });
+    expect(bad.journal.source_event_id).toBeUndefined();
+    expect(bad.ignored).toContain('source_event_id');
+  });
+
+  it('the export whitelists are exactly the operations’ own query keys, with no paging', () => {
+    for (const keys of [JOURNAL_FILTER_KEYS, PAYOUT_FILTER_KEYS]) {
+      expect(keys).not.toContain('page');
+      expect(keys).not.toContain('limit');
+    }
+    // `listPayouts` declares no currency (the service's own choice); sending one would be a 400.
+    expect(PAYOUT_FILTER_KEYS).not.toContain('currency');
+    expect(JOURNAL_FILTER_KEYS).toContain('source_event_id');
+  });
+});
+
+describe('summarisePayouts — per currency, never across', () => {
+  const payouts = [
+    { currency: 'EUR', status: 'reconciled', amount_minor: 276605 },
+    { currency: 'EUR', status: 'discrepant', amount_minor: 1000 },
+    { currency: 'JPY', status: 'imported', amount_minor: 41200 },
+    { currency: 'EUR', status: 'imported', amount_minor: 395 },
+  ];
+
+  it('groups by currency, counts by status, and sums within each currency', () => {
+    expect(summarisePayouts(payouts)).toEqual([
+      {
+        currency: 'EUR',
+        count: 3,
+        imported: 1,
+        reconciled: 1,
+        discrepant: 1,
+        other: 0,
+        amount_minor: 278000,
+      },
+      {
+        currency: 'JPY',
+        count: 1,
+        imported: 1,
+        reconciled: 0,
+        discrepant: 0,
+        other: 0,
+        amount_minor: 41200,
+      },
+    ]);
+  });
+
+  it('never produces a figure across currencies', () => {
+    const summary = summarisePayouts(payouts);
+    const across = payouts.reduce((sum, payout) => sum + payout.amount_minor, 0);
+    // 278000 + 41200 = 319200 — a number that means nothing. It must appear nowhere.
+    expect(summary.map((row) => row.amount_minor)).not.toContain(across);
+    expect(summary).toHaveLength(2);
+    expect(summary.map((row) => row.currency)).toEqual(['EUR', 'JPY']);
+  });
+
+  it('a status the contract does not name is counted as "other", so the counts add up', () => {
+    // #1017 nit: three named counts that silently drop a fourth status would not sum to `count`,
+    // and a reader checking the arithmetic would be the one to find out.
+    const [row] = summarisePayouts([
+      { currency: 'EUR', status: 'reconciled', amount_minor: 100 },
+      { currency: 'EUR', status: 'something_new', amount_minor: 50 },
+    ]);
+    expect(row).toMatchObject({ count: 2, reconciled: 1, other: 1, amount_minor: 150 });
+    expect(
+      (row?.imported ?? 0) + (row?.reconciled ?? 0) + (row?.discrepant ?? 0) + (row?.other ?? 0),
+    ).toBe(row?.count);
+  });
+
+  it('an empty set is no rows, not a zero', () => {
+    expect(summarisePayouts([])).toEqual([]);
   });
 });
