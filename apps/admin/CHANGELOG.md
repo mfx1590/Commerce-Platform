@@ -2241,6 +2241,7 @@ searching every source for `text-gold`, rather than trusted.
   `color-contrast` never suppressible, and a state with many real violations reported rather than
   suppressed. It also asserts every state the suite claims was actually reached — a redirect or a
   state that quietly failed to render would otherwise make an empty scan pass.
+
 ### Template form: the "Saved" test no longer flakes under load
 
 - `test/marketing/template-form.test.tsx`, "after its own save it says Saved", failed now and then in
