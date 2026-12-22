@@ -20,8 +20,10 @@ import { loadOrder, loadOrderLines, renderAdminOrder } from './read-model';
 import { assertNotHeldByFraud, isHeldByFraud } from './fraud-flag';
 import { CancelRefundRefused, currentCancelRefunder } from './cancel-refund';
 import { allowed } from './transitions';
+import { CANCEL_NOTE_MAX, ORDER_CANCEL_REASON_CODES } from './types';
 import type {
   AdminOrder,
+  CancelOrderInput,
   FulfillmentStatus,
   LineQuantity,
   OrderRow,
@@ -31,6 +33,19 @@ import type {
 } from './types';
 
 const FIELDS: readonly StatusField[] = ['status', 'payment_status', 'fulfillment_status'];
+
+/** The cancel note as stored (#922): trimmed; absent or empty → null; longer than `CANCEL_NOTE_MAX` → 400. */
+function cancelNoteOf(note: string | null | undefined): string | null {
+  if (note === undefined || note === null) return null;
+  if (typeof note !== 'string') throw validationError('invalid cancel note', { note: 'string' });
+  const trimmed = note.trim();
+  if (trimmed.length > CANCEL_NOTE_MAX) {
+    throw validationError('cancel note too long', {
+      note: `at most ${CANCEL_NOTE_MAX} characters`,
+    });
+  }
+  return trimmed === '' ? null : trimmed;
+}
 
 function totalsOf(o: OrderRow) {
   return {
@@ -74,9 +89,18 @@ export async function transition(
   }
   const now = change.occurredAt ?? new Date();
   if (change.status === 'cancelled') {
+    // #922: a cancel carries a reason CODE; the free text is an optional, bounded note
+    if (!change.cancel || !ORDER_CANCEL_REASON_CODES.includes(change.cancel.reasonCode)) {
+      throw validationError('a cancel needs a reason code', {
+        reason_code: `one of ${ORDER_CANCEL_REASON_CODES.join(', ')}`,
+      });
+    }
+    const note = cancelNoteOf(change.cancel.note);
     set('cancelled_at', now);
-    set('cancel_reason', change.reason ?? null);
-    changed.push('cancelled_at', 'cancel_reason');
+    set('cancel_reason_code', change.cancel.reasonCode);
+    set('cancel_reason', note);
+    changed.push('cancelled_at', 'cancel_reason_code');
+    if (note !== null) changed.push('cancel_reason');
   }
   if (change.status === 'completed') {
     set('completed_at', now);
@@ -133,7 +157,9 @@ export async function transition(
         legal_entity_id: legal.rows[0]!.legal_entity_id,
         currency: after.currency,
         totals: totalsOf(after),
-        reason: after.cancel_reason,
+        // #922: `reason` carries the CODE. The note never leaves this module: an event is copied to every consumer
+        // and kept, where no erasure reaches it.
+        reason: after.cancel_reason_code,
         cancelled_at: now.toISOString(),
       },
     });
@@ -172,7 +198,10 @@ export async function transition(
     before: Object.fromEntries(moved.map((f) => [f, before[f]])),
     after: {
       ...Object.fromEntries(moved.map((f) => [f, after[f]])),
-      ...(change.status === 'cancelled' ? { reason: after.cancel_reason } : {}),
+      // #922: the audit log is append-only — it gets the code and WHETHER a note was given, never the note's text
+      ...(change.status === 'cancelled'
+        ? { reason_code: after.cancel_reason_code, note_present: after.cancel_reason !== null }
+        : {}),
       changed_fields: [...new Set([...changed, ...extra])].sort(),
       ...(change.audit?.after ?? {}),
     },
@@ -579,7 +608,7 @@ interface AuthorizedPayment {
 export async function cancelOrder(
   client: ScopedClient,
   orderId: string,
-  input: { reason: string; actor: Actor },
+  input: CancelOrderInput,
 ): Promise<AdminOrder> {
   try {
     return await client.transaction(async (tx) => {
@@ -601,8 +630,16 @@ export async function cancelOrder(
 export async function cancelOrderInTx(
   tx: Queryable,
   orderId: string,
-  input: { reason: string; actor: Actor },
+  input: CancelOrderInput,
 ): Promise<void> {
+  // #922: refused before anything is voided or refunded — a bad code or an over-long note is a 400, not a
+  // half-done cancel that rolls back after the PSP was asked
+  if (!ORDER_CANCEL_REASON_CODES.includes(input.reasonCode)) {
+    throw validationError('invalid cancel reason code', {
+      reason_code: `one of ${ORDER_CANCEL_REASON_CODES.join(', ')}`,
+    });
+  }
+  cancelNoteOf(input.note);
   const o = await loadOrder(tx, orderId, true);
   if (o.status === 'cancelled') return;
   if (o.fulfillment_status !== 'unfulfilled') {
@@ -634,7 +671,8 @@ export async function cancelOrderInTx(
         storeId: o.store_id,
         providerPaymentId: p.provider_payment_id,
         idempotencyKey: `${p.idempotency_key}:void`,
-        reason: input.reason,
+        // the CODE only (#922): the note is free text and never goes to a payment provider
+        reason: input.reasonCode,
       });
       if (result.status !== 'voided') {
         throw new AppError(
@@ -666,7 +704,7 @@ export async function cancelOrderInTx(
   }
   await transition(tx, orderId, {
     status: 'cancelled',
-    reason: input.reason,
+    cancel: { reasonCode: input.reasonCode, note: input.note },
     actor: input.actor,
     // #887: the cancel's audit row links the refund(s) the cancel made (#905)
     ...(refundIds.length > 0 ? { audit: { after: { refund_ids: refundIds } } } : {}),
@@ -791,6 +829,37 @@ export async function clearRefundAttentionInTx(
       },
     },
   });
+}
+
+/**
+ * #922, customer erasure: removes the free-text cancel note of every order of the customer. The orders stay (legal
+ * retention) and so does the reason CODE; the note is the one free-text field on an order staff may have typed
+ * personal details into. Per order that had a note: `cancel_reason` → NULL, one `order.updated`
+ * (`changed_fields: ['cancel_reason']`) and one audit row (`order.cancel_note_erase`) with no content. Idempotent: a
+ * second run finds no note. Returns how many orders changed. Called by the customers module's `eraseCustomer`, on
+ * its transaction — only this module writes `"order"`. Orders placed as a guest (no `customer_id`) are not reached:
+ * there is no customer to erase them through (#1012).
+ */
+export async function eraseCancelNotesForCustomer(
+  tx: Queryable,
+  customerId: string,
+  actor: Actor,
+): Promise<number> {
+  const withNote = await tx.query<{ id: string }>(
+    `SELECT id FROM "order" WHERE customer_id = $1 AND cancel_reason IS NOT NULL ORDER BY id FOR UPDATE`,
+    [customerId],
+  );
+  for (const { id } of withNote.rows) {
+    await tx.query(`UPDATE "order" SET cancel_reason = NULL, updated_at = now() WHERE id = $1`, [
+      id,
+    ]);
+    await transition(tx, id, {
+      changed_fields: ['cancel_reason'],
+      actor,
+      audit: { action: 'order.cancel_note_erase' },
+    });
+  }
+  return withNote.rows.length;
 }
 
 export type { PaymentStatus };

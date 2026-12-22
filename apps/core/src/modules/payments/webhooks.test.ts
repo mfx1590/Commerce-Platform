@@ -620,6 +620,15 @@ describe('handleStripeWebhook — processing', () => {
     expect(await orderPaymentStatus(orderId)).toMatchObject({ status: 'cancelled' });
     expect(await paymentStatus(paymentId)).toBe('cancelled');
     expect(fake.callsOf('cancelPaymentIntent').map((c) => c.id)).toContain(intentId);
+    // #922: a cancel that came from Stripe is `payment_failed`; the note is Stripe's own reason value, an enum
+    const cancelled = await owner.query<{ cancel_reason_code: string; cancel_reason: string }>(
+      `SELECT cancel_reason_code, cancel_reason FROM "order" WHERE id = $1`,
+      [orderId],
+    );
+    expect(cancelled.rows[0]).toEqual({
+      cancel_reason_code: 'payment_failed',
+      cancel_reason: 'abandoned',
+    });
 
     const conflict = await deliver(
       stripeEvent('payment_intent.succeeded', { id: intentId, amount, status: 'succeeded' }).raw,

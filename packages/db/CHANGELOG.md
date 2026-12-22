@@ -2,7 +2,7 @@
 
 ## 0.3.26 — 2026-12-06
 
-(0.3.25 is migration 0209, on PR #932, which lands separately.)
+(On top of 0.3.25 — migration 0209, PR #932 — which this branch has merged in.)
 
 - `0210_updated_at_precondition.sql` (#975): `updated_at` becomes a usable update precondition.
   - `store`, `shipping_option`, `campaign`, `segment` and `product_feed` store it as `timestamptz(3)` — the
@@ -26,6 +26,7 @@
   disabled while they run). `test/managed-postgres-migrations.test.ts` +1 case (11): all three as the NOBYPASSRLS
   role over three stores of two organizations — rounding, the settings rewrite, the codes, a JSON round-trip of
   `updated_at` used as a precondition, two updates in one transaction, an order placed without moving the store.
+
 ## 0.3.25 — 2026-12-04
 
 - `0209_refund_provider_refund_unique.sql` (#918, review of PR #932): a partial UNIQUE index

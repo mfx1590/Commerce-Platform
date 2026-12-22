@@ -69,6 +69,10 @@ export const SAFE_VALUE_FIELDS: Readonly<Record<string, readonly string[]>> = {
     // An exchange's whole content is the pair of ids it links; both are store-scoped, neither is PII.
     'return_id',
     'exchanged_order_id',
+    // #922: `order.cancel` records the reason CODE (an enum) and whether a note was given (a boolean) —
+    // never the note. The old free-text `reason` of earlier rows stays a field NAME (see above).
+    'reason_code',
+    'note_present',
     // #918, `orders/service.ts`. `order.refund_attention` writes ONE nested object,
     // `refund_attention: { refund_id, reason, at, manual? }` — summarised by `SHAPES` below, never
     // printed: the reason is a PSP failure code or the core's own collision code, and the renderer
@@ -327,6 +331,7 @@ const VERBS: Readonly<Record<string, string>> = {
   ship: 'shipped',
   return: 'return received',
   exchange_link: 'linked to an exchange',
+  cancel_note_erase: 'cancel note erased',
   // #918
   refund_attention: 'refund needs attention',
   refund_attention_cleared: 'refund attention cleared',

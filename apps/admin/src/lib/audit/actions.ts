@@ -33,6 +33,8 @@ export const AUDITED_ACTIONS: Readonly<Record<string, string | null>> = {
   'feed.update': 'product_feed',
   'fraud.block': 'cart',
   'order.cancel': 'order',
+  // #922: customer erasure removed the free-text cancel note of an order (`orders/service.ts`).
+  'order.cancel_note_erase': 'order',
   'order.exchange_link': 'order',
   'order.line_item_cancel': 'order',
   'order.line_item_update': 'order',

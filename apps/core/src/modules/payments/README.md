@@ -444,3 +444,17 @@ no second intent), declines, amount mismatch, outage rethrow; full `completeCart
 `payment.failed` + order `failed` + 402), outage leaves everything untouched; refund mapping; PII scan of every
 fake call. `stripe-live.test.ts`: real test-mode intent → confirm (`pm_card_visa`) → capture → refund; skips
 without `STRIPE_SECRET_KEY`.
+
+## Support refund limit per currency (#969, PR #1011)
+
+`createRefund` over HTTP: store admins of the store and organization finance refund any amount; every other caller
+(`support`) is capped by the store's `settings.support_refund_limit_minor`, a map of currency → minor units. The
+router reads the setting and passes the map (`supportRefundLimits`); `createRefundIn` resolves it once it knows the
+payment's currency — the limit is compared in THAT currency, never one integer against any currency:
+
+- setting absent → no ceiling;
+- the currency listed → 403 `forbidden` (`details: { limit_minor, requested_minor, currency }`) above the ceiling;
+- the currency not listed, or `{}` → 403 naming the currency: a missing entry never means unlimited;
+- a stored value that is not a map (a bare integer from before migration 0211, anything malformed) reads as `{}`.
+
+The limit check still comes before the ceiling check, so a capped caller never learns the refundable amount.

@@ -14,9 +14,12 @@
 // row and the next `/me` would silently provision a fresh account. The Keycloak user itself is deleted by a
 // separate job (REQUEST #483); the tombstone is meaningless once that has happened.
 //
-// ORDERS ARE KEPT UNCHANGED, linked by `customer_id` only:
+// ORDERS ARE KEPT, linked by `customer_id` only:
 // invoices and transaction records are retained under the legal-obligation exception (GDPR art. 17(3)(b)) —
-// manager decision A, on the owner's lawyer-review list. Replay-safe: an erased customer is a no-op (no second
+// manager decision A, on the owner's lawyer-review list. ONE field of them is erased (#922): the optional free-text
+// note staff may give when cancelling an order (`"order".cancel_reason`), which is where a customer's details end
+// up when someone types them. It is nulled through the orders module (`eraseCancelNotesForCustomer` — only that
+// module writes `"order"`); the cancel reason CODE stays. Replay-safe: an erased customer is a no-op (no second
 // event).
 //
 // EXPORT (`buildCustomerExport`): everything held about the customer in this store — the record, the addresses,
@@ -28,6 +31,7 @@ import type { Queryable, ScopedClient } from '@platform/db';
 import { writeAudit, type Actor } from '../../lib/audit';
 import { AppError } from '../../lib/errors';
 import { buildEvent, eventActor, withEvents } from '../../outbox';
+import { eraseCancelNotesForCustomer } from '../orders';
 import { consentLedger, type ConsentDecision } from './consent-ledger';
 import { eraseIdentity, unlinkIdentity, type EraseIdentityResult } from './identity';
 import { customerEmailHash, resolveIn } from './service';
@@ -139,6 +143,8 @@ async function eraseIn(
     // cannot see the table — and deleted when nothing else references it (another brand's row of the same
     // person, or a merged guest identity, keeps it)
     const identityDeleted = row.identity_id ? await unlinkIdentity(tx, customerId) : false;
+    // #922: the free-text cancel notes on the customer's orders (the orders themselves stay)
+    const cancelNotesErased = await eraseCancelNotesForCustomer(tx, customerId, actor);
     const erased = await tx.query<{ updated_at: Date }>(
       `UPDATE customer
        SET status = 'erased', email = $3, first_name = NULL, last_name = NULL, phone = NULL,
@@ -161,6 +167,7 @@ async function eraseIn(
         addresses_deleted: addresses.rowCount ?? 0,
         consents_deleted: consents.rowCount ?? 0,
         exports_deleted: exports.rowCount ?? 0,
+        order_cancel_notes_erased: cancelNotesErased,
         identity_unlinked: row.identity_id !== null,
         identity_deleted: identityDeleted,
       },

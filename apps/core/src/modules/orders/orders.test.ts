@@ -151,10 +151,11 @@ const row = async (orderId: string) =>
       cancelled_at: Date | null;
       completed_at: Date | null;
       cancel_reason: string | null;
+      cancel_reason_code: string | null;
       metadata: Record<string, unknown>;
     }>(
       `SELECT status, payment_status, fulfillment_status, display_id::text, subtotal_minor::text, discount_minor::text,
-              shipping_minor::text, tax_minor::text, total_minor::text, cancelled_at, completed_at, cancel_reason, metadata
+              shipping_minor::text, tax_minor::text, total_minor::text, cancelled_at, completed_at, cancel_reason, cancel_reason_code, metadata
        FROM "order" WHERE id = $1`,
       [orderId],
     )
@@ -177,7 +178,8 @@ const projectionOf = async (orderId: string) => {
     },
     cancelled_at: r.cancelled_at?.toISOString() ?? null,
     completed_at: r.completed_at?.toISOString() ?? null,
-    cancel_reason: r.cancel_reason,
+    // the events carry the reason CODE (#922); the note is in no event, so it is not part of the projection
+    cancel_reason_code: r.cancel_reason_code,
   };
 };
 
@@ -473,17 +475,23 @@ describe('cancelOrder', () => {
       async void(input) {
         voids++;
         expect(input.providerPaymentId).toMatch(/^manpay_/);
-        expect(input.reason).toBe('customer request');
+        // #922: a provider is given the reason CODE — the free-text note never leaves the order
+        expect(input.reason).toBe('customer_request');
         return { status: 'voided' };
       },
     });
     const order = await placeOrder();
     await confirmOrder(a, order.id, actor);
-    const cancelled = await cancelOrder(a, order.id, { reason: 'customer request', actor });
+    const cancelled = await cancelOrder(a, order.id, {
+      reasonCode: 'customer_request',
+      note: 'customer request',
+      actor,
+    });
     expect(cancelled).toMatchObject({
       status: 'cancelled',
       payment_status: 'voided',
-      cancel_reason: 'customer request',
+      cancel_reason_code: 'customer_request',
+      cancel_reason: 'customer request', // the note
     });
     expect(cancelled.payments[0]!.status).toBe('cancelled');
     expect(voids).toBe(1);
@@ -509,10 +517,10 @@ describe('cancelOrder', () => {
       display_id: order.display_id,
       legal_entity_id: SEED_IDS.legalEntities.brandA,
       currency: 'EUR',
-      reason: 'customer request',
+      reason: 'customer_request', // the code — never the note (#922)
       totals: { total_minor: order.totals.total.amount_minor },
     });
-    await cancelOrder(a, order.id, { reason: 'again', actor });
+    await cancelOrder(a, order.id, { reasonCode: 'customer_request', note: 'again', actor });
     expect(await stream(order.id)).toHaveLength(events.length);
     expect(voids).toBe(1);
     const r = await row(order.id);
@@ -531,7 +539,9 @@ describe('cancelOrder', () => {
     await confirmOrder(a, order.id, actor);
     await markShipmentCreated(a, order.id, actor);
     await markShipped(a, order.id, [{ lineItemId: order.items[0]!.id, quantity: 1 }], actor);
-    await expect(cancelOrder(a, order.id, { reason: 'late', actor })).rejects.toMatchObject({
+    await expect(
+      cancelOrder(a, order.id, { reasonCode: 'customer_request', note: 'late', actor }),
+    ).rejects.toMatchObject({
       code: 'conflict',
       details: { field: 'fulfillment_status', from: 'partially_fulfilled', to: 'unfulfilled' },
     });
@@ -543,7 +553,9 @@ describe('cancelOrder', () => {
       },
     });
     const other = await placeOrder();
-    await expect(cancelOrder(a, other.id, { reason: 'x', actor })).rejects.toMatchObject({
+    await expect(
+      cancelOrder(a, other.id, { reasonCode: 'customer_request', note: 'x', actor }),
+    ).rejects.toMatchObject({
       code: 'payment_failed',
       message: 'PSP down',
     });
@@ -560,7 +572,11 @@ describe('cancelOrder', () => {
   it('the manual provider: a cancel while authorised reads voided (#466); voided is terminal', async () => {
     setPaymentProvider(manualPaymentProvider); // its void is a no-op that always succeeds
     const order = await placeOrder();
-    const cancelled = await cancelOrder(a, order.id, { reason: 'changed my mind', actor });
+    const cancelled = await cancelOrder(a, order.id, {
+      reasonCode: 'customer_request',
+      note: 'changed my mind',
+      actor,
+    });
     expect(cancelled).toMatchObject({ status: 'cancelled', payment_status: 'voided' });
     expect(cancelled.payments.map((p) => p.status)).toEqual(['cancelled']);
     expect(await row(order.id)).toMatchObject({ status: 'cancelled', payment_status: 'voided' });
@@ -575,7 +591,11 @@ describe('cancelOrder', () => {
     const order = await placeOrder();
     await markPaymentFailed(a, order.id, actor);
     const before = (await stream(order.id)).length;
-    const cancelled = await cancelOrder(a, order.id, { reason: 'payment failed', actor });
+    const cancelled = await cancelOrder(a, order.id, {
+      reasonCode: 'customer_request',
+      note: 'payment failed',
+      actor,
+    });
     expect(cancelled).toMatchObject({ status: 'cancelled', payment_status: 'failed' });
     expect((await stream(order.id)).slice(before).map((e) => e.topic)).toEqual(['order.cancelled']);
   });
@@ -732,6 +752,7 @@ describe('admin read model', () => {
       shipments: [],
       returns: [],
       cancel_reason: null,
+      cancel_reason_code: null,
     });
     expect(detail.items[0]).toMatchObject({
       tax_rate_bp: 2100,

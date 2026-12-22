@@ -75,6 +75,7 @@ import {
   ORDER_SORT_FIELDS,
   ORDER_STATUSES,
   PAYMENT_STATUSES,
+  type OrderCancelReasonCode,
 } from '../modules/orders';
 import {
   adminGetCustomer,
@@ -432,9 +433,16 @@ export function adminRouter(opts: AdminRouterOptions = {}): Router {
     handle(async (req, res) => {
       const { client } = storeClient(req);
       const p = requirePrincipal(req);
+      // #922: the body is validated against the contract (a closed object: `reason_code` from the enum, an optional
+      // `note` of at most 500 characters); the orders module checks both again for callers that skip HTTP
+      const { reason_code: reasonCode, note } = req.body as {
+        reason_code: OrderCancelReasonCode;
+        note?: string;
+      };
       res.json(
         await cancelOrder(client, uuidParam(req.params, 'orderId'), {
-          reason: String((req.body as { reason: string }).reason),
+          reasonCode,
+          note: note ?? null,
           actor: p.actor,
         }),
       );

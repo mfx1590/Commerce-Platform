@@ -278,3 +278,27 @@ shipping, fail-closed on a failed void), compensation after update and after eve
 `order.updated`, 409 after fulfilment, last line), admin list/detail/filters/sort/pagination + RLS. HTTP:
 `test/admin-api.test.ts` (list/get/cancel spec-validated, permissions), `test/auth-live.test.ts` (one order route
 with a real token through OpenFGA), `test/store-api.test.ts` (order read).
+
+## Cancel reason: a code and an optional note (#922, PR #1011)
+
+`cancelOrder(client, orderId, { reasonCode, note?, actor })`. `reasonCode` is one of `ORDER_CANCEL_REASON_CODES`
+(`customer_request`, `payment_failed`, `fraud`, `out_of_stock`, `duplicate`, `other`); `note` is free text of at
+most `CANCEL_NOTE_MAX` (500) characters, trimmed, empty = none. Both are checked before anything is voided or
+refunded (400).
+
+| Where                                | The code             | The note                          |
+| ------------------------------------ | -------------------- | --------------------------------- |
+| `"order"` row                        | `cancel_reason_code` | `cancel_reason`                   |
+| Admin API `Order`                    | `cancel_reason_code` | `cancel_reason`                   |
+| Store API order read                 | not shown            | not shown                         |
+| audit row `order.cancel`             | `reason_code`        | only `note_present: true / false` |
+| event `order.cancelled` v1           | `reason`             | never                             |
+| a payment provider's void (`reason`) | yes                  | never                             |
+
+The audit log is append-only and an event is copied to every consumer and kept, so free text must not reach either.
+Customer erasure removes the note: `eraseCancelNotesForCustomer(tx, customerId, actor)` (called by the customers
+module's `eraseCustomer`; only this module writes `"order"`) nulls `cancel_reason` on the customer's orders, keeps
+the code, and writes one `order.updated` (`changed_fields: ['cancel_reason']`) and one audit row
+`order.cancel_note_erase` without content per order. An order placed as a guest has no customer to be erased
+through (#1012). Rows written before this change: migration 0212 gave every cancelled order a code and cut its text
+to 500 characters; audit rows and events already written keep the old free text (owner's decision, PR #1011).

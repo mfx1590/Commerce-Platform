@@ -365,3 +365,11 @@ gone → `customer_gone`, erase deletes bundles),
 and the no-PII check over the outbox, the audit log and the console. HTTP behaviour, the verifier seam, the
 self-service acceptance of #470 (own addresses only, brand-b key + brand-a token = 401, `DELETE /me` leaves no
 PII and keeps the order, export v2 by the customer) and the live Keycloak test: `test/customers-api.test.ts`.
+
+## Erasure and the cancel note (#922, PR #1011)
+
+Orders are kept on erasure, with one exception inside them: the optional free-text note staff may give when
+cancelling an order (`"order".cancel_reason`). `eraseCustomer` calls the orders module's
+`eraseCancelNotesForCustomer` on its transaction; the cancel reason code stays. The `customer.erase` audit row
+counts them (`order_cancel_notes_erased`). Orders the person placed as a guest are not linked to the customer row and
+are not reached (#1012).

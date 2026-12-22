@@ -5,6 +5,7 @@ export {
   cancelOrder,
   cancelOrderInTx,
   clearRefundAttentionInTx,
+  eraseCancelNotesForCustomer,
   setRefundAttentionInTx,
   confirmOnAuthorizationInTx,
   confirmOrder,
@@ -66,7 +67,15 @@ export {
   STATUS_TRANSITIONS,
   transitionTableMarkdown,
 } from './transitions';
-export { FULFILLMENT_STATUSES, ORDER_SORT_FIELDS, ORDER_STATUSES, PAYMENT_STATUSES } from './types';
+export {
+  CANCEL_NOTE_MAX,
+  FULFILLMENT_STATUSES,
+  ORDER_CANCEL_REASON_CODES,
+  ORDER_SORT_FIELDS,
+  ORDER_STATUSES,
+  PAYMENT_STATUSES,
+} from './types';
+export type { CancelOrderInput, OrderCancelReasonCode } from './types';
 export type {
   AdminOrder,
   AdminOrderSummary,
