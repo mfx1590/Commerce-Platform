@@ -330,6 +330,42 @@ when every check has finished.
 - Budget: **manager + two build slots**, one of which is mine. (CLAUDE.md still says one window;
   the owner's instruction is the current one.)
 
+## In progress — axe for brands B, C, D (2026-12-22) — B verified, C and D NOT
+
+Branch `integration/brands-axe` from main. Brand A's spec, made **locale-generic** (`LOCALES` /
+`localePath()`; A hard-codes `/en-GB` and `/de-DE`, and B is en-GB, C en-US, D ja-JP) with the
+product page **discovered from the listing** instead of a hard-coded handle, and every page
+asserting its own status < 400.
+
+### Brand B: 5 tests, all green locally. Brands C and D: could not run at all.
+
+Their e2e harness never warms up: `scripts/e2e-server.mjs` wants the app to answer the locale home
+**and** a static chunk in under 1000 ms, **twice in a row**, inside 120 s; on this machine it sits
+at `warm-up N: page failed` past 100 attempts and exits 1 before any spec runs.
+
+**Not my spec**: brand C's untouched `e2e/seo-head.spec.ts` fails identically — "the app on
+http://127.0.0.1:3103 did not answer /en-US and a static chunk under 1000 ms 2 times in a row within
+120 s". Pre-existing and environmental: 15 containers plus window 1's DB suites are on this machine,
+and brand B only cleared the bar because it got 46 ms once warm (its attempt 2 was 1475 ms, over the
+threshold). `e2e-server.mjs` is a **starter** file (window 3's), so loosening that threshold to make
+my own run pass would be both outside my paths and the wrong fix.
+
+### The finding worth more than the specs
+
+**Brand A's suppression is dead weight.** Its spec suppresses `dlitem` + `definition-list` for the
+starter's `dl > div > div > dt` markup (REQUEST #286) and its pinning test asserts exactly those two,
+which keeps them alive. I emptied the list and ran it: **brand A's home passes in both locales, and
+brand B's passes too.** The defect is gone from the starter. So the new specs suppress **nothing**,
+and brand A's two can be deleted — reported to the manager rather than done here, because it changes
+brand A's pinning test and #286 is window 3's issue to close.
+
+### Process note
+
+The commit went out **without** this section: the memory insert in the same command failed on an
+anchor that only exists on the admin branches, and the `&&` chain still ran the commit and push. A
+failed edit must stop the commit — check the write landed before staging.
+
+
 ## In progress — #1009 re-review round 2 (2026-12-06 evening)
 
 Head pushed: see the commit this section ships with. `origin/main` merged clean earlier
