@@ -114,7 +114,11 @@ export const defaultTokens: Tokens = {
     card: '#ffffff',
     cardForeground: '#0b0d12',
     border: '#e3e6ea',
-    input: '#e3e6ea',
+    // `input` draws the edge of a form field, a UI component under WCAG 1.4.11: it needs 3:1 against
+    // every surface a field sits on. #878e99 is the lightest grey on the kit's own scale that does:
+    // 3.30:1 on background and card, 3.03:1 on muted (test/palette-contrast.test.ts measures it).
+    // `border` stays light: it only draws decorative rules.
+    input: '#878e99',
     ring: '#0b0d12',
     primary: '#0b0d12',
     primaryForeground: '#ffffff',

@@ -1,5 +1,21 @@
 # Changelog — @platform/ui
 
+## 0.4.2 — 2026-12-22 (window 3, contrast matrix)
+
+- **`input` #e3e6ea → #878e99.** A form field's edge is a UI component under WCAG 1.4.11 and needs
+  3:1; the old grey measured 1.25:1 on background/card and 1.15:1 on muted. #878e99 is the lightest
+  grey on the kit's own scale that passes: **3.30:1** on background and card, **3.03:1** on muted.
+  `border` is unchanged: it only draws decorative rules. Visible: every field edge is darker in the
+  starter and in every brand that does not set its own `input` (C, D today; A and B set their own).
+- **The Dialog backdrop now renders.** It was `bg-foreground/50`, but the kit's colours are bare
+  `var()`s and Tailwind 3 emits nothing for an `/opacity` modifier on them, so no dialog had a scrim.
+  Now `bg-foreground opacity-50` on the backdrop layer only; the panel is its sibling and is never
+  faded. Visible in every brand: dialogs dim the page behind them.
+- `test/palette-contrast.test.ts`: every text tone on background, card and muted (AA 4.5), each
+  `-foreground` on its own fill, `input` at 3:1 on all three surfaces, all read from
+  `defaultTokens`. It also scans the kit, the starter and every brand for an `/opacity` modifier on
+  a kit colour. The four brand hero-loop copies are dated exceptions naming REQUEST #1035.
+
 ## 0.4.1 — 2026-11-13 (window 3, test tooling)
 
 - Dev only: `@testing-library/jest-dom` ^6.6.3 → ^7.0.1 (resolved 6.10.0 → 7.0.1; 6.10.0 is the release npm marks deprecated for shipping v7 breaking changes in a minor). No test or setup change needed: `test/setup.ts` already imports `@testing-library/jest-dom/vitest`, and the `types` entry in `tsconfig.test.json` still resolves. Typecheck and the 47 tests pass. No runtime dependency moved.
