@@ -37,6 +37,10 @@ export const AUDITED_ACTIONS: Readonly<Record<string, string | null>> = {
   'order.line_item_cancel': 'order',
   'order.line_item_update': 'order',
   'order.place': 'order',
+  // #918: a refund failed at the PSP on a cancelled order, or two refund rows contradict each other
+  // (`orders/service.ts` `setRefundAttentionInTx` / `clearRefundAttentionInTx`).
+  'order.refund_attention': 'order',
+  'order.refund_attention_cleared': 'order',
   'order.return': 'order',
   'order.ship': 'order',
   'order.status_change': 'order',
