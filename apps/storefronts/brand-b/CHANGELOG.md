@@ -1,5 +1,13 @@
 # Changelog — @platform/storefront-brand-b
 
+## Unreleased — 2026-12-22 · e2e readiness from starter 0.16.8 (window 3, integration branch)
+
+- The e2e server is ready when the app serves its page and one of its chunks **correctly** twice in a
+  row, no longer "each under 1000 ms". That rule never came true on a loaded machine. Copied byte for
+  byte from the starter: `scripts/e2e-warm.mjs`, `scripts/e2e-server.mjs`, `test/e2e-warm.test.ts`.
+  `playwright.config.ts`: the `webServer` timeout is 15 min, so the script's own message shows.
+  The reasons and the proof are in the starter's CHANGELOG, 0.16.8.
+
 ## Unreleased — 2026-11-13 · re-synced for #846 and #806
 
 - **Re-synced from `apps/storefront-starter`** at main `78c69dd9` (starter 0.16.4 → 0.16.5):
