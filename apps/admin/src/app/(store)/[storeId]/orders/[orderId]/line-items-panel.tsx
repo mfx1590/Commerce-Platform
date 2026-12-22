@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import { useState, useTransition } from 'react';
 import { Button } from '@/components/ui/button';
 import { ActionRefusal } from '@/components/states/action-refusal';
@@ -61,7 +62,7 @@ export function LineItemsPanel({
   return (
     <div className="space-y-3">
       <ActionRefusal refusal={refusal} message={error} />
-      <div className="overflow-x-auto">
+      <ScrollRegion label="Order lines">
         <table className="w-full text-sm" aria-label="Order lines">
           <thead className="border-line border-b">
             <tr>
@@ -203,7 +204,7 @@ export function LineItemsPanel({
             })}
           </tbody>
         </table>
-      </div>
+      </ScrollRegion>
       {canEdit && lastLine && (
         <p className="text-muted text-xs">
           One line left: it cannot be cancelled on its own — cancel the order instead.

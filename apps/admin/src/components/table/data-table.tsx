@@ -41,6 +41,7 @@ import {
   type Selection,
 } from '@/lib/table/selection';
 import { cn } from '@/lib/utils';
+import { ScrollRegion } from '@/components/ui/scroll-region';
 import type { TermSearchControl } from './use-term-search';
 
 export interface DataTableProps<T> {
@@ -332,7 +333,7 @@ export function DataTable<T>({
           ))
         )
       ) : (
-        <div className="border-line bg-surface overflow-x-auto rounded-lg border">
+        <ScrollRegion label={caption} className="border-line bg-surface rounded-lg border">
           <table
             className="w-full text-sm"
             aria-busy={isPending || termSearch?.pending === true}
@@ -412,7 +413,7 @@ export function DataTable<T>({
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       )}
 
       {total > 0 && (

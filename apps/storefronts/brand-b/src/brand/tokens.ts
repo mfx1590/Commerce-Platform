@@ -24,13 +24,23 @@ const slate = '#24292c';
 const moss = '#4a6b4f';
 const mist = '#dfe3df';
 const brick = '#9c3b2e';
+/**
+ * The edge of a text field, and NOT mist (REQUEST #1035 / WCAG 1.4.11).
+ *
+ * A field's boundary identifies a UI component, so it needs 3:1 against the surface it sits on.
+ * Mist is 1.21:1 on chalk and 1.11:1 on muted — decorative-rule contrast, not component contrast —
+ * which is why `border` may keep it and `input` may not. This is mist carried roughly halfway to
+ * slate, so it stays in Stonecrop's cool grey-green family rather than borrowing another brand's
+ * grey: **3.35:1 on chalk, 3.08:1 on muted**, the same margins brand A's own `input` has.
+ */
+const input = '#838887';
 
 export const BRAND_PALETTE = {
   named: { Chalk: chalk, Slate: slate, Moss: moss, Mist: mist, Brick: brick },
   derived: {
     muted: '#eceeea',
     border: mist,
-    input: mist,
+    input,
     destructive: brick,
   },
 } as const;

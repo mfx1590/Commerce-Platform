@@ -11,7 +11,19 @@
  * used for text (contrast is not the reason — it is the brief's rule).
  *
  * Measured contrast (WCAG): stone on ground 6.3:1, stone on surface 5.8:1, ink on ground 16:1,
- * verdigris on surface 9.6:1, critical on surface 4.8:1, accent-ink on verdigris 9.4:1.
+ * verdigris on surface 9.6:1, accent-ink on verdigris 9.4:1.
+ *
+ * `critical` was measured on `surface` alone, at 4.8:1, and that was not enough (#995). A `Badge`
+ * paints `bg-danger/10` behind its own text, so the real background is that wash over the surface —
+ * 10% critical over surface is #282029, where the old #e0566b came to **4.29:1** and failed AA. It
+ * also came to 4.37:1 as plain text on `surface-2`, under the threshold with nothing blended at
+ * all. The admin's axe gate (`e2e/a11y.spec.ts`) found the first; measuring the whole matrix found
+ * the second.
+ *
+ * `critical` is now #e56f81, which passes on every surface this app paints, blended or not: worst
+ * case 4.65:1 (the badge wash over `surface-2`), 5.3:1 as plain text there, 5.78:1 on `surface`.
+ * A colour meant for text has to be checked against what is actually rendered behind it, including
+ * a tint of itself.
  */
 @theme {
   --color-canvas: #0b0f14;
@@ -24,7 +36,7 @@
   --color-accent-deep: #2f8f7c;
   --color-accent-ink: #06201a;
   --color-gold: #d9b25f;
-  --color-danger: #e0566b;
+  --color-danger: #e56f81;
   --color-warning: #d9a04a;
   --color-success: #5fd3b9;
 

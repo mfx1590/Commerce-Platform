@@ -29,6 +29,7 @@
   },
   "devDependencies": {
     "@platform/contracts": "workspace:*",
+    "@axe-core/playwright": "^4.13.0",
     "@playwright/test": "^1.65.1",
     "@stoplight/prism-cli": "^5.16.0",
     "@tailwindcss/postcss": "^4.3.5",

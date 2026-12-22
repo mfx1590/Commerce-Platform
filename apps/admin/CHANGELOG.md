@@ -2227,6 +2227,78 @@ lists does not outrank that. The open question — a click per adjustment vs. a 
   without case ("Stripe" is stripe), and its Clear filters keeps the books and the tab.
 - Tests: `list-refusal-controls` walks every rule of every checked list (a bad value and a repeat for each) and
   asserts nothing is read; the drift table has rows for the cycle counts and the item panel's two lists.
+### Added — #995: an accessibility gate for the admin (axe, WCAG 2.1 AA)
+
+`e2e/a11y.spec.ts`, modelled on `apps/storefronts/brand-a/e2e/a11y.spec.ts` (#140) — the admin had
+**no** axe check at all across eleven journeys.
+
+- The rule set is brand A's: `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa` — WCAG 2.1 AA including
+  2.0 AA, not `best-practice` (noisy, and not a standard). Failures name the rule, the impact, each
+  node's selector and axe's own failure summary, because "2 violations" sends the reader to the
+  trace while a selector sends them to the component.
+- **Six states, not six pages.** A storefront's accessibility lives in its pages; the admin's lives
+  in its states, so this scans a list at rest, the same list with rows ticked (a `role="status"` bar
+  that exists only after interaction), an order's detail, a confirm dialog left open and unanswered,
+  a refusal panel, and a form showing validation errors.
+- **One sign-in for all six.** A Keycloak round trip is the expensive thing in this suite and an
+  `analyze()` is a second or two, so the states are reached in one walk and scanned where the
+  existing journeys already go.
+
+### Fixed — #995: every sideways-scrolling table is reachable by keyboard
+
+The gate found one such table; there were thirteen more of the same shape. `ScrollRegion`
+(`src/components/ui/scroll-region.tsx`) is now the only place `overflow-x-auto` is written: it
+applies the overflow, a tab stop, `role="region"` and a required name. Eleven wrappers converted
+(warehouse's cycle counts and the item's movements and reservations, the product form's variants,
+the variants panel, inventory levels, the price-list editor, shipping options, tax rates, the
+shared `DataTable`, the order lines).
+
+**Every region gets its own tab stop, including the ones with links inside**, which the review asked
+about. Having looked at all fourteen, no call site can promise its content is focusable: the order
+lines table _does_ hold buttons and inputs, and axe flagged it anyway, because the scanned order was
+not editable and none of them rendered. Row links exist only when there are rows; sortable headers
+only for sortable columns; row actions only for a principal who may act. And a focusable child does
+not make the scroll operable (WCAG 2.1.1) — axe exempts that case to avoid false positives, not
+because it serves the user.
+
+`test/scroll-regions.test.ts` fails on a raw `overflow-x-auto` anywhere in `src/**`, so the
+fifteenth wrapper cannot arrive quietly — a source test rather than a scan, because a scan only
+covers the states it visits. HQ › BI v2's three tables are window 12's to convert (**#1036**),
+listed there by exact path with the issue named, so a new raw wrapper under `_v2` still fails.
+
+### Fixed — #995: the two AA failures the new gate found, on its first run
+
+Both on the order detail, both serious, both the admin's own:
+
+- **`--color-danger` failed AA.** `globals.css` claimed "critical on surface 4.8:1", which was true
+  of plain text on `surface` and of nothing else: a `Badge` paints `bg-danger/10` behind its own
+  text, so the real background is that wash over the surface — **4.29:1**, and axe caught it.
+  Measuring the whole matrix then found a second case the gate had not reached: 4.37:1 as plain text
+  on `surface-2`, under the threshold with nothing blended at all. `critical` is now **#e56f81**,
+  which passes on every surface this app paints, blended or not (worst case 4.65:1). The comment in
+  `globals.css` now states the real numbers instead of the one that flattered it.
+- **A sideways-scrolling region had no keyboard access** (`scrollable-region-focusable`): the order
+  lines table's `overflow-x-auto` wrapper. Somebody who cannot use a pointer could not reach the
+  columns past the fold. It is focusable and named now.
+
+And a guard one level down, in milliseconds instead of a browser: `test/palette-contrast.test.ts`
+measures **every** text tone against **every** surface, plain and under a 10% wash of itself, with
+the tokens read out of `globals.css` so the test cannot drift from the stylesheet. Reverting the
+token reddens it. `gold` stays out of the matrix because the brief forbids it for text — checked, by
+searching every source for `text-gold`, rather than trusted.
+
+- **It knows which of CI's two runs it is in.** These specs run twice: against Prism, and against
+  the real core. The core's seed holds no orders, so the order states place one first
+  (`placeCoreOrder`, stamped), exactly as `store-admin.spec.ts` does — relying on rows a shared
+  database happens to hold is what #285 removed. The refund confirm cannot be reached there at all
+  (the only provider a seeded core completes a cart with is `manual`, which authorises and never
+  captures), so it is skipped **by name**, and the "every state was reached" assertion expects
+  exactly the list that run could reach. A silent skip cannot pass as coverage.
+- **The suppression list is empty and pinned by a test.** Adding an id takes editing that test:
+  per state and never global, naming the issue that removes it with a date and the owning window,
+  `color-contrast` never suppressible, and a state with many real violations reported rather than
+  suppressed. It also asserts every state the suite claims was actually reached — a redirect or a
+  state that quietly failed to render would otherwise make an empty scan pass.
 
 ### Added — #870 item 2: HQ › Finance's journal and payouts, improved in place
 
