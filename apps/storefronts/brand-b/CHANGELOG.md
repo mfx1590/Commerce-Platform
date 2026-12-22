@@ -39,6 +39,7 @@
   since its own contrast work; brand B had none, which is exactly how a 1.21:1 border shipped. It
   recomputes the ratios from the tokens that actually ship — field boundaries on every surface, AA
   for every label pair, and the two numbers the token comment publishes.
+
 ## Unreleased — 2026-12-22 · e2e readiness from starter 0.16.8 (window 3, integration branch)
 
 - The e2e server is ready when the app serves its page and one of its chunks **correctly** twice in a

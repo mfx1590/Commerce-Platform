@@ -30,6 +30,7 @@
   #1039).
 - This leaves the file one line ahead of the starter until that lands; the next re-sync brings the
   starter's own copy of the same fix.
+
 ## Unreleased — 2026-12-22 · e2e readiness from starter 0.16.8 (window 3, integration branch)
 
 - The e2e server is ready when the app serves its page and one of its chunks **correctly** twice in a

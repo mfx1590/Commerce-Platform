@@ -16,6 +16,7 @@
   too. The test that demanded exactly those two ids went with them — a pinning test is what keeps a
   suppression alive long after it stops being needed, which is the failure mode it is supposed to
   prevent.
+
 ## Unreleased — 2026-12-22 · e2e readiness from starter 0.16.8 (window 3, integration branch)
 
 - The e2e server is ready when the app serves its page and one of its chunks **correctly** twice in a
